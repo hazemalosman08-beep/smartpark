@@ -49,6 +49,14 @@ class AcpdsSplitTest(unittest.TestCase):
             self.assertEqual(r["by_lot"], {"acpds-train": "train", "acpds-valid": "val", "acpds-test": "test"})
             self.assertEqual(len(r["files"]["test"]), 3)
 
+    def test_dataset_train_group_stays_in_training_with_other_lots(self):
+        with tempfile.TemporaryDirectory() as d:
+            for lot, n in (("acpds-train", 6), ("acpds-valid", 2), ("acpds-test", 3), ("pklot-a", 5), ("pklot-b", 5), ("pklot-c", 5)):
+                for i in range(n):
+                    save(Annotation(lot_id=lot, width=10, height=10, data_url="data:,", spaces=[]), os.path.join(d, f"{lot}-{i}.json"))
+            r = split_dir(d)
+            self.assertEqual(r["by_lot"]["acpds-train"], "train")
+
 
 class ConvertTest(unittest.TestCase):
     def test_acpds_layout(self):
