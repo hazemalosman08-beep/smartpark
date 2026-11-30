@@ -24,10 +24,30 @@ import numpy as np
 DECODER = (128, 64, 48, 32, 16)
 
 
+TORCHVISION_WEIGHTS = {"mobilenet_v2": "https://download.pytorch.org/models/mobilenet_v2-b0353104.pth"}
+
+
 def build_model(encoder="mobilenet_v2", pretrained=True):
     import segmentation_models_pytorch as smp
-    return smp.Unet(encoder_name=encoder, encoder_weights="imagenet" if pretrained else None, in_channels=3, classes=3,
-                    decoder_channels=DECODER)
+    try:
+        return smp.Unet(encoder_name=encoder, encoder_weights="imagenet" if pretrained else None, in_channels=3, classes=3,
+                        decoder_channels=DECODER)
+    except Exception:
+        # Newer segmentation-models-pytorch fetches ImageNet weights from
+        # Hugging Face; where that is unreachable, the same weights come
+        # from PyTorch's own server (BSD-3, torchvision).
+        if not pretrained or encoder not in TORCHVISION_WEIGHTS:
+            raise
+        import torch
+        model = smp.Unet(encoder_name=encoder, encoder_weights=None, in_channels=3, classes=3, decoder_channels=DECODER)
+        sd = torch.hub.load_state_dict_from_url(TORCHVISION_WEIGHTS[encoder], progress=False)
+        enc = model.encoder.state_dict()
+        missing = [k for k in enc if k not in sd or sd[k].shape != enc[k].shape]
+        if missing:
+            raise RuntimeError(f"ImageNet weights do not fit the encoder: {missing[:3]}")
+        model.encoder.load_state_dict({k: sd[k] for k in enc})
+        print("ImageNet weights loaded from download.pytorch.org")
+        return model
 
 
 def dice_loss(logits, target, eps=1.0):
