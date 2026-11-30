@@ -35,7 +35,8 @@ def render(spaces, size, scale=1.0, ox=0, oy=0):
         draw.polygon(poly, fill=1)
     for poly in polys:
         sides = [math.dist(poly[i], poly[(i + 1) % len(poly)]) for i in range(len(poly))]
-        width = max(2, round(min(sides) * 0.1))
+        # Thin enough that small (far-away) spaces keep an interior.
+        width = max(1, round(min(sides) * 0.1))
         draw.line(poly + [poly[0]], fill=2, width=width, joint="curve")
     return np.array(mask, dtype=np.uint8)
 

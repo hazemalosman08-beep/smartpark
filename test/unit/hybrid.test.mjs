@@ -28,8 +28,8 @@ test("model masks become one oriented space each, with a confidence", () => {
     assert.ok(w < d, "first edge is the short (front) side");
     assert.ok(s.confidence > 0.5 && s.confidence <= 1);
   }
-  const hidden = spaces.find((s) => s.poly.every((p) => p.x >= 60 && p.x <= 81 && p.y < 60));
-  const clear = spaces.find((s) => s.poly.every((p) => p.x >= 20 && p.x <= 41 && p.y < 60));
+  const hidden = spaces.find((s) => s.poly.every((p) => p.x >= 59 && p.x <= 82 && p.y < 61));
+  const clear = spaces.find((s) => s.poly.every((p) => p.x >= 19 && p.x <= 42 && p.y < 61));
   assert.ok(hidden.confidence < clear.confidence, "less sure where the model was less sure");
 });
 

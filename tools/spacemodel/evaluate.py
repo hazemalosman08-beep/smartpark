@@ -13,7 +13,7 @@ from collections import defaultdict
 import numpy as np
 
 
-def decode(probs, threshold=0.5, min_area=30, method="grow", seed_boundary=0.25, erode=1, depth=0.6, big=1.7):
+def decode(probs, threshold=0.5, min_area=30, method="grow", seed_boundary=0.25, erode=1, depth=0.6, big=1.7, grow=1):
     """probs: (3, H, W) softmax. Returns [(polygon [[x,y]x4], confidence)].
 
     method="grow" (default): connected interior regions, and blobs much bigger
@@ -22,6 +22,9 @@ def decode(probs, threshold=0.5, min_area=30, method="grow", seed_boundary=0.25,
     grows until it meets its neighbours; the split is kept only if every piece
     is space-sized.
     method="plain": connected interior regions (the first version).
+    grow: rings of predicted boundary added back to every space afterwards
+    (the boundary is drawn on the space's own outline, so the interior alone
+    is a little smaller than the space).
     Mirrors src/lib/vision/spaceMasks.js.
     """
     import cv2
@@ -57,19 +60,35 @@ def decode(probs, threshold=0.5, min_area=30, method="grow", seed_boundary=0.25,
             for j in range(1, m + 1):
                 labels[seeds == j] = nxt
                 nxt += 1
+    count = int(labels.max())
+    idx = np.arange(1, count + 1)
+    inner = np.asarray(ndimage.sum(np.ones_like(labels), labels, index=idx)) if count else np.zeros(0)
+    mean = np.asarray(ndimage.sum(interior, labels, index=idx)) / np.maximum(inner, 1) if count else np.zeros(0)
+    edge = (boundary >= threshold) & (boundary >= interior)
+    for _ in range(grow):
+        grown = ndimage.grey_dilation(labels, footprint=np.array(cross, bool))
+        take = (labels == 0) & (grown > 0) & edge
+        if not take.any():
+            break
+        labels[take] = grown[take]
     out = []
-    for k in range(1, int(labels.max()) + 1):
-        ys, xs = np.nonzero(labels == k)
+    for k, sl in enumerate(ndimage.find_objects(labels), 1):
+        if sl is None or not inner[k - 1]:
+            continue
+        ys, xs = np.nonzero(labels[sl] == k)
         if len(xs) < min_area:
             continue
+        ys, xs = ys + sl[0].start, xs + sl[1].start
         rect = cv2.minAreaRect(np.stack([xs, ys], 1).astype(np.float32))
         (cw, ch) = rect[1]
         area = max(1.0, (cw + 1) * (ch + 1))
-        conf = float(interior[ys, xs].mean()) * min(1.0, len(xs) / area / 0.8)
+        conf = float(mean[k - 1]) * min(1.0, len(xs) / area / 0.8)
         out.append((cv2.boxPoints(rect).tolist(), conf, len(xs)))
+    # Size alone is no evidence (in a camera view far spaces are many times
+    # smaller than near ones): only tiny specks are doubted.
     if len(out) >= 3:
         med = np.median([a for _, _, a in out])
-        out = [(p, c * (0.5 if a / med < 0.4 or a / med > 2.5 else 1.0), a) for p, c, a in out]
+        out = [(p, c * (0.5 if a / med < 0.05 else 1.0), a) for p, c, a in out]
     return [(p, c) for p, c, _ in out]
 
 

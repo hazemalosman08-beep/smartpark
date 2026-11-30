@@ -4,6 +4,16 @@ Augmentations (written here, no extra dependency): any rotation and flips
 (drone pictures have no "up"), scale, white <-> yellow line colour swaps,
 brightness / contrast / colour cast, cast shadows, blur and noise.
 
+domain="camera": training is on size x size crops of the picture scaled so
+its long side is about `full` pixels; validation and test use the whole
+picture letterboxed to full x full (the model is fully convolutional, so
+the app runs it on the whole picture at `full`). At 384 for the whole
+picture, far spaces were only ~10 px wide.
+
+Partly labelled datasets (PKLot labels only some of the spaces it shows):
+everything further than about half a space from a labelled space is
+IGNORE (255) - neither trained as "not a space" nor scored.
+
 domain="satellite": every picture is scaled so a space is SPACE_PX pixels
 wide (the app scales satellite images the same way, from the spacing its
 rule-based finder measures), degraded to satellite sharpness (a space only
@@ -23,6 +33,8 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 from .annotation import load
 from .masks import letterbox, render
 
+IGNORE = 255
+PARTIAL_DATASETS = {"pklot"}  # only some visible spaces are labelled
 SPACE_PX = 16  # width of a space in the satellite model's input
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 
@@ -82,9 +94,29 @@ def files_for(ann_dir, split):
         return [os.path.join(ann_dir, n) for n in json.load(f)["files"][split]]
 
 
+def ignore_outside(mask, polys, scale=1.0):
+    """Mark pixels further than ~0.6 space widths from every labelled space as IGNORE."""
+    import cv2
+    w = space_width(polys) * scale
+    r = max(2, int(round(0.6 * w))) if w else 8
+    near = cv2.dilate((mask > 0).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    mask = mask.copy()
+    mask[near == 0] = IGNORE
+    return mask
+
+
+def seed_worker(_):
+    """Each DataLoader worker gets its own augmentation stream."""
+    import torch
+    info = torch.utils.data.get_worker_info()
+    if info is not None:
+        info.dataset.rng = random.Random(info.seed)
+
+
 class SpaceDataset:
-    def __init__(self, files, size=512, augment=False, seed=0, domain="camera"):
+    def __init__(self, files, size=512, augment=False, seed=0, domain="camera", full=None):
         self.domain = domain
+        self.full = full or size
         self.items = [(f, load(f)) for f in files]
         self.size = size
         self.augment = augment
@@ -95,7 +127,7 @@ class SpaceDataset:
     def __len__(self):
         return len(self.items)
 
-    def _augment(self, img, polys):
+    def _augment(self, img, polys, zoom=True):
         rng = self.rng
         w, h = img.size
         # Rotation about the centre (any angle) and flips.
@@ -110,7 +142,7 @@ class SpaceDataset:
             img = img.transpose(Image.FLIP_LEFT_RIGHT)
             polys = [[[w - x, y] for x, y in p] for p in polys]
         # Scale (zoom in on part of the lot).
-        if rng.random() < 0.5:
+        if zoom and rng.random() < 0.5:
             s = rng.uniform(0.5, 1.0)
             cw, ch = int(w * s), int(h * s)
             x0, y0 = rng.randrange(0, w - cw + 1), rng.randrange(0, h - ch + 1)
@@ -146,7 +178,8 @@ class SpaceDataset:
             return self.cache[i]
         path, ann = self.items[i]
         img = ann.load_image(os.path.dirname(path))
-        k = min(1.0, (self.size * 2) / max(img.size))
+        cap = self.size * 2 if self.domain == "satellite" else self.full * 1.3
+        k = min(1.0, cap / max(img.size))
         if k < 1:
             img = img.resize((max(1, round(img.size[0] * k)), max(1, round(img.size[1] * k))), Image.BILINEAR)
         polys = [[[x * k, y * k] for x, y in s.polygon] for s in ann.spaces]
@@ -164,15 +197,48 @@ class SpaceDataset:
                 img, polys = self._augment(img, polys)
             boxed, polys = satellite_view(img, polys, self.size, self.rng if self.augment else None, centre=not self.augment)
             scale, ox, oy = 1.0, 0, 0
+        elif self.augment:
+            img, polys = self._augment(img, polys, zoom=False)
+            boxed, polys = self._crop(img, polys)
+            scale, ox, oy = 1.0, 0, 0
         else:
-            if self.augment:
-                img, polys = self._augment(img, polys)
-            boxed, scale, ox, oy = letterbox(img, self.size)
-        mask = render(polys, self.size, scale, ox, oy)
+            boxed, scale, ox, oy = letterbox(img, self.full)
+        mask = render(polys, boxed.size[0], scale, ox, oy)
+        if self.items[i][1].source_dataset in PARTIAL_DATASETS:
+            mask = ignore_outside(mask, polys, scale)
         x = (np.asarray(boxed, np.float32) / 255.0 - MEAN) / STD
         if self.augment and self.rng.random() < 0.2:
             x = x + np.random.default_rng(self.rng.randrange(1 << 30)).normal(0, 0.05, x.shape).astype(np.float32)
         return x.transpose(2, 0, 1).copy(), mask.astype(np.int64)
+
+    def _crop(self, img, polys):
+        """Scale so the long side is about `full` (x0.75-1.3), then a size x size
+        crop, mostly around a labelled space."""
+        rng = self.rng
+        k = self.full * rng.uniform(0.75, 1.3) / max(img.size)
+        img = img.resize((max(1, round(img.size[0] * k)), max(1, round(img.size[1] * k))), Image.BILINEAR)
+        polys = [[[x * k, y * k] for x, y in p] for p in polys]
+        W, H, S = img.size[0], img.size[1], self.size
+        if polys and rng.random() < 0.85:
+            p = polys[rng.randrange(len(polys))]
+            cx = sum(x for x, _ in p) / len(p) + rng.uniform(-S / 3, S / 3)
+            cy = sum(y for _, y in p) / len(p) + rng.uniform(-S / 3, S / 3)
+        else:
+            cx, cy = rng.uniform(0, W), rng.uniform(0, H)
+        x0 = int(round(min(max(cx - S / 2, min(0, W - S)), max(0, W - S))))
+        y0 = int(round(min(max(cy - S / 2, min(0, H - S)), max(0, H - S))))
+        out = Image.new("RGB", (S, S), (0, 0, 0))
+        out.paste(img.crop((max(0, x0), max(0, y0), min(W, x0 + S), min(H, y0 + S))), (max(0, -x0), max(0, -y0)))
+        return out, [[[x - x0, y - y0] for x, y in p] for p in polys]
+
+    def region(self, i):
+        """Where predictions are scored (model-input pixels at `full`): all of
+        the picture, or near labelled spaces for partly labelled datasets."""
+        _, polys = self.truth(i)
+        if self.domain == "satellite" or self.items[i][1].source_dataset not in PARTIAL_DATASETS:
+            return None
+        size = self.size if self.domain == "satellite" else self.full
+        return ignore_outside(render(polys, size), polys) != IGNORE
 
     def truth(self, i):
         """Ground-truth spaces in model-input pixels (no augmentation), for metrics."""
@@ -180,5 +246,5 @@ class SpaceDataset:
         if self.domain == "satellite":
             _, keep = satellite_view(img, polys, self.size, None, centre=True)
             return self.items[i][1].lot_id, keep
-        _, scale, ox, oy = letterbox(img, self.size)
+        _, scale, ox, oy = letterbox(img, self.full)
         return self.items[i][1].lot_id, [[[x * scale + ox, y * scale + oy] for x, y in p] for p in polys]

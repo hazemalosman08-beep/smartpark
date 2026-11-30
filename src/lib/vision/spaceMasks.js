@@ -11,7 +11,7 @@
  * interior, boundary: Float32Array probabilities (0..1), size W*H.
  * Returns [{ poly: [{x,y} x4] in pixel coords, confidence, area }].
  */
-export function spacesFromMasks({ interior, boundary, W, H }, { threshold = 0.5, minArea = 30, split = true, big = 1.7, depth = 0.6, seedBoundary = 0.25 } = {}) {
+export function spacesFromMasks({ interior, boundary, W, H }, { threshold = 0.5, minArea = 30, split = true, big = 1.7, depth = 0.6, seedBoundary = 0.25, grow = 1 } = {}) {
   const N = W * H;
   const on = new Uint8Array(N);
   for (let i = 0; i < N; i += 1) on[i] = interior[i] >= threshold && interior[i] > boundary[i] ? 1 : 0;
@@ -37,6 +37,9 @@ export function spacesFromMasks({ interior, boundary, W, H }, { threshold = 0.5,
     regions.push({ pts, mean: sum / pts.length });
   }
   if (split && regions.length >= 3) splitMerged(regions, { interior, boundary, W, H, label, minArea, big, depth, seedBoundary });
+  // The boundary is drawn on each space's own outline: add rings of it back
+  // so a space is its full size (confidence stays the interior's).
+  if (grow > 0) growIntoBoundary(regions, { interior, boundary, W, H, threshold, grow });
   const out = [];
   for (const r of regions) {
     if (r.pts.length < minArea) continue;
@@ -54,12 +57,34 @@ export function spacesFromMasks({ interior, boundary, W, H }, { threshold = 0.5,
     for (const s of out) {
       const a = s.area / area;
       const asp = Math.max(s.w, s.h) / Math.max(1e-6, Math.min(s.w, s.h));
-      const sizeOk = a < 0.4 || a > 2.5 ? 0.5 : 1;
+      // Size alone is no evidence: in a camera view far spaces are many times
+      // smaller than near ones. Only tiny specks are doubted.
+      const sizeOk = a < 0.05 ? 0.5 : 1;
       const shapeOk = Math.abs(Math.log(asp / aspect)) > 0.6 ? 0.7 : 1;
       s.confidence *= sizeOk * shapeOk;
     }
   }
   return out.map(({ poly, confidence, area }) => ({ poly, confidence: Math.round(confidence * 1000) / 1000, area }));
+}
+
+function growIntoBoundary(regions, { interior, boundary, W, H, threshold, grow }) {
+  const label = new Int32Array(W * H).fill(-1);
+  regions.forEach((r, i) => { for (const [x, y] of r.pts) label[y * W + x] = i; });
+  let frontier = regions.map((r, i) => r.pts.map(([x, y]) => [y * W + x, i])).flat();
+  for (let g = 0; g < grow && frontier.length; g += 1) {
+    const next = [];
+    for (const [k, i] of frontier) {
+      const x = k % W;
+      for (const nb of [x > 0 ? k - 1 : -1, x < W - 1 ? k + 1 : -1, k - W, k + W]) {
+        if (nb < 0 || nb >= W * H || label[nb] >= 0) continue;
+        if (boundary[nb] < threshold || boundary[nb] < interior[nb]) continue;
+        label[nb] = i;
+        regions[i].pts.push([nb % W, (nb - (nb % W)) / W]);
+        next.push([nb, i]);
+      }
+    }
+    frontier = next;
+  }
 }
 
 // Blobs much bigger than a typical space are rows merged through gaps in the

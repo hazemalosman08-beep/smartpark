@@ -51,16 +51,30 @@ def build_model(encoder="mobilenet_v2", pretrained=True):
 
 
 def dice_loss(logits, target, eps=1.0):
-    import torch
     import torch.nn.functional as F
-    probs = logits.softmax(1)
-    onehot = F.one_hot(target, 3).permute(0, 3, 1, 2).float()
+    from .data import IGNORE
+    valid = (target != IGNORE).unsqueeze(1).float()
+    probs = logits.softmax(1) * valid
+    onehot = F.one_hot(target.clamp(max=2), 3).permute(0, 3, 1, 2).float() * valid
     inter = (probs * onehot).sum((0, 2, 3))
     union = probs.sum((0, 2, 3)) + onehot.sum((0, 2, 3))
     return 1 - ((2 * inter + eps) / (union + eps))[1:].mean()
 
 
-def evaluate_split(model, ds, device, batch=4, limit=None):
+def in_region(pred, region):
+    """Predicted spaces whose centre lies where the picture is labelled."""
+    if region is None:
+        return pred
+    h, w = region.shape
+    keep = []
+    for poly, conf in pred:
+        cx = int(sum(x for x, _ in poly) / len(poly)); cy = int(sum(y for _, y in poly) / len(poly))
+        if 0 <= cx < w and 0 <= cy < h and region[cy, cx]:
+            keep.append((poly, conf))
+    return keep
+
+
+def evaluate_split(model, ds, device, batch=2, limit=None):
     import torch
     from .evaluate import decode, space_metrics
     model.eval()
@@ -73,19 +87,20 @@ def evaluate_split(model, ds, device, batch=4, limit=None):
             probs = model(x).softmax(1).cpu().numpy()
             for k, p in zip(idx, probs):
                 lot, truth = ds.truth(k)
-                results.append((lot, decode(p), truth))
+                results.append((lot, in_region(decode(p), ds.region(k)), truth))
     return space_metrics(results)
 
 
 def main(argv=None):
     import torch
     from torch.utils.data import DataLoader
-    from .data import SpaceDataset, files_for
+    from .data import SpaceDataset, files_for, seed_worker
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", default="runs/space")
-    ap.add_argument("--size", type=int, default=512)
+    ap.add_argument("--size", type=int, default=512, help="training crop (camera) / window (satellite)")
+    ap.add_argument("--full", type=int, default=1024, help="camera: whole picture letterboxed to this for validation, test and the app")
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -99,9 +114,10 @@ def main(argv=None):
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     os.makedirs(a.out, exist_ok=True)
-    train = SpaceDataset(files_for(a.data, "train"), a.size, augment=True, domain=a.domain)
-    val = SpaceDataset(files_for(a.data, "val"), a.size, domain=a.domain)
-    test = SpaceDataset(files_for(a.data, "test"), a.size, domain=a.domain)
+    full = a.full if a.domain == "camera" else a.size
+    train = SpaceDataset(files_for(a.data, "train"), a.size, augment=True, domain=a.domain, full=full)
+    val = SpaceDataset(files_for(a.data, "val"), a.size, domain=a.domain, full=full)
+    test = SpaceDataset(files_for(a.data, "test"), a.size, domain=a.domain, full=full)
     print(f"device {device} | train {len(train)} val {len(val)} test {len(test)} pictures")
     model = build_model(a.encoder, not a.no_pretrained).to(device)
     if a.init:
@@ -110,9 +126,9 @@ def main(argv=None):
     steps = a.epochs * max(1, len(train) // a.batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=max(1, steps))
     # Boundary pixels are few but decide whether neighbours stay apart.
-    ce = torch.nn.CrossEntropyLoss(weight=torch.tensor([0.5, 1.0, 2.0], device=device))
+    ce = torch.nn.CrossEntropyLoss(weight=torch.tensor([0.5, 1.0, 2.0], device=device), ignore_index=255)
     scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda")
-    loader = DataLoader(train, batch_size=a.batch, shuffle=True, num_workers=a.workers, drop_last=len(train) > a.batch)
+    loader = DataLoader(train, batch_size=a.batch, shuffle=True, num_workers=a.workers, drop_last=len(train) > a.batch, worker_init_fn=seed_worker, persistent_workers=a.workers > 0)
     best, history, step = -1.0, [], 0
     for epoch in range(a.epochs):
         model.train()
@@ -145,7 +161,7 @@ def main(argv=None):
     model.load_state_dict(torch.load(os.path.join(a.out, "best.pt"), map_location=device))
     test_metrics = evaluate_split(model, test, device) if len(test) else None
     report = {
-        "model": {"arch": "Unet", "encoder": a.encoder, "input": a.size, "classes": ["background", "interior", "boundary"], "domain": a.domain},
+        "model": {"arch": "Unet", "encoder": a.encoder, "input": full, "crop": a.size, "classes": ["background", "interior", "boundary"], "domain": a.domain},
         "data": {"train": len(train), "val": len(val), "test": len(test),
                  "lots": sorted({ann.lot_id for _, ann in train.items + val.items + test.items})},
         "best_val_f1": best, "history": history, "test": test_metrics,
