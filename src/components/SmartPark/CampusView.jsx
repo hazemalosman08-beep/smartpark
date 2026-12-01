@@ -240,8 +240,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const indicator = () => setLoadingMore([...st.inFlight, ...st.queue.map((q) => q.id)].some((id) => st.visible.has(id)));
     const flush = () => {
       st.timer = null;
-      st.flushed = Date.now();
       if (!st.map || st.map === osmRef.current) return;
+      // Not while a finger is moving the map: rebuilding it then stutters.
+      if (engine.current && (engine.current.interacting || performance.now() - engine.current.lastActive < 250)) {
+        st.timer = -1;
+        engine.current.whenIdle(() => { st.timer = null; flush(); });
+        return;
+      }
+      st.flushed = Date.now();
       extending.current = true;
       visitOsm = st.map;
       setOsm(st.map);

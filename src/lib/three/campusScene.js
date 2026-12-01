@@ -43,6 +43,14 @@ export class CampusScene {
     this.camera = new THREE.PerspectiveCamera(42, 1, 1, 20000);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.09; // a short, smooth glide after the finger lifts
+    // While the map is being moved: draw every frame, and hold back heavy
+    // work (rebuilding the map with newly downloaded parts) until it stops.
+    this.interacting = false;
+    this.lastActive = 0;
+    this.idleWaiters = [];
+    this.controls.addEventListener("start", () => { this.interacting = true; this.lastActive = performance.now(); });
+    this.controls.addEventListener("end", () => { this.interacting = false; this.lastActive = performance.now(); });
     // Like a map app. Computer: drag moves the map, scroll zooms; tilt and
     // turn with the right button (or Ctrl/⌘ + drag), or hold a button down
     // and scroll. Phone: one finger moves; two fingers zoom, tilt and turn.
@@ -130,7 +138,11 @@ export class CampusScene {
     const loop = (t) => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
-      if (document.hidden || t - last < 24) return;
+      if (document.hidden) return;
+      // Every frame while moving (and a second after, for the glide);
+      // a few frames a second when nothing moves, to save the battery.
+      const busy = this.interacting || this.flight || this.guides.size > 0 || t - this.lastActive < 1200;
+      if (!busy && t - last < 100) return;
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
       if (this.flight) {
@@ -141,7 +153,11 @@ export class CampusScene {
         this.controls.target.lerpVectors(f.fromLook, f.toLook, k);
         if (f.t >= 1) this.flight = null;
       }
-      this.controls.update();
+      if (this.controls.update()) this.lastActive = t;
+      if (!this.interacting && this.idleWaiters.length && t - this.lastActive > 250) {
+        const waiting = this.idleWaiters.splice(0);
+        for (const fn of waiting) fn();
+      }
       for (const gd of this.guides.values()) { gd.scene.frame(dt); noFog(gd.holder); }
       this.keepInside();
       if (t - (this.lastDeclutter || 0) > 150) { this.lastDeclutter = t; this.declutter(); }
@@ -152,6 +168,12 @@ export class CampusScene {
 
   stop() { this.running = false; cancelAnimationFrame(this.raf); }
 
+  /** Run fn once the map is not being moved (now, if it is still). */
+  whenIdle(fn) {
+    if (!this.interacting && performance.now() - this.lastActive > 250) fn();
+    else this.idleWaiters.push(fn);
+  }
+
   /** Tilt the view (radians; + looks more from the side). */
   tilt(d) {
     const t = this.controls.target;
@@ -160,6 +182,7 @@ export class CampusScene {
     sph.phi = Math.max(this.controls.minPolarAngle + 0.01, Math.min(this.controls.maxPolarAngle, sph.phi + d));
     this.camera.position.copy(t).add(new THREE.Vector3().setFromSpherical(sph));
     this.camera.lookAt(t);
+    this.lastActive = performance.now();
     this.onViewChange?.(this.view());
   }
 
@@ -170,6 +193,7 @@ export class CampusScene {
     off.applyAxisAngle(new THREE.Vector3(0, 1, 0), d);
     this.camera.position.copy(t).add(off);
     this.camera.lookAt(t);
+    this.lastActive = performance.now();
   }
 
   /** Where the view is: its centre (local metres) and distance. */
