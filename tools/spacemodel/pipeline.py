@@ -73,6 +73,9 @@ def main(argv=None):
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--encoder", default="mobilenet_v2")
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--balance", action="store_true", help="equal share per source dataset in every epoch")
+    ap.add_argument("--time-limit", type=float, default=0, help="hours of training before stopping to test and export")
     ap.add_argument("--test-lots", default="pklot-pucpr")
     ap.add_argument("--train-lots", default="pklot-ufpr04,pklot-ufpr05")
     a = ap.parse_args(argv)
@@ -137,7 +140,8 @@ def main(argv=None):
     # 5. Training (resumes after a disconnect)
     if not os.path.exists(os.path.join(a.out, "metrics.json")):
         run("tools.spacemodel.train", "--data", small, "--out", a.out, "--size", str(a.size), "--full", str(a.full),
-            "--epochs", str(a.epochs), "--batch", str(a.batch), "--workers", str(a.workers), "--encoder", a.encoder, "--resume")
+            "--epochs", str(a.epochs), "--batch", str(a.batch), "--workers", str(a.workers), "--encoder", a.encoder, "--lr", str(a.lr), "--resume",
+            *(["--balance"] if a.balance else []), *(["--time-limit", str(a.time_limit)] if a.time_limit else []))
 
     # 6. Test-lot scores, decoding variants, export
     m = json.load(open(os.path.join(a.out, "metrics.json")))
