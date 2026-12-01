@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Building2, Car, Crosshair, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
+import { Activity, Building2, Car, Crosshair, LocateFixed, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { feedOccupancy, feedStatuses, placeKey } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
@@ -37,7 +37,7 @@ function TypePick({ label, options, value, onChange, placeholder, id }) {
           }}
           onBlur={(e) => commit(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(e.currentTarget.value); e.currentTarget.blur(); } }}
-          className="w-full rounded-md border border-neutral-700 bg-neutral-900 py-1.5 pl-2 pr-6 text-xs normal-case tracking-normal text-white placeholder:text-neutral-500 focus:border-sky-500 focus:outline-none"
+          className="w-full rounded-md border border-neutral-700 bg-neutral-900 py-1.5 pl-2 pr-6 text-xs normal-case tracking-normal text-white placeholder:text-neutral-500 focus:border-brand-400 focus:outline-none"
         />
         {value && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(null); setText(""); }} aria-label={`Clear ${label}`} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"><X className="h-3 w-3" /></button>}
       </span>
@@ -204,6 +204,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [permit, setPermit] = useState(() => { try { return localStorage.getItem("smartpark.permit") === "1"; } catch { return false; } });
   // Preview of live camera data with made-up numbers (clearly labelled).
   const [simOn, setSimOn] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [simOcc, setOcc] = useState(null); // simulated: Map lot id -> { free, total, estimated, trend }
   const [occAt, setOccAt] = useState(0);
   const occRef = useRef(null);
@@ -503,20 +504,52 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const counts = useMemo(() => (osm ? buildingCounts(osm) : null), [osm]);
   const lots = useMemo(() => (osm ? osm.parking.filter((p) => !p.space).sort((a, b) => ((a.inComplex === false) - (b.inComplex === false)) || (!a.name - !b.name) || (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }) || (b.capacity || 0) - (a.capacity || 0)) : []), [osm]);
 
+  // Drivers, before a place is chosen: one welcoming question instead of a form.
+  const hero = mode !== "staff" && !osm && !busy;
+  const nearMe = () => {
+    if (!navigator.geolocation) { setError("This browser can't share your location. Search for a place instead."); return; }
+    setLocating(true); setError("");
+    navigator.geolocation.getCurrentPosition((pos) => {
+      setLocating(false);
+      const { latitude: lat, longitude: lon } = pos.coords;
+      // About 1.5 km around you; more loads as you drag the map.
+      const dLat = 0.0068, dLon = 0.0068 / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+      load({ name: "Near you", detail: "", centre: { lat, lon }, bounds: { minlat: lat - dLat, maxlat: lat + dLat, minlon: lon - dLon, maxlon: lon + dLon } });
+    }, (err) => {
+      setLocating(false);
+      setError(err?.code === 1 ? "Location access was turned off. Search for a place instead." : "Couldn't find your location. Search for a place instead.");
+    }, { timeout: 10000, maximumAge: 60000 });
+  };
+
   return (
-    <div className="flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4">
-      <aside className="flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0">
-        <p className="-mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-brand-200"><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
-        <div className="flex gap-2 px-0.5">
-          <TypePick id="sp-countries" label="Country" placeholder="Any country" options={COUNTRIES} value={country}
+    <div className={`flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4 ${hero ? "lg:justify-center" : ""}`}>
+      <aside className={hero
+        ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
+        : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
+        {hero ? (
+          <div className="order-0">
+            <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">Where are you parking today?</h2>
+            <p className="mt-2 text-sm text-neutral-400 sm:text-base">Find a campus, hospital or stadium and see where to park, closest to where you&apos;re going.</p>
+          </div>
+        ) : (
+          <p className="-mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-brand-200"><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
+        )}
+        {hero && (
+          <button type="button" onClick={nearMe} disabled={locating}
+            className="order-2 -mt-1 flex items-center gap-2 self-start rounded-md text-sm font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
+            {locating ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />} Explore parking near your location
+          </button>
+        )}
+        <div className={`flex gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
+          <TypePick id="sp-countries" label={hero ? "Only search in (optional)" : "Country"} placeholder="Any country" options={COUNTRIES} value={country}
             onChange={(c) => { setCountryCode(c?.code || ""); if (c?.code !== "US") setStateCode(""); typed.current = true; }} />
           {countryCode === "US" && (
             <TypePick id="sp-states" label="State" placeholder="Any state" options={STATES} value={searchState}
               onChange={(st) => { setStateCode(st?.code || ""); typed.current = true; }} />
           )}
         </div>
-        <form onSubmit={search} className="relative">
-          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+        <form onSubmit={search} className={`relative ${hero ? "order-1" : ""}`}>
+          <Search className={`absolute top-1/2 -translate-y-1/2 text-neutral-500 ${hero ? "left-4 h-5 w-5" : "left-2.5 h-4 w-4"}`} />
           <input
             value={query}
             onChange={(e) => { typed.current = true; setQuery(e.target.value); }}
@@ -527,9 +560,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
               if (e.key === "Escape") setPlacesOpen(false);
             }}
-            placeholder={where ? `Search in ${where}…` : "Search a university, hospital, stadium, address…"}
+            placeholder={where ? `Search in ${where}…` : hero ? "Search a university, hospital, stadium or address" : "Search a university, hospital, stadium, address…"}
             aria-label="Search a place"
-            className="w-full rounded-full border border-neutral-700 bg-neutral-900 py-2.5 pl-8 pr-9 text-sm text-white shadow-sm focus:border-sky-500 focus:outline-none"
+            className={hero
+              ? "w-full rounded-2xl border border-neutral-700 bg-neutral-950/60 py-4 pl-12 pr-10 text-base text-white shadow-inner placeholder:text-neutral-500 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+              : "w-full rounded-full border border-neutral-700 bg-neutral-900 py-2.5 pl-8 pr-9 text-sm text-white shadow-sm focus:border-brand-400 focus:outline-none"}
           />
           {placesBusy && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-neutral-400" />}
           {placesOpen && places.length > 0 && (
@@ -553,9 +588,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           )}
         </form>
         {busy && <p className="flex items-center gap-2 text-sm text-brand-200"><Loader2 className="h-4 w-4 animate-spin" /> {busy}</p>}
-        {error && <p className="rounded-md bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>}
+        {error && <p className="order-4 rounded-md bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>}
         {osm?.limited && <p className="text-[11px] text-amber-200/80">This place is large: it opens on its main site. Drag the map to explore the rest; it loads as you go.</p>}
-        {(!osm || busy) && (
+        {(!osm || busy) && !hero && (
           <section aria-disabled="true" className="rounded-xl border border-neutral-800 bg-neutral-900/40 p-3 opacity-70">
             <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-neutral-400"><StepDot n={2} /> Where are you going? <Lock className="ml-auto h-3.5 w-3.5" /></p>
             <input disabled placeholder={busy ? "Loading the place…" : "Find the place first (step 1)"} aria-label="Where are you going (find the place first)"
@@ -707,7 +742,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         )}
       </aside>
 
-      <section style={{ height: "max(420px, calc(100vh - 90px))" }} className={`relative ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 overflow-hidden rounded-xl lg:order-none border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
+      <section style={{ height: "max(420px, calc(100vh - 90px))" }} className={`${hero ? "hidden" : "relative"} ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 overflow-hidden rounded-xl lg:order-none border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
         <canvas ref={canvasRef} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="3D map of the complex" />
         {!osm && !busy && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-neutral-300">
