@@ -538,7 +538,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const hero = mode !== "staff" && !osm && !busy;
   const useSheet = mobile && !hero;
   const PEEK = "32dvh";
-  useEffect(() => { if (!busy && osm) setSheet("peek"); }, [busy, osm]);
+  // Phones, like a maps app: the search (and "where are you going") float on
+  // top of the map; the sheet at the bottom holds the details.
+  const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
+  const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
+  // A new place has finished opening: back to the peek. (Not when more of
+  // the same map streams in as it is dragged.)
+  const wasBusy = useRef(false);
+  useEffect(() => { if (wasBusy.current && !busy) setSheet("peek"); wasBusy.current = Boolean(busy); }, [busy]);
   const nearMe = () => {
     if (!navigator.geolocation) { setError("This browser can't share your location. Search for a place instead."); return; }
     setLocating(true); setError("");
@@ -556,11 +563,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
 
   return (
     <div className={useSheet ? "relative flex-1" : `flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4 ${hero ? "lg:justify-center" : ""}`}>
-      <aside style={useSheet ? { maxHeight: sheet === "full" ? "85dvh" : PEEK } : undefined}
+      <aside style={useSheet ? { maxHeight: sheet === "full" ? `calc(100dvh - ${headerBottom + (osm ? 132 : 76)}px)` : PEEK } : undefined}
         className={hero
         ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
         : useSheet
-          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524]/95 px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] backdrop-blur-md transition-[max-height] duration-300 ${staff && feedSetup ? "hidden" : ""}`
+          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${staff && feedSetup ? "hidden" : ""}`
           : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
         {useSheet && (
           <button type="button" aria-label={sheet === "full" ? "Show more map" : "Show more"}
@@ -601,7 +608,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             )}
           </div>
         )}
-        <div className={`${useSheet && osm && sheet !== "full" ? "hidden" : "flex"} gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
+        <div className={`${useSheet && osm ? "hidden" : "flex"} gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
           <TypePick id="sp-countries" label={hero ? "Only search in (optional)" : "Country"} placeholder="Any country" options={COUNTRIES} value={country}
             onChange={(c) => { setCountryCode(c?.code || ""); if (c?.code !== "US") setStateCode(""); typed.current = true; }} />
           {countryCode === "US" && (
@@ -609,12 +616,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               onChange={(st) => { setStateCode(st?.code || ""); typed.current = true; }} />
           )}
         </div>
-        <form onSubmit={search} className={`relative ${hero ? "order-1" : ""}`}>
-          <Search className={`absolute top-1/2 -translate-y-1/2 text-neutral-500 ${hero ? "left-4 h-5 w-5" : "left-2.5 h-4 w-4"}`} />
+        <form onSubmit={search} style={useSheet ? topBar(0) : undefined} className={useSheet ? "fixed inset-x-3 z-50" : `relative ${hero ? "order-1" : ""}`}>
+          <Search className={`absolute top-1/2 -translate-y-1/2 text-neutral-500 ${hero || useSheet ? "left-4 h-5 w-5" : "left-2.5 h-4 w-4"}`} />
           <input
             value={query}
             onChange={(e) => { typed.current = true; setQuery(e.target.value); }}
-            onFocus={() => { if (useSheet) setSheet("full"); if (places.length || quick.length) setPlacesOpen(true); }}
+            onFocus={() => { if (places.length || quick.length) setPlacesOpen(true); }}
             onBlur={() => setTimeout(() => setPlacesOpen(false), 150)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(places.length - 1, a + 1)); setPlacesOpen(true); }
@@ -623,7 +630,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             }}
             placeholder={where ? `Search in ${where}…` : hero ? "Search a university, hospital, stadium or address" : "Search a university, hospital, stadium, address…"}
             aria-label="Search a place"
-            className={hero
+            className={useSheet
+              ? "w-full rounded-full border border-white/10 bg-[#141c2b] py-3 pl-12 pr-10 text-base text-white shadow-[0_6px_24px_rgba(0,0,0,0.45)] placeholder:text-neutral-400 focus:border-brand-400 focus:outline-none"
+              : hero
               ? "w-full rounded-2xl border border-neutral-700 bg-neutral-950/60 py-4 pl-12 pr-10 text-base text-white shadow-inner placeholder:text-neutral-500 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
               : "w-full rounded-full border border-neutral-700 bg-neutral-900 py-2.5 pl-8 pr-9 text-sm text-white shadow-sm focus:border-brand-400 focus:outline-none"}
           />
@@ -665,16 +674,19 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </section>
         )}
         {osm && !busy && (
-          <section className="rounded-xl border border-brand-400/35 bg-brand-500/[0.07] p-3">
-            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-white"><StepDot n={2} active /> Where are you going?</p>
-            <div className="relative">
+          <section className={useSheet ? "" : "rounded-xl border border-brand-400/35 bg-brand-500/[0.07] p-3"}>
+            <p className={`mb-2 items-center gap-2 text-sm font-semibold text-white ${useSheet ? "hidden" : "flex"}`}><StepDot n={2} active /> Where are you going?</p>
+            <div style={useSheet ? topBar(1) : undefined} className={useSheet ? "fixed inset-x-3 z-40" : "relative"}>
+              {useSheet && <MapPin className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-amber-300" />}
               <input
                 value={goText}
                 onChange={(e) => { setGoText(e.target.value); setGoOpen(true); }}
                 onFocus={() => setGoOpen(true)}
                 onKeyDown={(e) => { if (e.key === "Enter" && suggestions[0]) goTo(suggestions[0]); if (e.key === "Escape") setGoOpen(false); }}
-                placeholder={buildingsList.length ? "Building name or address" : "No named buildings on this map"}
-                className="w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 pr-8 text-sm text-white"
+                placeholder={buildingsList.length ? (useSheet ? "Where are you going?" : "Building name or address") : "No named buildings on this map"}
+                className={useSheet
+                  ? "w-full rounded-full border border-white/10 bg-[#141c2b] py-3 pl-12 pr-10 text-base text-white shadow-[0_6px_24px_rgba(0,0,0,0.45)] placeholder:text-neutral-400 focus:border-brand-400 focus:outline-none"
+                  : "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-2 pr-8 text-sm text-white"}
               />
               {goText && <button onClick={() => { setGoText(""); setTrip(null); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white" aria-label="Clear"><X className="h-4 w-4" /></button>}
               {goOpen && suggestions.length > 0 && goText !== trip?.building?.name && (
@@ -843,7 +855,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         )}
         <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ""; }} />
         {loadingMore && (
-          <p className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/65 px-3 py-1 text-xs text-brand-100 ring-1 ring-white/10 backdrop-blur">
+          <p style={{ top: overlayTop }} className="pointer-events-none absolute left-1/2 flex whitespace-nowrap -translate-x-1/2 items-center gap-2 rounded-full bg-black/65 px-3 py-1 text-xs text-brand-100 ring-1 ring-white/10 backdrop-blur">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading more of the map…
           </p>
         )}
@@ -853,7 +865,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </p>
         )}
         {occ && (
-          <div className={`pointer-events-none absolute left-3 top-3 max-w-[70%] rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
+          <div style={{ top: overlayTop }} className={`pointer-events-none absolute left-3 max-w-[70%] rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
               {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : `Live from ${feedOcc.size} camera${feedOcc.size === 1 ? "" : "s"}`}
@@ -867,7 +879,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </div>
         )}
         {osm && (
-          <div className="absolute right-3 top-3 flex gap-1.5">
+          <div style={{ top: overlayTop }} className="absolute right-3 flex gap-1.5">
             <button onClick={() => engine.current?.fit()} className="rounded-lg bg-black/55 p-2 text-neutral-200 ring-1 ring-white/10 backdrop-blur" title="Whole complex"><Crosshair className="h-4 w-4" /></button>
             <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="rounded-lg bg-black/55 p-2 text-neutral-200 ring-1 ring-white/10 backdrop-blur" title="Light / dark">{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
           </div>
