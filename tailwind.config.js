@@ -11,6 +11,11 @@ module.exports = {
   			sm: 'calc(var(--radius) - 4px)'
   		},
   		colors: {
+        // Parking-sign blue: the brand colour (buttons, selection, logo).
+        // Green / amber / red are kept for free / filling / full only.
+        brand: { 50: '#eef5ff', 100: '#d9e8ff', 200: '#bbd6ff', 300: '#8cbcff', 400: '#5698ff', 500: '#2f76f6', 600: '#1d5ce0', 700: '#1a49b5', 800: '#1b3f8f', 900: '#1c3871', 950: '#152345' },
+        // Cool navy-slate greys instead of flat neutral grey.
+        neutral: { 50: '#f5f7fb', 100: '#e9edf5', 200: '#d3dae6', 300: '#b2bdd0', 400: '#8593ab', 500: '#5f6d86', 600: '#46536b', 700: '#323d52', 800: '#222b3c', 900: '#161d2a', 950: '#0d121c' },
         'tracking-confirmed': 'hsl(var(--tracking-confirmed))',
         'tracking-estimated': 'hsl(var(--tracking-estimated))',
         'tracking-ink': 'hsl(var(--tracking-ink))',

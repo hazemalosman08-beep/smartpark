@@ -10,9 +10,9 @@ export function ComplexBar({ complex, activeId, onAddSatellite, onRemove, onSwit
   if (!complex) {
     return (
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-2 text-[12px] text-neutral-300">
-        <MapIcon className="h-4 w-4 text-sky-300" />
+        <MapIcon className="h-4 w-4 text-brand-300" />
         <span><b>Big complex?</b> Add a satellite or aerial picture of the whole place: it becomes a 3D map with every camera&apos;s lot on it.</span>
-        <button onClick={() => fileRef.current?.click()} className="rounded-md bg-sky-500 px-2.5 py-1 font-semibold text-white">Add satellite picture</button>
+        <button onClick={() => fileRef.current?.click()} className="rounded-md bg-brand-500 px-2.5 py-1 font-semibold text-white">Add satellite picture</button>
         <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { onAddSatellite(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
     );
@@ -20,7 +20,7 @@ export function ComplexBar({ complex, activeId, onAddSatellite, onRemove, onSwit
   const active = complex.cameras.find((c) => c.id === activeId);
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-900/60 bg-sky-950/30 px-3 py-2 text-[12px] text-neutral-200">
-      <MapIcon className="h-4 w-4 text-sky-300" />
+      <MapIcon className="h-4 w-4 text-brand-300" />
       <b>Complex</b>
       <div className="flex flex-wrap items-center gap-1 rounded-md bg-black/40 p-0.5">
         {complex.cameras.map((c) => (
@@ -36,7 +36,7 @@ export function ComplexBar({ complex, activeId, onAddSatellite, onRemove, onSwit
       <span className={active?.link ? "text-emerald-300" : "text-amber-300"}>
         {active?.link ? `${active.name} is on the map` : `Place ${active?.name || "this camera"} on the map`}
       </span>
-      <button disabled={!canLink} onClick={onLink} className="flex items-center gap-1 rounded-md bg-sky-500 px-2.5 py-1 font-semibold text-white disabled:opacity-40"
+      <button disabled={!canLink} onClick={onLink} className="flex items-center gap-1 rounded-md bg-brand-500 px-2.5 py-1 font-semibold text-white disabled:opacity-40"
         title={canLink ? "Click 4+ matching ground points in the camera picture and on the satellite picture" : "Open this camera's picture or stream and map its spaces first"}>
         <Link2 className="h-3.5 w-3.5" /> {active?.link ? "Re-place" : "Place on map"}
       </button>
@@ -101,11 +101,11 @@ export function CameraLinkDialog({ cameraUrl, siteUrl, cameraStalls = [], otherS
   return (
     <div className="fixed inset-0 z-50 flex flex-col gap-3 overflow-auto bg-black/85 p-3 sm:p-5">
       <div className="flex items-center gap-3 text-white">
-        <Link2 className="h-5 w-5 text-sky-300" />
+        <Link2 className="h-5 w-5 text-brand-300" />
         <h2 className="text-lg font-semibold">Place this camera on the satellite map</h2>
         <button onClick={onClose} className="ml-auto rounded-md p-1.5 text-neutral-300 hover:bg-white/10" aria-label="Close"><X className="h-5 w-5" /></button>
       </div>
-      <p className="text-sm text-sky-100">{hint}</p>
+      <p className="text-sm text-brand-100">{hint}</p>
       <div className="flex flex-col gap-3 lg:flex-row">
         {pane({ title: "Camera", url: cameraUrl, side: "camera", children: cameraStalls.map((s) => poly(s, { fill: "none", stroke: "rgba(56,189,248,0.7)", strokeWidth: 0.25 })) })}
         {pane({
@@ -122,7 +122,7 @@ export function CameraLinkDialog({ cameraUrl, siteUrl, cameraStalls = [], otherS
         {link && <span className={link.error < 1.5 ? "text-emerald-300" : link.error < 4 ? "text-amber-300" : "text-rose-300"}>
           Fit error {link.error.toFixed(1)}%{link.error >= 4 ? " — a point is probably wrong (undo it)" : link.error >= 1.5 ? " — add a point or two" : " — good"}
         </span>}
-        <button onClick={() => onSave(link)} disabled={!link} className="ml-auto rounded-md bg-sky-500 px-4 py-1.5 font-semibold text-white disabled:opacity-40">Save</button>
+        <button onClick={() => onSave(link)} disabled={!link} className="ml-auto rounded-md bg-brand-500 px-4 py-1.5 font-semibold text-white disabled:opacity-40">Save</button>
       </div>
       <p className="text-[11px] text-neutral-500">Use points on the ground (line ends, kerb corners), spread across the picture. Points on cars, poles or roofs are not on the ground and make the placement wrong.</p>
     </div>

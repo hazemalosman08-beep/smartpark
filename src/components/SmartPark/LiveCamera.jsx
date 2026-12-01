@@ -738,7 +738,7 @@ export default function LiveCamera({
       </div>
 
       {/* Stage */}
-      <div ref={stageRef} className="relative min-h-[45vh] flex-1 overflow-hidden rounded-xl border border-neutral-800 bg-black">
+      <div ref={stageRef} className="relative min-h-[45vh] flex-1 overflow-hidden rounded-xl border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#070b12_75%)]">
         <video ref={webcamRef} playsInline muted onLoadedMetadata={measure} className="absolute inset-0 h-full w-full object-contain" style={{ display: source === "webcam" && !frozen ? "block" : "none" }} />
         {source === "video" && fileUrl && (
           <video ref={fileVideoRef} src={fileUrl} autoPlay loop muted playsInline onLoadedMetadata={measure} className="absolute inset-0 h-full w-full object-contain" style={{ display: frozen ? "none" : "block" }} />
@@ -788,7 +788,7 @@ export default function LiveCamera({
                   <div className="text-lg font-bold leading-none text-white">{calibration.stalls.length}</div>
                   <div className="text-[9px] uppercase tracking-wider text-neutral-400">spaces</div>
                 </div>
-                <div className="rounded-lg bg-green-500/90 px-3 py-1.5 text-neutral-950">
+                <div className="rounded-lg bg-brand-500/90 px-3 py-1.5 text-white">
                   <div className="text-lg font-bold leading-none">{counts.ready ? counts.free : "…"}</div>
                   <div className="text-[9px] uppercase tracking-wider">open</div>
                 </div>
@@ -798,7 +798,7 @@ export default function LiveCamera({
                 </div>
               </>
             )}
-            <div className="rounded-lg bg-black/75 px-3 py-1.5 text-green-300">
+            <div className="rounded-lg bg-black/75 px-3 py-1.5 text-brand-300">
               <div className="text-lg font-bold leading-none">{counts.ready ? counts.vehicles : "…"}</div>
               <div className="text-[9px] uppercase tracking-wider text-neutral-400">cars</div>
             </div>
@@ -811,7 +811,7 @@ export default function LiveCamera({
         )}
         {source === "phone" && !phoneVideoPlaying && !remoteOpen && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-neutral-300">
-            <Smartphone className="h-8 w-8 text-green-400" />
+            <Smartphone className="h-8 w-8 text-brand-300" />
             {phoneStatus.state === "error" ? <span className="text-red-300">{phoneStatus.message}</span> : <span>Waiting for your phone… code <b className="font-mono">{remoteCode}</b></span>}
             <button onClick={() => setRemoteOpen(true)} className="rounded-md border border-neutral-600 px-3 py-1.5 text-xs hover:border-neutral-400">Show QR code</button>
           </div>
@@ -822,7 +822,7 @@ export default function LiveCamera({
 
         {!streaming && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
-            <ScanSearch className="h-10 w-10 text-green-400" />
+            <ScanSearch className="h-10 w-10 text-brand-300" />
             <p className="text-sm text-neutral-200">Point a camera at the lot, or open a photo or video of it</p>
             <p className="max-w-md text-xs leading-relaxed text-neutral-500">
               Vehicles are detected on this device with a YOLO11 model (no upload needed), tracked frame to frame with a
@@ -929,7 +929,7 @@ function Btn({ children, active, onClick, disabled, tone }) {
       onClick={onClick}
       disabled={disabled}
       className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        active ? "border-green-500 bg-green-500/10 text-green-300" : "border-neutral-700 bg-neutral-900 text-neutral-300 hover:border-neutral-500 hover:text-white"
+        active ? "border-brand-500 bg-brand-500/10 text-brand-300" : "border-neutral-700 bg-neutral-900 text-neutral-300 hover:border-neutral-500 hover:text-white"
       }`}
       style={active && tone ? { borderColor: tone, color: tone, backgroundColor: `${tone}1a` } : undefined}
     >

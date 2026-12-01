@@ -57,7 +57,7 @@ export default function FindMyCar() {
   const onSite = session?.status === "active";
 
   return (
-    <div className="min-h-screen bg-[#121212] text-white">
+    <div className="min-h-screen bg-[#0b111b] text-white">
       <div className="mx-auto max-w-3xl px-4 py-8 sm:py-12">
         <Link
           to="/"
@@ -85,13 +85,13 @@ export default function FindMyCar() {
               onChange={(event) => setQuery(event.target.value)}
               placeholder="SP-1042"
               inputMode="numeric"
-              className="w-full rounded-xl border border-neutral-800 bg-[#181c19] py-3 pl-10 pr-3 font-mono text-base tracking-wider text-white placeholder:text-neutral-600 focus:border-green-500 focus:outline-none"
+              className="w-full rounded-xl border border-neutral-800 bg-[#121a27] py-3 pl-10 pr-3 font-mono text-base tracking-wider text-white placeholder:text-neutral-600 focus:border-brand-500 focus:outline-none"
             />
           </div>
           <button
             type="submit"
             disabled={busy || !query.trim()}
-            className="flex items-center justify-center gap-2 rounded-xl bg-green-500 px-6 py-3 text-sm font-semibold text-neutral-900 transition-colors hover:bg-green-400 disabled:opacity-40"
+            className="flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand-400 disabled:opacity-40"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CarFront className="h-4 w-4" />}
             Find
@@ -115,10 +115,10 @@ export default function FindMyCar() {
         )}
 
         {session && (
-          <div className="mt-6 overflow-hidden rounded-2xl border border-neutral-800 bg-[#141a16]">
+          <div className="mt-6 overflow-hidden rounded-2xl border border-neutral-800 bg-[#121a27]">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-800 px-5 py-4">
               <div>
-                <p className="font-mono text-xl font-bold text-green-400">{session.vehicle_id}</p>
+                <p className="font-mono text-xl font-bold text-brand-300">{session.vehicle_id}</p>
                 <p className="mt-0.5 text-[11px] text-neutral-500">
                   Temporary visual ID · not a licence plate
                 </p>

@@ -13,7 +13,7 @@ import { toLocalBox } from "../osm.js";
 // neighbourhood (drawn closer to the ground colour so the complex stands out).
 const THEMES = {
   dark: {
-    bg: 0x0c1218, ground: 0x151c24, grass: 0x18301f, wood: 0x15291c, pitch: 0x1b3a26, water: 0x123150,
+    bg: 0x0b111b, ground: 0x151c24, grass: 0x18301f, wood: 0x15291c, pitch: 0x1b3a26, water: 0x123150,
     road: 0x2b3540, roadMajor: 0x3d4855, roadEdge: 0x10161c, path: 0x26303a, rail: 0x4a5561,
     lot: 0x163352, lotEdge: 0x3b82c4, garage: 0x1d4f80, garageRoof: 0x2a6aa6,
     siteRoof: 0x6a7c92, siteWall: 0x4b5a6d, aroundRoof: 0x2e3946, aroundWall: 0x232c37,

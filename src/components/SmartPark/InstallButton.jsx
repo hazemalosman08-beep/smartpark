@@ -17,7 +17,7 @@ export default function InstallButton() {
     <div className="relative">
       <button
         onClick={() => (ios ? setShowIosTip((v) => !v) : promptInstall())}
-        className="flex items-center gap-1.5 rounded-md bg-green-500 px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-green-400"
+        className="flex items-center gap-1.5 rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-400"
       >
         <Download className="h-3.5 w-3.5" /> Install app
       </button>

@@ -85,8 +85,8 @@ export default function PhoneCamera() {
 
   if (!active) {
     return (
-      <main className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-[#0f1311] px-6 text-center text-white">
-        <Camera className="h-10 w-10 text-green-400" />
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-[#0b111b] px-6 text-center text-white">
+        <Camera className="h-10 w-10 text-brand-300" />
         <div>
           <h1 className="text-xl font-semibold">Use this phone as the camera</h1>
           <p className="mt-2 text-sm text-neutral-400">Enter the 6-digit code shown on the computer (scanning its QR code fills it in).</p>
@@ -102,7 +102,7 @@ export default function PhoneCamera() {
             className="w-full rounded-lg border border-neutral-700 bg-neutral-900 px-4 py-4 text-center font-mono text-3xl tracking-[0.3em] text-white"
           />
           {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-          <button disabled={code.length !== 6} className="rounded-lg bg-green-500 px-4 py-3 text-sm font-semibold text-neutral-950 disabled:opacity-40">
+          <button disabled={code.length !== 6} className="rounded-lg bg-brand-500 px-4 py-3 text-sm font-semibold text-white disabled:opacity-40">
             Start camera
           </button>
         </form>

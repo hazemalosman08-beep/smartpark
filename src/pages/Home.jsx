@@ -35,7 +35,7 @@ function CameraSlot({ host, active, className }) {
 }
 
 export default function Home() {
-  const [tab, setTab] = useState("camera");
+  const [tab, setTab] = useState("campus");
   const [calibration, setCalibrationState] = useState(() => loadLocalCalibration() || normalizeCalibration(EMPTY_CALIBRATION));
   const [remoteCode, setRemoteCode] = useState("");
   const [live, setLive] = useState({ tracks: [], statuses: EMPTY_MAP, streaming: false });
@@ -395,17 +395,17 @@ export default function Home() {
     : calibration.stalls.length ? `${calibration.stalls.length} stalls mapped` : "Lot not mapped yet";
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0f1311] text-white">
+    <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
       <TopBar tab={tab} setTab={setTab} status={status} />
 
       {/* The camera keeps running while the plan is open, so the plan stays live. */}
       <main className={tab === "camera" ? "flex flex-1 flex-col gap-3 p-3 lg:p-4" : "hidden"}>
         {!feedSetup && activeFeed && (
-          <section className="flex flex-wrap items-center gap-2 rounded-xl border border-green-500/30 bg-green-500/[0.05] px-3 py-2 text-xs text-green-100">
+          <section className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-500/30 bg-brand-500/[0.05] px-3 py-2 text-xs text-brand-100">
             <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" /><span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" /></span>
             This camera is the live feed for <b>{activeFeed.lotName || "a lot"}</b> · {activeFeed.placeName}
-            {activeFeed.reading && <span className="text-green-200/70">· {activeFeed.reading.free} of {activeFeed.reading.total} free</span>}
-            <button onClick={() => setActiveFeedId(null)} className="ml-auto rounded-md px-2 py-1 ring-1 ring-green-400/40 hover:bg-white/5">Stop feed</button>
+            {activeFeed.reading && <span className="text-brand-200/70">· {activeFeed.reading.free} of {activeFeed.reading.total} free</span>}
+            <button onClick={() => setActiveFeedId(null)} className="ml-auto rounded-md px-2 py-1 ring-1 ring-brand-400/40 hover:bg-white/5">Stop feed</button>
           </section>
         )}
         <ComplexBar
@@ -506,7 +506,7 @@ export default function Home() {
 
       {tab === "lot" && (
         <main className="grid flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_340px] lg:p-4">
-          <section className="flex min-h-[60vh] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-[#121714]">
+          <section className="flex min-h-[60vh] flex-col overflow-hidden rounded-xl border border-neutral-800 bg-[#121a27]">
             <div className="flex flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2">
               <span className="text-[10px] font-semibold tracking-[0.2em] text-neutral-500">LOT PLAN</span>
               <span className="text-[11px] text-neutral-400">
@@ -528,7 +528,7 @@ export default function Home() {
               )}
             </div>
             {!lot.rectified && lot.stalls.length > 0 && !calibration.sample && calibration.view !== "overhead" && (
-              <p className="border-b border-neutral-800 bg-sky-500/5 px-3 py-1.5 text-[11px] text-sky-200">
+              <p className="border-b border-neutral-800 bg-brand-500/5 px-3 py-1.5 text-[11px] text-brand-200">
                 The plan follows the camera's perspective. For a true-to-scale plan, use <b>Lot corners</b> (under More tools) on the Camera tab
                 and enter the lot's size in metres.
               </p>

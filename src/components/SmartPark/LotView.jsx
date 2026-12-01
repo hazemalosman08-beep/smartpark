@@ -83,7 +83,7 @@ export default function LotView({ lot, statuses, tracks = [], recommended = null
       </defs>
 
       {/* ground */}
-      <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill="#141a16" />
+      <rect x={bounds.x} y={bounds.y} width={bounds.w} height={bounds.h} fill="#121a27" />
       {showPhoto ? (
         <image href={backdrop.href} x={backdrop.x} y={backdrop.y} width={backdrop.w} height={backdrop.h} preserveAspectRatio="none" opacity="0.95" />
       ) : (

@@ -15,7 +15,7 @@ export function OccupancyCard({ total, occupied }) {
   const pct = total ? Math.round((occupied / total) * 100) : 0;
   const tone = pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-yellow-400" : "bg-green-500";
   return (
-    <section className="rounded-xl border border-neutral-800 bg-[#151b17] p-4">
+    <section className="rounded-xl border border-neutral-800 bg-[#121a27] p-4">
       <h3 className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.2em] text-neutral-500"><Gauge className="h-3.5 w-3.5" /> OCCUPANCY</h3>
       <div className="mt-2 flex items-end justify-between gap-3">
         <div className="font-mono text-4xl font-black leading-none text-white">{pct}<span className="text-xl">%</span></div>
@@ -41,8 +41,8 @@ const Stat = ({ value, label, cls }) => (
 
 export function GuidanceCard({ recommended, distanceMeters, full }) {
   return (
-    <section className="rounded-xl border border-green-500/30 bg-green-500/5 p-4">
-      <h3 className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.2em] text-green-400/80"><Navigation className="h-3.5 w-3.5" /> NEXT DRIVER</h3>
+    <section className="rounded-xl border border-brand-500/30 bg-brand-500/5 p-4">
+      <h3 className="flex items-center gap-2 text-[10px] font-semibold tracking-[0.2em] text-brand-300/80"><Navigation className="h-3.5 w-3.5" /> NEXT DRIVER</h3>
       {recommended ? (
         <p className="mt-1.5 text-sm text-neutral-200">
           Go to <span className="rounded bg-green-500 px-1.5 py-0.5 font-mono font-bold text-neutral-950">{recommended.label}</span>
@@ -70,7 +70,7 @@ export function SimulationCard({ running, onToggle, rate, onRate, onAdd, onRemov
         <span className="w-14 text-right font-mono text-neutral-200">{rate}/min</span>
       </label>
       <div className="mt-3 flex gap-2">
-        <button onClick={onAdd} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-green-500/60 py-1.5 text-xs text-green-300 hover:bg-green-500/10"><Plus className="h-3 w-3" /> Car arrives</button>
+        <button onClick={onAdd} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-brand-500/60 py-1.5 text-xs text-brand-300 hover:bg-brand-400/10"><Plus className="h-3 w-3" /> Car arrives</button>
         <button onClick={onRemove} className="flex flex-1 items-center justify-center gap-1 rounded-md border border-red-500/60 py-1.5 text-xs text-red-300 hover:bg-red-500/10"><Minus className="h-3 w-3" /> Car leaves</button>
       </div>
     </section>
@@ -85,7 +85,7 @@ export function VehicleList({ tracks, selected, onSelect }) {
   }, []);
   const list = [...tracks].filter((t) => t.vehicle_id).sort((a, b) => String(a.vehicle_id).localeCompare(String(b.vehicle_id)));
   return (
-    <section className="flex min-h-0 flex-col rounded-xl border border-neutral-800 bg-[#151b17]">
+    <section className="flex min-h-0 flex-col rounded-xl border border-neutral-800 bg-[#121a27]">
       <h3 className="flex items-center gap-2 border-b border-neutral-800 px-4 py-2.5 text-[10px] font-semibold tracking-[0.2em] text-neutral-500">
         <Car className="h-3.5 w-3.5" /> VEHICLES <span className="ml-auto font-mono text-neutral-300">{list.length}</span>
       </h3>
@@ -116,7 +116,7 @@ export function VehicleList({ tracks, selected, onSelect }) {
 
 export function EventLog({ events }) {
   return (
-    <section className="flex min-h-0 flex-col rounded-xl border border-neutral-800 bg-[#151b17]">
+    <section className="flex min-h-0 flex-col rounded-xl border border-neutral-800 bg-[#121a27]">
       <h3 className="flex items-center gap-2 border-b border-neutral-800 px-4 py-2.5 text-[10px] font-semibold tracking-[0.2em] text-neutral-500">
         <ListOrdered className="h-3.5 w-3.5" /> ACTIVITY
       </h3>
@@ -144,7 +144,7 @@ export function EmptyLot({ onSample, onCamera }) {
         exactly that layout and shows every car where it really is. You can also explore a sample lot.
       </p>
       <div className="flex gap-2">
-        <button onClick={onCamera} className="rounded-md border border-green-500 px-4 py-2 text-xs text-green-300 hover:bg-green-500/10">Map my lot</button>
+        <button onClick={onCamera} className="rounded-md border border-brand-500 px-4 py-2 text-xs text-brand-300 hover:bg-brand-400/10">Map my lot</button>
         <button onClick={onSample} className="rounded-md border border-neutral-600 px-4 py-2 text-xs text-neutral-300 hover:border-neutral-400">Load sample lot</button>
       </div>
     </div>

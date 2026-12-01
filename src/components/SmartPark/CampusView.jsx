@@ -71,7 +71,7 @@ function clampBox(b, maxM, centre) {
 const FAR_WALK_M = 800;
 
 function StepDot({ n, active = false, done = false }) {
-  return <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${done ? "bg-sky-500/30 text-sky-100" : active ? "bg-amber-400 text-neutral-900" : "bg-neutral-700 text-neutral-300"}`}>{n}</span>;
+  return <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${done ? "bg-brand-500/25 text-brand-100" : active ? "bg-brand-500 text-white" : "bg-neutral-700 text-neutral-300"}`}>{n}</span>;
 }
 
 // The lot chosen for the driver: the first option, unless even that is too
@@ -108,40 +108,40 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
   }, [lot, engine]);
   const used = o && o.total ? 1 - o.free / o.total : 0;
   return (
-    <div ref={ref} className="absolute z-10 w-60 -translate-x-1/2 -translate-y-[calc(100%+14px)] rounded-xl bg-[#14361f]/95 p-3 text-center text-sm text-white shadow-2xl ring-2 ring-green-400/70 backdrop-blur" style={{ visibility: "hidden" }}>
-      <button onClick={onClose} aria-label="Close" className="absolute right-2 top-2 text-green-100/60 hover:text-white"><X className="h-3.5 w-3.5" /></button>
+    <div ref={ref} className="absolute z-10 w-60 -translate-x-1/2 -translate-y-[calc(100%+14px)] rounded-xl bg-[#13254a]/95 p-3 text-center text-sm text-white shadow-2xl ring-2 ring-brand-400/70 backdrop-blur" style={{ visibility: "hidden" }}>
+      <button onClick={onClose} aria-label="Close" className="absolute right-2 top-2 text-brand-100/60 hover:text-white"><X className="h-3.5 w-3.5" /></button>
       <p className="px-4 text-base font-bold leading-tight">{lot.name || (/multi/.test(lot.kind) ? "Parking structure" : "Parking lot")}</p>
-      <p className="mt-0.5 text-[11px] text-green-100/70">{/multi/.test(lot.kind) ? "Parking structure" : "Surface lot"}{lot.point ? " · location only" : ""}{lot.capacity ? ` · ${lot.capacity} spaces` : ""}{lot.fee === "yes" ? " · paid" : ""}{lot.access && lot.access !== "yes" ? ` · ${lot.access}` : ""}</p>
+      <p className="mt-0.5 text-[11px] text-brand-100/70">{/multi/.test(lot.kind) ? "Parking structure" : "Surface lot"}{lot.point ? " · location only" : ""}{lot.capacity ? ` · ${lot.capacity} spaces` : ""}{lot.fee === "yes" ? " · paid" : ""}{lot.access && lot.access !== "yes" ? ` · ${lot.access}` : ""}</p>
       {o && (
         <div className="mt-2 text-left">
-          <p className="flex items-baseline justify-between"><FreeBadge o={o} className="text-sm" /><span className="text-[11px] text-green-100/60">of {o.total}{o.estimated ? " (size estimate)" : ""}</span></p>
+          <p className="flex items-baseline justify-between"><FreeBadge o={o} className="text-sm" /><span className="text-[11px] text-brand-100/60">of {o.total}{o.estimated ? " (size estimate)" : ""}</span></p>
           {!o.stale && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.round(used * 100)}%`, background: LEVEL_COLOR[occupancyLevel(o)] }} /></div>}
-          <p className="mt-1 text-[10px] text-green-100/60">{o.live ? `Camera reading ${ago(o.at)}` : `Simulated: ${o.trend > 0 ? "filling up" : o.trend < 0 ? "emptying" : "steady"}`}</p>
+          <p className="mt-1 text-[10px] text-brand-100/60">{o.live ? `Camera reading ${ago(o.at)}` : `Simulated: ${o.trend > 0 ? "filling up" : o.trend < 0 ? "emptying" : "steady"}`}</p>
         </div>
       )}
-      {!o && !staff && <p className="mt-1 text-[11px] text-green-100/60">No camera on this lot yet</p>}
+      {!o && !staff && <p className="mt-1 text-[11px] text-brand-100/60">No camera on this lot yet</p>}
       {staff && feed?.reading?.spaces?.length > 0 && (
-        <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-green-100/80">
+        <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
           <p className="mb-1">Line the spaces up with the lot:</p>
           <div className="flex flex-wrap justify-center gap-1">
             {[["Turn", { rot: ((pl.rot || 0) + 1) % 4 }], ["Flip", { flip: !pl.flip }], ["Smaller", { size: (pl.size || 1) / 1.1 }], ["Bigger", { size: (pl.size || 1) * 1.1 }],
               ["↑", { dy: (pl.dy || 0) - 4 }], ["↓", { dy: (pl.dy || 0) + 4 }], ["←", { dx: (pl.dx || 0) - 4 }], ["→", { dx: (pl.dx || 0) + 4 }]].map(([t, patch]) => (
-              <button key={t} onClick={() => place(patch)} className="rounded bg-[#0b1f12] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">{t}</button>
+              <button key={t} onClick={() => place(patch)} className="rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">{t}</button>
             ))}
           </div>
         </div>
       )}
       {feed?.reading?.spaces?.length > 0 && (
-        <button onClick={() => onInside(feed)} className="mt-2 w-full text-center text-[11px] text-green-200/80 underline hover:text-white">Open the full-screen guide</button>
+        <button onClick={() => onInside(feed)} className="mt-2 w-full text-center text-[11px] text-brand-200/80 underline hover:text-white">Open the full-screen guide</button>
       )}
       {staff && !feed && lot.id && (
-        <button onClick={onAdd} className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0b1f12] px-3 py-2 text-sm font-medium text-white ring-1 ring-white/10 hover:bg-black">
+        <button onClick={onAdd} className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-3 py-2 text-sm font-medium text-white ring-1 ring-white/10 hover:bg-black">
           <Plus className="h-4 w-4" /> Add live feed
         </button>
       )}
       {staff && feed && (
         <div className="mt-2.5 flex gap-1.5">
-          <button onClick={() => onOpen(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1f12] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">
+          <button onClick={() => onOpen(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">
             <Video className="h-3.5 w-3.5" /> {active ? "Camera running" : "Open camera"}
           </button>
           <button onClick={() => onRemove(feed)} className="rounded-lg px-2 py-1.5 text-xs text-red-200 ring-1 ring-red-400/40 hover:bg-red-500/10">Remove</button>
@@ -506,7 +506,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   return (
     <div className="flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4">
       <aside className="flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0">
-        <p className="-mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-sky-200"><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
+        <p className="-mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-brand-200"><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
         <div className="flex gap-2 px-0.5">
           <TypePick id="sp-countries" label="Country" placeholder="Any country" options={COUNTRIES} value={country}
             onChange={(c) => { setCountryCode(c?.code || ""); if (c?.code !== "US") setStateCode(""); typed.current = true; }} />
@@ -537,7 +537,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               {places.map((p, i) => (
                 <button type="button" key={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => load(p)} onMouseEnter={() => setActive(i)}
                   className={`flex w-full items-start gap-2.5 px-3 py-2 text-left ${i === active ? "bg-white/10" : ""}`}>
-                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-300" />
                   <span className="min-w-0">
                     <span className="block truncate text-sm text-white">{p.name}</span>
                     <span className="block text-[11px] leading-snug text-neutral-400">{p.detail}</span>
@@ -552,7 +552,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <div className="absolute z-30 mt-1 w-full rounded-xl border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-400">No places found{where ? ` in ${where}` : ""}</div>
           )}
         </form>
-        {busy && <p className="flex items-center gap-2 text-sm text-sky-200"><Loader2 className="h-4 w-4 animate-spin" /> {busy}</p>}
+        {busy && <p className="flex items-center gap-2 text-sm text-brand-200"><Loader2 className="h-4 w-4 animate-spin" /> {busy}</p>}
         {error && <p className="rounded-md bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>}
         {osm?.limited && <p className="text-[11px] text-amber-200/80">This place is large: it opens on its main site. Drag the map to explore the rest; it loads as you go.</p>}
         {(!osm || busy) && (
@@ -563,8 +563,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </section>
         )}
         {osm && !busy && (
-          <section className="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-3">
-            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-amber-100"><StepDot n={2} active /> Where are you going?</p>
+          <section className="rounded-xl border border-brand-400/35 bg-brand-500/[0.07] p-3">
+            <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-white"><StepDot n={2} active /> Where are you going?</p>
             <div className="relative">
               <input
                 value={goText}
@@ -601,7 +601,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             )}
             {trip?.chosen && feedByLot.get(trip.chosen.lot.id)?.reading?.spaces?.length > 0 && (
               <button onClick={() => setInsideId(feedByLot.get(trip.chosen.lot.id).id)}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-green-500 px-3 py-2.5 text-sm font-semibold text-neutral-950 hover:bg-green-400">
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-3 py-2.5 text-sm font-semibold text-white hover:bg-brand-400">
                 <Car className="h-4 w-4" /> Full-screen guide into {trip.chosen.lot.name || "this lot"}
               </button>
             )}
@@ -610,11 +610,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 <div className="flex items-center justify-between">
                   <p className="text-[11px] uppercase tracking-wider text-neutral-500">{trip.chosen || trip.options.some((o) => o.allowed !== false && o.walkMeters <= FAR_WALK_M) ? "Closest parking" : "Lots in the data (far)"}</p>
                   <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-300">
-                    <input type="checkbox" checked={permit} onChange={(e) => setPermit(e.target.checked)} className="h-3.5 w-3.5 accent-amber-400" /> I have a parking permit
+                    <input type="checkbox" checked={permit} onChange={(e) => setPermit(e.target.checked)} className="h-3.5 w-3.5 accent-brand-500" /> I have a parking permit
                   </label>
                 </div>
                 {shownTrip?.target && (
-                  <p className="rounded-lg bg-green-500/15 px-2.5 py-2 text-sm text-green-50 ring-1 ring-green-400/40">
+                  <p className="rounded-lg bg-brand-500/15 px-2.5 py-2 text-sm text-brand-50 ring-1 ring-brand-400/40">
                     Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {trip.chosen.lot.name || "this lot"}: the free space closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). The camera shows it free now.
                   </p>
                 )}
@@ -639,9 +639,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </section>
         )}
         {osm && staff && (
-          <section className="rounded-xl border border-green-500/30 bg-green-500/[0.05] p-3 text-sm">
-            <p className="flex items-center gap-2 font-semibold text-green-100"><ShieldCheck className="h-4 w-4 text-green-300" /> Staff: live feeds</p>
-            <p className="mt-1 text-xs text-green-100/70">Tap a parking lot on the map, then <b>+ Add live feed</b> to connect its camera. Drivers then see its free spaces.</p>
+          <section className="rounded-xl border border-brand-500/30 bg-brand-500/[0.05] p-3 text-sm">
+            <p className="flex items-center gap-2 font-semibold text-brand-100"><ShieldCheck className="h-4 w-4 text-brand-300" /> Staff: live feeds</p>
+            <p className="mt-1 text-xs text-brand-100/70">Tap a parking lot on the map, then <b>+ Add live feed</b> to connect its camera. Drivers then see its free spaces.</p>
             {placeFeeds.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {placeFeeds.map((f) => {
@@ -650,7 +650,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                   return (
                     <li key={f.id}>
                       <button onClick={() => { if (lot) { engine.current?.flyToLot(lot); setPicked(lot); } }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-neutral-200 ring-1 ring-white/10 hover:bg-white/5">
-                        <Video className={`h-3.5 w-3.5 shrink-0 ${f.id === activeFeedId ? "text-green-400" : "text-neutral-500"}`} />
+                        <Video className={`h-3.5 w-3.5 shrink-0 ${f.id === activeFeedId ? "text-brand-300" : "text-neutral-500"}`} />
                         <span className="min-w-0 flex-1 truncate">{f.lotName || "Unnamed lot"}</span>
                         {o ? <FreeBadge o={o} /> : <span className="text-neutral-500">no reading yet</span>}
                       </button>
@@ -692,7 +692,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               <p className="px-2 py-1 text-[11px] uppercase tracking-[0.18em] text-neutral-500">Parking ({lots.length})</p>
               {lots.map((l) => (
                 <button key={l.id} onClick={() => { engine.current?.flyToLot(l); setPicked(l); }}
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-white/5 ${picked?.id === l.id ? "bg-sky-500/15 text-sky-100" : "text-neutral-200"}`}>
+                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-white/5 ${picked?.id === l.id ? "bg-sky-500/15 text-brand-100" : "text-neutral-200"}`}>
                   <span className="flex h-5 w-5 items-center justify-center rounded text-[11px] font-black text-white" style={{ background: occ?.get(l.id) ? LEVEL_COLOR[occupancyLevel(occ.get(l.id))] : "#0ea5e9" }}>P</span>
                   <span className="truncate">{l.name || (/multi/.test(l.kind) ? "Parking structure" : "Unnamed lot")}</span>
                   <span className="ml-auto shrink-0 text-xs text-neutral-500">
@@ -707,11 +707,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         )}
       </aside>
 
-      <section style={{ height: "max(420px, calc(100vh - 90px))" }} className="relative order-first min-h-0 w-full flex-1 overflow-hidden rounded-xl lg:order-none border border-neutral-800 bg-[#0b1117]">
-        <canvas ref={canvasRef} className="block h-full w-full touch-none" aria-label="3D map of the complex" />
+      <section style={{ height: "max(420px, calc(100vh - 90px))" }} className={`relative ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 overflow-hidden rounded-xl lg:order-none border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
+        <canvas ref={canvasRef} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="3D map of the complex" />
         {!osm && !busy && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-neutral-300">
-            <Building2 className="h-10 w-10 text-sky-300" />
+            <Building2 className="h-10 w-10 text-brand-300" />
             <p className="max-w-md text-sm">Find a university, hospital or stadium by name: its buildings, roads and parking lots are built in 3D from OpenStreetMap.</p>
             <button
               onClick={async () => {
@@ -719,24 +719,24 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 try { const r = await fetch(`${import.meta.env.BASE_URL || "/"}demo/wayne-state-osm.json`); await openFile(await r.blob(), "Wayne State University"); typed.current = false; setQuery("Wayne State University"); } catch { setError("Could not load the demo"); }
                 setBusy("");
               }}
-              className="rounded-md border border-sky-400/50 px-3 py-1.5 text-sm text-sky-200 hover:bg-sky-500/10">Load the Wayne State demo</button>
+              className="rounded-md border border-brand-400/50 px-3 py-1.5 text-sm text-brand-200 hover:bg-brand-500/10">Load the Wayne State demo</button>
             <button onClick={() => fileRef.current?.click()} className="flex items-center gap-1.5 text-xs text-neutral-400 underline"><FileUp className="h-3.5 w-3.5" /> or open an OpenStreetMap (Overpass JSON) file</button>
           </div>
         )}
         <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ""; }} />
         {loadingMore && (
-          <p className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/65 px-3 py-1 text-xs text-sky-100 ring-1 ring-white/10 backdrop-blur">
+          <p className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/65 px-3 py-1 text-xs text-brand-100 ring-1 ring-white/10 backdrop-blur">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading more of the map…
           </p>
         )}
         {osm && (
-          <p className="pointer-events-none absolute bottom-2 left-3 max-w-[60%] text-[11px] text-neutral-400">
+          <p className="pointer-events-none absolute bottom-12 left-3 max-w-[80%] sm:bottom-2 sm:max-w-[60%] text-[11px] text-neutral-400">
             {touch ? "One finger: move · Two fingers: pinch to zoom, twist to turn, slide up or down to tilt" : "Drag: move · Scroll: zoom · Hold click + scroll, or right-drag: tilt and turn"}
           </p>
         )}
         {occ && (
-          <div className={`pointer-events-none absolute left-3 top-3 max-w-[70%] rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-green-400/40"}`}>
-            <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-green-200"}`}>
+          <div className={`pointer-events-none absolute left-3 top-3 max-w-[70%] rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
+            <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
               {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : `Live from ${feedOcc.size} camera${feedOcc.size === 1 ? "" : "s"}`}
             </p>
@@ -761,7 +761,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               {[picked.building.name && picked.building.address, picked.building.inComplex === false ? `Outside ${osm?.name || "the complex"}` : "", !picked.building.name ? "No name on OpenStreetMap" : ""].filter(Boolean).join(" · ")}
             </p>
             <button onClick={() => goTo({ ...picked.building, name: picked.building.name || picked.building.address || "Selected building" })}
-              className="mt-2 flex items-center gap-1.5 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500"><Car className="h-3.5 w-3.5" /> Park closest to here</button>
+              className="mt-2 flex items-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-500"><Car className="h-3.5 w-3.5" /> Park closest to here</button>
           </div>
         )}
         {picked && !picked.building && (
@@ -771,35 +771,35 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
         )}
         {staff && feedSetup && (
-          <div className="absolute inset-0 z-30 flex flex-col overflow-auto bg-[#0b1117]">
-            <section className="sticky top-0 z-10 border-b border-green-500/30 bg-[#0d1f14]/95 px-4 py-3 text-sm text-green-50 backdrop-blur">
+          <div className="absolute inset-0 z-30 flex flex-col overflow-auto bg-[#0b111b]">
+            <section className="sticky top-0 z-10 border-b border-brand-500/30 bg-[#0f1d38]/95 px-4 py-3 text-sm text-brand-50 backdrop-blur">
               <div className="flex flex-wrap items-center gap-2">
-                <Video className="h-4 w-4 text-green-300" />
+                <Video className="h-4 w-4 text-brand-300" />
                 <p className="font-semibold">Live feed for {feedSetup.lotName || "this parking lot"} · {feedSetup.placeName}</p>
                 <div className="ml-auto flex items-center gap-2">
                   {feedSetup.stage === "aerial" ? (
                     <>
-                      <button onClick={onSkipAerial} className="rounded-md px-3 py-1.5 text-xs text-green-100 ring-1 ring-green-400/40 hover:bg-white/5">Skip</button>
+                      <button onClick={onSkipAerial} className="rounded-md px-3 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Skip</button>
                       <button onClick={() => aerial && onAerialDone(aerial)} disabled={!aerial?.calibration.stalls.length}
-                        className="rounded-md bg-green-500 px-4 py-1.5 text-sm font-semibold text-neutral-950 disabled:cursor-not-allowed disabled:opacity-40">
+                        className="rounded-md bg-brand-500 px-4 py-1.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
                         Next
                       </button>
                     </>
                   ) : (
                     <button onClick={onSaveFeed} disabled={!setupSpaces}
-                      className="rounded-md bg-green-500 px-3 py-1.5 text-xs font-semibold text-neutral-950 disabled:cursor-not-allowed disabled:opacity-40">
+                      className="rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
                       {feedSetup.aerialCal ? "Next: match the camera to the satellite picture" : "Save feed to lot"}{setupSpaces ? ` (${setupSpaces} spaces)` : ""}
                     </button>
                   )}
-                  <button onClick={onCancelFeed} className="rounded-md px-3 py-1.5 text-xs text-green-100 ring-1 ring-green-400/40 hover:bg-white/5">Cancel</button>
+                  <button onClick={onCancelFeed} className="rounded-md px-3 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Cancel</button>
                 </div>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
                 {[["aerial", "1 Satellite picture"], ["camera", "2 Camera"], ["link", "3 Match them"]].map(([k, t]) => (
-                  <span key={k} className={`rounded-full px-2 py-0.5 ${feedSetup.stage === k ? "bg-green-500 font-semibold text-neutral-950" : "bg-white/5 text-green-100/60"}`}>{t}</span>
+                  <span key={k} className={`rounded-full px-2 py-0.5 ${feedSetup.stage === k ? "bg-brand-500 font-semibold text-white" : "bg-white/5 text-brand-100/60"}`}>{t}</span>
                 ))}
               </div>
-              <p className="mt-1.5 text-xs text-green-100/80">
+              <p className="mt-1.5 text-xs text-brand-100/80">
                 {feedSetup.stage === "aerial"
                   ? <>Add a satellite image of the lot, then press <b>Next</b>. It becomes the lot&apos;s 3D animation.</>
                   : <>Now the <b>lot&apos;s camera</b>: Webcam, Phone camera, or a photo / video of it. Map its spaces (Find spaces automatically, or draw them).{feedSetup.aerialCal ? " Next you click 4 matching points on the camera and the satellite picture, so the camera's readings land on the right spaces." : ""}</>}
@@ -813,7 +813,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} onBack={() => setInsideId(null)} />}
-        <p className="absolute bottom-2 right-3 text-[11px] text-neutral-400">
+        <p className="absolute bottom-2 right-3 max-w-[90%] text-right text-[11px] text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
           <span className="ml-2 text-neutral-600" title="App version">v {typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"}</span>
         </p>
@@ -825,7 +825,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
 function Stat({ icon: Icon, value, label }) {
   return (
     <div className="rounded-lg bg-white/[0.03] px-1 py-2">
-      <p className="flex items-center justify-center gap-1 text-lg font-bold tabular-nums text-white">{Icon && <Icon className="h-4 w-4 text-sky-300" />}{value}</p>
+      <p className="flex items-center justify-center gap-1 text-lg font-bold tabular-nums text-white">{Icon && <Icon className="h-4 w-4 text-brand-300" />}{value}</p>
       <p className="text-[10px] leading-tight text-neutral-500">{label}</p>
     </div>
   );

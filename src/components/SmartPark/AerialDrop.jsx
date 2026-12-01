@@ -161,7 +161,7 @@ export default function AerialDrop({ onReady, lotOutline = null }) {
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); fromDrop(e.dataTransfer); }}
-        className={`relative flex min-h-[340px] ${url ? "" : "cursor-pointer"} flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed text-center transition ${over ? "border-green-400 bg-green-500/10" : "border-green-500/40 bg-white/[0.02] hover:bg-white/[0.04]"}`}
+        className={`relative flex min-h-[340px] ${url ? "" : "cursor-pointer"} flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed text-center transition ${over ? "border-brand-400 bg-brand-500/10" : "border-brand-500/40 bg-white/[0.02] hover:bg-white/[0.04]"}`}
       >
         {url ? (
           <div className="relative w-full">
@@ -193,36 +193,36 @@ export default function AerialDrop({ onReady, lotOutline = null }) {
           </div>
         ) : (
           <>
-            {fetching ? <Loader2 className="h-10 w-10 animate-spin text-green-300" /> : <ImagePlus className="h-10 w-10 text-green-300" />}
+            {fetching ? <Loader2 className="h-10 w-10 animate-spin text-brand-300" /> : <ImagePlus className="h-10 w-10 text-brand-300" />}
             <p className="text-lg font-semibold text-white">{fetching ? "Getting the satellite image of this lot…" : "Add satellite image"}</p>
-            <p className="max-w-md text-sm text-green-100/70">Drop a satellite or aerial picture of this lot here, click to choose one, or paste a screenshot (Cmd/Ctrl + V). Crop it to the lot so it fits the lot exactly.</p>
+            <p className="max-w-md text-sm text-brand-100/70">Drop a satellite or aerial picture of this lot here, click to choose one, or paste a screenshot (Cmd/Ctrl + V). Crop it to the lot so it fits the lot exactly.</p>
           </>
         )}
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { take(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
       {!url && lotOutline?.length > 0 && !fetching && (
-        <button onClick={fetchOnline} className="flex items-center gap-1.5 self-start rounded-md bg-green-500 px-3 py-1.5 text-sm font-semibold text-neutral-950"><Satellite className="h-4 w-4" /> Get the satellite image automatically</button>
+        <button onClick={fetchOnline} className="flex items-center gap-1.5 self-start rounded-md bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white"><Satellite className="h-4 w-4" /> Get the satellite image automatically</button>
       )}
       {url && (
         <div className="flex flex-wrap items-center gap-2">
           {cropping ? (
             <>
-              <button onClick={applyCrop} disabled={!box} className="flex items-center gap-1.5 rounded-md bg-green-500 px-3 py-1.5 text-sm font-semibold text-neutral-950 disabled:opacity-40"><Crop className="h-4 w-4" /> Crop</button>
-              <button onClick={() => { setCropping(false); setBox(null); }} className="rounded-md px-3 py-1.5 text-sm text-green-100 ring-1 ring-green-400/40 hover:bg-white/5">Cancel</button>
+              <button onClick={applyCrop} disabled={!box} className="flex items-center gap-1.5 rounded-md bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-40"><Crop className="h-4 w-4" /> Crop</button>
+              <button onClick={() => { setCropping(false); setBox(null); }} className="rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Cancel</button>
             </>
           ) : (
             <>
               <button onClick={() => { setCropping(true); setBox(null); }} className="flex items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-sm text-white ring-1 ring-white/15 hover:bg-white/15"><Crop className="h-4 w-4" /> Crop to the lot</button>
               {cropped && original.current && (
-                <button onClick={() => take(original.current, { meta: original.meta || null })} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-green-100 ring-1 ring-white/15 hover:bg-white/5"><RotateCcw className="h-4 w-4" /> Undo crop</button>
+                <button onClick={() => take(original.current, { meta: original.meta || null })} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><RotateCcw className="h-4 w-4" /> Undo crop</button>
               )}
-              <button onClick={() => inputRef.current?.click()} className="rounded-md px-3 py-1.5 text-sm text-green-100 ring-1 ring-white/15 hover:bg-white/5">Use my own image</button>
-              {lotOutline?.length > 0 && !meta.current && <button onClick={fetchOnline} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-green-100 ring-1 ring-white/15 hover:bg-white/5"><Satellite className="h-4 w-4" /> Get it automatically</button>}
+              <button onClick={() => inputRef.current?.click()} className="rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5">Use my own image</button>
+              {lotOutline?.length > 0 && !meta.current && <button onClick={fetchOnline} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><Satellite className="h-4 w-4" /> Get it automatically</button>}
             </>
           )}
         </div>
       )}
-      <p className="text-sm text-green-100/80">
+      <p className="text-sm text-brand-100/80">
         {busy ? <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding the spaces…</span>
           : error ? <span className="text-rose-200">{error}</span>
           : found ? <>{meta.current?.geo && <span className="mr-1 text-green-300">Satellite image fetched for this lot, searched inside its outline.</span>}Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, then press <b>Next</b>.</>

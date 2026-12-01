@@ -47,11 +47,11 @@ export default function FeedMatch({ cameraUrl, aerialUrl, cameraCal, aerialCal, 
   return (
     <div className="fixed inset-0 z-50 flex flex-col gap-3 overflow-auto bg-black/90 p-3 sm:p-5">
       <div className="flex items-center gap-3 text-white">
-        <Link2 className="h-5 w-5 text-green-300" />
+        <Link2 className="h-5 w-5 text-brand-300" />
         <h2 className="text-lg font-semibold">3 · Match the camera to the satellite picture</h2>
         <button onClick={onBack} className="ml-auto rounded-md p-1.5 text-neutral-300 hover:bg-white/10" aria-label="Back"><X className="h-5 w-5" /></button>
       </div>
-      <p className={`text-sm ${link ? "text-green-100" : "text-amber-200"}`}>{status}</p>
+      <p className={`text-sm ${link ? "text-brand-100" : "text-amber-200"}`}>{status}</p>
       <div className="flex flex-col gap-3 lg:flex-row">
         {pane("Camera", cameraUrl, (e) => { const s = hit(cameraCal.stalls, e); if (s) setPick(s.id); },
           cameraCal.stalls.map((s) => poly(s, { fill: s.id === pick || s.id === anchor?.cameraId ? "rgba(250,204,21,0.45)" : link?.pairs.has(s.id) ? "rgba(56,189,248,0.18)" : "rgba(239,68,68,0.15)", stroke: s.id === pick ? "#facc15" : "rgba(56,189,248,0.8)", strokeWidth: 0.25 })))}
@@ -63,8 +63,8 @@ export default function FeedMatch({ cameraUrl, aerialUrl, cameraCal, aerialCal, 
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button onClick={() => link && onSave({ H: link.H, auto: !anchor, matched: link.matched, total: link.total })} disabled={!link}
-          className="flex items-center gap-1.5 rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-neutral-950 disabled:opacity-40"><Check className="h-4 w-4" /> Looks right: save</button>
-        {anchor && <button onClick={() => setAnchor(null)} className="rounded-md px-3 py-2 text-sm text-green-100 ring-1 ring-white/15 hover:bg-white/5">Back to automatic</button>}
+          className="flex items-center gap-1.5 rounded-md bg-brand-500 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"><Check className="h-4 w-4" /> Looks right: save</button>
+        {anchor && <button onClick={() => setAnchor(null)} className="rounded-md px-3 py-2 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5">Back to automatic</button>}
         <button onClick={onManual} className="ml-auto text-xs text-neutral-400 underline hover:text-white">Match with 4 ground points instead</button>
       </div>
     </div>

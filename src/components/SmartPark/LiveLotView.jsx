@@ -46,7 +46,7 @@ export default function LiveLotView({ feed, lotName, onBack }) {
 
   const r = feed.reading;
   return (
-    <div className="absolute inset-0 z-20 flex flex-col bg-[#0b1117]">
+    <div className="absolute inset-0 z-20 flex flex-col bg-[#0b111b]">
       <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2 text-sm">
         <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-neutral-200 ring-1 ring-white/10 hover:bg-white/5"><ArrowLeft className="h-4 w-4" /> Campus map</button>
         <span className="font-semibold text-white">{lotName || feed.lotName || "Parking lot"}</span>

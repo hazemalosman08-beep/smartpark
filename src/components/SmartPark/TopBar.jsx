@@ -1,46 +1,57 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { Building2, Camera, Map, MonitorSmartphone, Navigation, ShieldCheck } from "lucide-react";
+import { Building2, Camera, Map, MonitorSmartphone, Navigation } from "lucide-react";
 import InstallButton from "@/components/SmartPark/InstallButton";
 
-const TABS = [
-  { key: "camera", label: "Camera", icon: Camera, hint: "Detect & map" },
-  { key: "lot", label: "Lot", icon: Map, hint: "Live plan" },
-  { key: "driver", label: "Driver", icon: MonitorSmartphone, hint: "Guide screen" },
-  // Two views of the same campus (to become two apps): drivers, and the
-  // complex's staff, who attach live camera feeds to its lots.
-  { key: "campus", label: "Campus", icon: Building2, hint: "User" },
-  { key: "staff", label: "Campus", icon: ShieldCheck, hint: "Staff" },
-];
+// Two audiences (to become two apps): drivers, and the complex's staff, who
+// set up cameras and attach their live feeds to the lots.
+const ROLES = {
+  driver: [{ key: "campus", label: "Campus map", icon: Building2 }],
+  staff: [
+    { key: "staff", label: "Campus map", icon: Building2 },
+    { key: "camera", label: "Cameras", icon: Camera },
+    { key: "lot", label: "Lot plan", icon: Map },
+    { key: "driver", label: "Guide screen", icon: MonitorSmartphone },
+  ],
+};
+export const roleOf = (tab) => (tab === "campus" ? "driver" : "staff");
 
 export default function TopBar({ tab, setTab, status }) {
+  const role = roleOf(tab);
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b border-neutral-800 px-4 py-2.5">
-      <h1 className="text-base font-bold tracking-[0.3em] text-green-400">SMARTPARK</h1>
-      <nav className="flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900 p-1" aria-label="Views">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            aria-current={tab === t.key ? "page" : undefined}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              tab === t.key ? "bg-green-500 text-neutral-950" : "text-neutral-300 hover:bg-neutral-800 hover:text-white"
-            }`}
-          >
-            <t.icon className="h-3.5 w-3.5" /> {t.label}
-            <span className={`hidden text-[10px] sm:inline ${tab === t.key ? "text-neutral-900/70" : "text-neutral-500"}`}>{t.hint}</span>
-          </button>
-        ))}
-      </nav>
-      {status && <span className="text-[11px] text-neutral-400">{status}</span>}
-      <div className="ml-auto" />
-      <InstallButton />
-      <Link
-        to="/find"
-        className="flex items-center gap-1.5 rounded-md border border-green-500/60 px-3 py-1.5 text-xs text-green-300 hover:bg-green-500/10"
-      >
-        <Navigation className="h-3.5 w-3.5" /> Find my car
-      </Link>
+    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0b111b]/90 backdrop-blur">
+      <div className="flex items-center gap-3 px-3 py-2 sm:px-4">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-500 text-base font-extrabold text-white shadow-[0_0_0_1px_rgba(255,255,255,0.15)_inset]">P</span>
+          <h1 className="text-[15px] font-semibold tracking-tight text-white">SmartPark</h1>
+        </div>
+        <div className="ml-1 flex rounded-full bg-white/[0.05] p-0.5 text-xs font-medium ring-1 ring-white/[0.08]" role="tablist" aria-label="Who is using the app">
+          {[["driver", "Drivers", "campus"], ["staff", "Staff", "staff"]].map(([r, label, first]) => (
+            <button key={r} role="tab" aria-selected={role === r} onClick={() => role !== r && setTab(first)}
+              className={`rounded-full px-3 py-1 transition-colors ${role === r ? "bg-white text-neutral-950" : "text-neutral-300 hover:text-white"}`}>{label}</button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <InstallButton />
+          <Link to="/find" className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-neutral-200 ring-1 ring-white/10 hover:bg-white/5">
+            <Navigation className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Find my car</span>
+          </Link>
+        </div>
+      </div>
+      {role === "staff" && (
+        <div className="flex items-center gap-3 overflow-x-auto px-3 pb-2 sm:px-4">
+          <nav className="flex shrink-0 items-center gap-1" aria-label="Views">
+            {ROLES.staff.map((t) => (
+              <button key={t.key} onClick={() => setTab(t.key)} aria-current={tab === t.key ? "page" : undefined}
+                className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  tab === t.key ? "bg-brand-500/15 text-brand-200 ring-1 ring-brand-400/40" : "text-neutral-400 hover:bg-white/5 hover:text-white"}`}>
+                <t.icon className="h-3.5 w-3.5" /> {t.label}
+              </button>
+            ))}
+          </nav>
+          {status && <span className="whitespace-nowrap text-[11px] text-neutral-500">{status}</span>}
+        </div>
+      )}
     </header>
   );
 }
