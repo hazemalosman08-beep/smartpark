@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Building2, Camera, Map, MonitorSmartphone, Navigation } from "lucide-react";
 import InstallButton from "@/components/SmartPark/InstallButton";
+import { getAccount, onAccountChange } from "@/lib/account";
 
 // Two audiences (to become two apps): drivers, and the complex's staff, who
 // set up cameras and attach their live feeds to the lots.
@@ -18,6 +19,8 @@ export const roleOf = (tab) => (tab === "campus" ? "driver" : "staff");
 
 export default function TopBar({ tab, setTab, status }) {
   const role = roleOf(tab);
+  const [account, setAccount] = useState(() => getAccount());
+  useEffect(() => onAccountChange(() => setAccount(getAccount())), []);
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0b111b]/90 backdrop-blur">
       <div className="flex items-center gap-3 px-3 py-2 sm:px-4">
@@ -36,6 +39,14 @@ export default function TopBar({ tab, setTab, status }) {
           <Link to="/find" className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-neutral-200 ring-1 ring-white/10 hover:bg-white/5">
             <Navigation className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Find my car</span>
           </Link>
+          {account ? (
+            <Link to="/account" title={`@${account.username}`} aria-label="Your account"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-500/20 text-sm font-semibold uppercase text-brand-100 ring-1 ring-brand-400/40 hover:bg-brand-500/30">
+              {(account.name || account.username)[0]}
+            </Link>
+          ) : (
+            <Link to="/account" className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200">Sign up</Link>
+          )}
         </div>
       </div>
       {role === "staff" && (

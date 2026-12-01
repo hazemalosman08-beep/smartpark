@@ -11,41 +11,15 @@ import { CampusScene } from "@/lib/three/campusScene";
 import { LEVEL_COLOR, createSimulation, occupancyLevel } from "@/lib/occupancySim";
 import { STATES, stateByCode } from "@/lib/usStates";
 import { addRecent, isSaved, readPlaces, removeRecent, toggleSaved } from "@/lib/savedPlaces";
-import { COUNTRIES, countryArea, countryByCode, matchOption } from "@/lib/countries";
+import { COUNTRIES, countryArea, countryByCode } from "@/lib/countries";
+import TypePick from "@/components/SmartPark/TypePick";
+import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
+import { Home } from "lucide-react";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* blocked */ } };
 
 // A box you can type in (with suggestions) or pick from: a country, a state.
-function TypePick({ label, options, value, onChange, placeholder, id }) {
-  const [text, setText] = useState(value?.name || "");
-  useEffect(() => { setText(value?.name || ""); }, [value?.code]); // eslint-disable-line react-hooks/exhaustive-deps
-  const commit = (t) => {
-    if (!t.trim()) { onChange(null); setText(""); return; }
-    const m = matchOption(options, t);
-    if (m) { onChange(m); setText(m.name); } else setText(value?.name || "");
-  };
-  return (
-    <label className="flex min-w-0 flex-1 flex-col gap-0.5 text-[10px] uppercase tracking-wider text-neutral-500">
-      {label}
-      <span className="relative">
-        <input
-          list={id} value={text} placeholder={placeholder} aria-label={label}
-          onChange={(e) => {
-            setText(e.target.value);
-            const m = options.find((o) => o.name.toLowerCase() === e.target.value.trim().toLowerCase());
-            if (m) onChange(m);
-          }}
-          onBlur={(e) => commit(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(e.currentTarget.value); e.currentTarget.blur(); } }}
-          className="w-full rounded-md border border-neutral-700 bg-neutral-900 py-1.5 pl-2 pr-6 text-xs normal-case tracking-normal text-white placeholder:text-neutral-500 focus:border-brand-400 focus:outline-none"
-        />
-        {value && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(null); setText(""); }} aria-label={`Clear ${label}`} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"><X className="h-3 w-3" /></button>}
-      </span>
-      <datalist id={id}>{options.map((o) => <option key={o.code} value={o.name} />)}</datalist>
-    </label>
-  );
-}
 
 // A big place can be explored up to this size (around its own point);
 // more of it is loaded as the view moves.
@@ -209,6 +183,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Saved (starred) and recently opened places, on this device.
   const [myPlaces, setMyPlaces] = useState(() => readPlaces());
   const [current, setCurrent] = useState(null); // the place on the map (to star it)
+  // The signed-up driver: their country, state and permit set the search and
+  // the lots; their home campus opens by itself.
+  const [account, setAccount] = useState(() => getAccount());
+  useEffect(() => onAccountChange(() => {
+    const a = getAccount();
+    setAccount(a);
+    if (a) { setCountryCode(a.country || ""); setStateCode(a.state || ""); setPermit(Boolean(a.permit)); }
+  }), []);
+  const openedHome = useRef(false);
   const [simOcc, setOcc] = useState(null); // simulated: Map lot id -> { free, total, estimated, trend }
   const [occAt, setOccAt] = useState(0);
   const occRef = useRef(null);
@@ -530,6 +513,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     </div>
   );
 
+  useEffect(() => {
+    if (openedHome.current || mode === "staff" || osm || busy || !account?.home) return;
+    openedHome.current = true;
+    load(account.home);
+  }, [account, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isHome = Boolean(account?.home && current && account.home.name === current.name && JSON.stringify(account.home.bounds) === JSON.stringify(current.bounds));
+
   // Drivers, before a place is chosen: one welcoming question instead of a form.
   const hero = mode !== "staff" && !osm && !busy;
   const nearMe = () => {
@@ -754,6 +744,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                   <button type="button" onClick={() => setMyPlaces((l) => toggleSaved(l, current))} title={isSaved(myPlaces, current) ? "Saved: click to remove" : "Save this place"}
                     className={`mt-0.5 flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${isSaved(myPlaces, current) ? "bg-amber-300/10 text-amber-200 ring-amber-300/40" : "text-neutral-300 ring-white/15 hover:bg-white/5"}`}>
                     <Star className={`h-3.5 w-3.5 ${isSaved(myPlaces, current) ? "fill-amber-300 text-amber-300" : ""}`} /> {isSaved(myPlaces, current) ? "Saved" : "Save"}
+                  </button>
+                )}
+                {current && account && (
+                  <button type="button" onClick={() => saveAccount({ ...account, home: isHome ? null : { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null } })}
+                    title={isHome ? "Your home campus: click to remove" : "Open this place every time you open SmartPark"}
+                    className={`mt-0.5 flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${isHome ? "bg-brand-500/15 text-brand-100 ring-brand-400/40" : "text-neutral-300 ring-white/15 hover:bg-white/5"}`}>
+                    <Home className="h-3.5 w-3.5" /> {isHome ? "Home" : "Make home"}
                   </button>
                 )}
               </p>

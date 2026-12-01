@@ -6,6 +6,7 @@ import ScrollToTop from './components/ScrollToTop';
 import Home from './pages/Home';
 import FindMyCar from './pages/FindMyCar';
 import PhoneCamera from './pages/PhoneCamera';
+import Account from './pages/Account';
 
 function App() {
   return (
@@ -16,6 +17,7 @@ function App() {
           <Route path="/" element={<Home />} />
           <Route path="/find" element={<FindMyCar />} />
           <Route path="/phone-camera" element={<PhoneCamera />} />
+          <Route path="/account" element={<Account />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Router>
