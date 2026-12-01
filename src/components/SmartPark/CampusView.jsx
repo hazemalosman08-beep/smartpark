@@ -537,7 +537,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Drivers, before a place is chosen: one welcoming question instead of a form.
   const hero = mode !== "staff" && !osm && !busy;
   const useSheet = mobile && !hero;
-  const PEEK = "32dvh";
+  // Closed, only the handle shows; pulled up, the details fill the screen
+  // under the search bars.
+  const PEEK = "calc(30px + env(safe-area-inset-bottom))";
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
@@ -567,15 +569,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         className={hero
         ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
         : useSheet
-          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${staff && feedSetup ? "hidden" : ""}`
+          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 ${sheet === "full" ? "overflow-y-auto" : "overflow-hidden"} overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${staff && feedSetup ? "hidden" : ""}`
           : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
         {useSheet && (
           <button type="button" aria-label={sheet === "full" ? "Show more map" : "Show more"}
             onClick={() => setSheet((v) => (v === "full" ? "peek" : "full"))}
             onTouchStart={(e) => { sheetY.current = e.touches[0].clientY; }}
             onTouchEnd={(e) => { const dy = e.changedTouches[0].clientY - (sheetY.current ?? e.changedTouches[0].clientY); if (dy < -25) setSheet("full"); else if (dy > 25) setSheet("peek"); sheetY.current = null; }}
-            className="sticky top-0 z-20 -mx-3 -mb-1 flex flex-col items-center bg-[#0e1524] pb-1 pt-2">
-            <span className="h-1.5 w-10 rounded-full bg-white/25" />
+            className="sticky top-0 z-20 -mx-3 -mb-1 flex h-[30px] shrink-0 flex-col items-center justify-center bg-[#0e1524]">
+            <span className="h-1.5 w-12 rounded-full bg-white/40" />
           </button>
         )}
         {hero ? (
