@@ -48,6 +48,59 @@ export async function searchPlaces(text, { signal, near = null, limit = 7, state
   return rankPlaces(places, q).slice(0, limit);
 }
 
+// Map features nobody drives to (left out of "Near you").
+const NOT_A_DESTINATION = /^(drinking water|bicycle rental|bicycle parking|bench|waste basket|waste disposal|recycling|toilets|vending machine|parking|parking entrance|parking space|motorcycle parking|post box|atm|telephone|charging station|shelter|fountain|clock|taxi|bus station|loading dock|grit bin|water point|letter box|smoking area|hunting stand|picnic table|bbq|compressed air|car wash|dog park|playground)$/;
+
+const REVERSE = PHOTON.replace(/api\/?$/, "reverse");
+
+/** Metres between two { lat, lon }. */
+export function distanceM(a, b) {
+  const r = Math.PI / 180, k = Math.cos(((a.lat + b.lat) / 2) * r);
+  return Math.hypot((b.lat - a.lat) * 111320, (b.lon - a.lon) * 111320 * k);
+}
+
+/**
+ * "Near you": named places around a point, nearest first, without the
+ * things nobody drives to (benches, bike stands…), one per name.
+ * Pure (tested without the network): geojson is Photon's answer.
+ */
+export function nearbyFromPhoton(geojson, at, limit = 12) {
+  const seen = new Set();
+  return photonToPlaces(geojson)
+    .filter((p) => !NOT_A_DESTINATION.test(p.kind))
+    .map((p) => ({ ...p, distance: Math.round(distanceM(at, p.centre)) }))
+    .sort((a, b) => a.distance - b.distance)
+    .filter((p) => { const k = p.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, limit);
+}
+
+/** Places around { lat, lon } (shops, pharmacies, campuses, cafés…), nearest first. */
+export async function nearbyPlaces(at, { signal, radiusKm = 1.5, limit = 12 } = {}) {
+  const url = new URL(REVERSE);
+  url.searchParams.set("lat", at.lat.toFixed(5));
+  url.searchParams.set("lon", at.lon.toFixed(5));
+  url.searchParams.set("radius", String(radiusKm));
+  url.searchParams.set("limit", "50");
+  url.searchParams.set("lang", "en");
+  for (const tag of ["shop", "amenity", "leisure", "tourism", "healthcare", "office"]) url.searchParams.append("osm_tag", tag);
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`Nearby places are busy (${res.status}).`);
+  return nearbyFromPhoton(await res.json(), at, limit);
+}
+
+/** Country code and state (name or code, as the map has it) of a point. */
+export async function regionAt(at, { signal } = {}) {
+  const url = new URL(REVERSE);
+  url.searchParams.set("lat", at.lat.toFixed(4));
+  url.searchParams.set("lon", at.lon.toFixed(4));
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("lang", "en");
+  const res = await fetch(url, { signal });
+  if (!res.ok) return null;
+  const p = (await res.json())?.features?.[0]?.properties;
+  return p ? { countryCode: String(p.countrycode || "").toUpperCase(), state: p.state || "" } : null;
+}
+
 /** Photon GeoJSON -> places (pure: tested without the network). */
 export function photonToPlaces(geojson) {
   const seen = new Set();

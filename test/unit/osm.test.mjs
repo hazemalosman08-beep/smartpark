@@ -278,3 +278,21 @@ test("more of a big place: merged once per feature, in the same local metres, co
   assert.deepEqual(merged.loaded, [box]);
   assert.equal(merged.buildings[0], first.buildings[0], "existing features keep their identity (an open trip stays valid)");
 });
+
+test("nearbyFromPhoton: nearest first, one per name, no benches or bike stands", async () => {
+  const { nearbyFromPhoton, distanceM } = await import("../../src/lib/osm.js");
+  const at = { lat: 42.3586, lon: -83.0697 };
+  const f = (name, value, lat, lon, key = "amenity") => ({ type: "Feature", properties: { osm_type: "N", osm_id: Math.round(lat * 1e6 + lon * 1e3), osm_key: key, osm_value: value, name, countrycode: "US", state: "Michigan" }, geometry: { type: "Point", coordinates: [lon, lat] } });
+  const geo = { features: [
+    f("Far Library", "library", 42.3686, -83.0697),
+    f("CVS", "pharmacy", 42.3596, -83.0697, "shop"),
+    f("Bench", "bench", 42.3587, -83.0697),
+    f("Water", "drinking_water", 42.3587, -83.0697),
+    f("CVS", "pharmacy", 42.3606, -83.0697, "shop"),
+  ] };
+  const out = nearbyFromPhoton(geo, at);
+  assert.deepEqual(out.map((p) => p.name), ["CVS", "Far Library"]);
+  assert.ok(Math.abs(out[0].distance - 111) <= 2, `CVS ~111 m away, got ${out[0].distance}`);
+  assert.ok(Math.abs(distanceM(at, { lat: 42.3686, lon: -83.0697 }) - 1113) < 5);
+  assert.equal(out[0].countryCode, "US");
+});

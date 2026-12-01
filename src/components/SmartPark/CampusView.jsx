@@ -6,10 +6,17 @@ import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
 import { placementFor, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
-import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
+import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
 import { LEVEL_COLOR, createSimulation, occupancyLevel } from "@/lib/occupancySim";
 import { STATES, stateByCode } from "@/lib/usStates";
+
+// "0.3 mi" in the US and UK, "450 m" / "1.2 km" elsewhere.
+const fmtDistance = (m, cc) => {
+  if (cc === "US" || cc === "GB") { const mi = m / 1609.34; return mi < 0.1 ? `${Math.max(50, Math.round(m * 3.28084 / 50) * 50)} ft` : `${mi.toFixed(1)} mi`; }
+  return m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`;
+};
+const kindLabel = (k) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : "Place");
 import { addRecent, isSaved, readPlaces, removeRecent, toggleSaved } from "@/lib/savedPlaces";
 import { COUNTRIES, countryArea, countryByCode } from "@/lib/countries";
 import TypePick from "@/components/SmartPark/TypePick";
@@ -182,6 +189,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Preview of live camera data with made-up numbers (clearly labelled).
   const [simOn, setSimOn] = useState(false);
   const [locating, setLocating] = useState(false);
+  // "Near you": where the driver is and the places around them.
+  const [here, setHere] = useState(null);
+  const [nearby, setNearby] = useState({ status: "idle", places: [] }); // idle | asking | loading | done | error | denied
   // Saved (starred) and recently opened places, on this device.
   const [myPlaces, setMyPlaces] = useState(() => readPlaces());
   const [current, setCurrent] = useState(null); // the place on the map (to star it)
@@ -474,6 +484,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       // around them); more of it loads as the view moves.
       setCurrent(place.nearMe ? null : place);
       if (!place.nearMe) setMyPlaces((l) => addRecent(l, place));
+      fillRegion(place.countryCode, place.state);
       keep({ ...data, name: place.name, detail: place.detail, limited, full: limited ? clampBox(place.bounds, MAX_EXPLORE_M, place.centre) : around(bounds, AROUND_M) });
     } catch (err) {
       setError(err?.message && !/fetch/i.test(err.message) ? err.message : "The map servers are busy right now. Try again in a minute.");
@@ -620,6 +631,41 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // the same map streams in as it is dragged.)
   const wasBusy = useRef(false);
   useEffect(() => { if (wasBusy.current && !busy) setSheet("peek"); wasBusy.current = Boolean(busy); }, [busy]);
+  // The first place opened (or the driver's location) sets the country and
+  // state for search; kept on this device after that.
+  const fillRegion = (cc, st) => {
+    if (!cc || countryCode) return;
+    setCountryCode(cc);
+    if (cc === "US" && st) {
+      const s2 = STATES.find((x) => x.code === st || x.name.toLowerCase() === String(st).toLowerCase());
+      if (s2) setStateCode(s2.code);
+    }
+  };
+  const locate = ({ ask = false } = {}) => {
+    if (!navigator.geolocation) { setNearby({ status: "error", places: [] }); return; }
+    setNearby((n) => ({ ...n, status: ask ? "asking" : "loading" }));
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      const at = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      savePref("smartpark.location", "1");
+      setHere(at);
+      setNearby((n) => ({ ...n, status: "loading" }));
+      if (!countryCode) regionAt(at).then((r) => r && fillRegion(r.countryCode, r.state)).catch(() => {});
+      try { setNearby({ status: "done", places: await nearbyPlaces(at) }); } catch { setNearby({ status: "error", places: [] }); }
+    }, (err) => {
+      if (err?.code === 1) savePref("smartpark.location", "");
+      setNearby({ status: err?.code === 1 ? "denied" : "error", places: [] });
+    }, { timeout: 12000, maximumAge: 120000 });
+  };
+  // Location already allowed (or allowed here before): list what is near at once.
+  useEffect(() => {
+    if (!hero || nearby.status !== "idle") return;
+    let gone = false;
+    const go = (state) => { if (gone) return; if (state === "granted" || (state !== "denied" && pref("smartpark.location") === "1")) locate(); else if (state === "denied") setNearby({ status: "denied", places: [] }); };
+    if (navigator.permissions?.query) navigator.permissions.query({ name: "geolocation" }).then((r) => go(r.state), () => go("unknown"));
+    else go("unknown");
+    return () => { gone = true; };
+  }, [hero]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const nearMe = () => {
     if (!navigator.geolocation) { setError("This browser can't share your location. Search for a place instead."); return; }
     setLocating(true); setError("");
@@ -660,10 +706,55 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <p className={`-mb-1 ${useSheet && osm ? "hidden" : "flex"} items-center gap-2 px-1 text-xs font-semibold text-brand-200`}><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
         )}
         {hero && (
-          <button type="button" onClick={nearMe} disabled={locating}
-            className="order-2 -mt-1 flex items-center gap-2 self-start rounded-md text-sm font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
-            {locating ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />} Explore parking near your location
-          </button>
+          <div className="order-2">
+            {nearby.status === "idle" || nearby.status === "asking" ? (
+              <div className="flex items-center gap-3 rounded-xl border border-brand-400/25 bg-brand-500/10 p-3">
+                <LocateFixed className="h-6 w-6 shrink-0 text-brand-300" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-white">See places near you</p>
+                  <p className="text-xs text-neutral-400">Stores, campuses, hospitals and more around where you are.</p>
+                </div>
+                <button type="button" onClick={() => locate({ ask: true })} disabled={nearby.status === "asking"}
+                  className="shrink-0 rounded-lg bg-brand-500 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-400 disabled:opacity-60">
+                  {nearby.status === "asking" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Use my location"}
+                </button>
+              </div>
+            ) : (
+              <div>
+                <div className="mb-1 flex items-center justify-between px-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">Near you</p>
+                  {here && (
+                    <button type="button" onClick={nearMe} disabled={locating} className="flex items-center gap-1 text-xs font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
+                      {locating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />} Map around me
+                    </button>
+                  )}
+                </div>
+                {nearby.status === "loading" && (
+                  <p className="flex items-center gap-2 px-2 py-2 text-sm text-neutral-400"><Loader2 className="h-4 w-4 animate-spin" /> Finding places near you…</p>
+                )}
+                {nearby.status === "denied" && (
+                  <p className="px-2 py-1 text-sm text-neutral-400">Location is turned off for this site. Search for a place above, or allow location in your browser&apos;s settings.</p>
+                )}
+                {nearby.status === "error" && (
+                  <p className="px-2 py-1 text-sm text-neutral-400">Couldn&apos;t find places near you right now. <button type="button" onClick={() => locate()} className="font-medium text-brand-300 underline">Try again</button></p>
+                )}
+                {nearby.status === "done" && !nearby.places.length && (
+                  <p className="px-2 py-1 text-sm text-neutral-400">Nothing mapped close by. Search for a place above.</p>
+                )}
+                {nearby.status === "done" && nearby.places.map((p) => (
+                  <button key={p.id} type="button" onClick={() => load(p)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-white/[0.04]">
+                    <MapPin className="h-4 w-4 shrink-0 text-brand-300" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-white">{p.name}</span>
+                      <span className="block truncate text-[11px] text-neutral-400">{kindLabel(p.kind)}{p.detail ? ` · ${p.detail}` : ""}</span>
+                    </span>
+                    <span className="shrink-0 text-xs font-medium text-neutral-300">{fmtDistance(p.distance, p.countryCode || countryCode)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
         {hero && quick.length > 0 && (
           <div className="order-2 flex flex-col gap-3">
