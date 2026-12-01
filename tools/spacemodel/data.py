@@ -171,6 +171,19 @@ class SpaceDataset:
             img = img.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.5)))
         return img, polys
 
+    def _perspective(self, img, polys, amount=0.12):
+        """A different camera angle: the four corners moved by up to `amount`
+        of the picture size (PKLot and ACPDS have only a few viewpoints)."""
+        import cv2
+        rng = self.rng
+        w, h = img.size
+        src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+        dst = src + np.float32([[rng.uniform(-amount, amount) * w, rng.uniform(-amount, amount) * h] for _ in range(4)])
+        m = cv2.getPerspectiveTransform(src, dst)
+        out = cv2.warpPerspective(np.asarray(img), m, (w, h), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0))
+        warp = lambda p: cv2.perspectiveTransform(np.float32(p)[None], m)[0].tolist()
+        return Image.fromarray(out), [warp(p) for p in polys]
+
     def _picture(self, i):
         """The picture, shrunk to at most twice the model size (enough detail for
         augmentation), decoded once and kept in memory within a budget."""
@@ -198,6 +211,8 @@ class SpaceDataset:
             boxed, polys = satellite_view(img, polys, self.size, self.rng if self.augment else None, centre=not self.augment)
             scale, ox, oy = 1.0, 0, 0
         elif self.augment:
+            if self.rng.random() < 0.6:
+                img, polys = self._perspective(img, polys)
             img, polys = self._augment(img, polys, zoom=False)
             boxed, polys = self._crop(img, polys)
             scale, ox, oy = 1.0, 0, 0

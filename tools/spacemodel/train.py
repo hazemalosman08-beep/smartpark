@@ -24,14 +24,24 @@ import numpy as np
 DECODER = (128, 64, 48, 32, 16)
 
 
-TORCHVISION_WEIGHTS = {"mobilenet_v2": "https://download.pytorch.org/models/mobilenet_v2-b0353104.pth"}
+TORCHVISION_WEIGHTS = {
+    "mobilenet_v2": "https://download.pytorch.org/models/mobilenet_v2-b0353104.pth",
+    "resnet34": "https://download.pytorch.org/models/resnet34-333f7ec4.pth",
+    "resnet50": "https://download.pytorch.org/models/resnet50-19c8e357.pth",
+}
+
+
+def decoder_for(encoder):
+    """Slim decoder for the small phone/browser model; the library default for
+    the bigger encoders (accuracy first)."""
+    return DECODER if encoder == "mobilenet_v2" else (256, 128, 64, 32, 16)
 
 
 def build_model(encoder="mobilenet_v2", pretrained=True):
     import segmentation_models_pytorch as smp
     try:
         return smp.Unet(encoder_name=encoder, encoder_weights="imagenet" if pretrained else None, in_channels=3, classes=3,
-                        decoder_channels=DECODER)
+                        decoder_channels=decoder_for(encoder))
     except Exception:
         # Newer segmentation-models-pytorch fetches ImageNet weights from
         # Hugging Face; where that is unreachable, the same weights come
@@ -39,13 +49,15 @@ def build_model(encoder="mobilenet_v2", pretrained=True):
         if not pretrained or encoder not in TORCHVISION_WEIGHTS:
             raise
         import torch
-        model = smp.Unet(encoder_name=encoder, encoder_weights=None, in_channels=3, classes=3, decoder_channels=DECODER)
+        model = smp.Unet(encoder_name=encoder, encoder_weights=None, in_channels=3, classes=3, decoder_channels=decoder_for(encoder))
         sd = torch.hub.load_state_dict_from_url(TORCHVISION_WEIGHTS[encoder], progress=False)
         enc = model.encoder.state_dict()
-        missing = [k for k in enc if k not in sd or sd[k].shape != enc[k].shape]
+        sd = {k: v for k, v in sd.items() if not k.startswith("fc.")}
+        # (batch-norm step counters are not weights and older files lack them)
+        missing = [k for k in enc if not k.endswith("num_batches_tracked") and (k not in sd or sd[k].shape != enc[k].shape)]
         if missing:
             raise RuntimeError(f"ImageNet weights do not fit the encoder: {missing[:3]}")
-        model.encoder.load_state_dict({k: sd[k] for k in enc})
+        model.encoder.load_state_dict({k: sd[k] for k in enc if k in sd}, strict=False)
         print("ImageNet weights loaded from download.pytorch.org")
         return model
 
@@ -110,6 +122,8 @@ def main(argv=None):
     ap.add_argument("--max-steps", type=int, default=0, help="stop early (smoke tests)")
     ap.add_argument("--init", default="", help="start from these weights (e.g. synthetic pre-training)")
     ap.add_argument("--resume", action="store_true", help="carry on from <out>/last.pt if it exists (after a disconnect)")
+    ap.add_argument("--balance", action="store_true", help="each source dataset gets an equal share of every epoch (PKLot has thousands of frames from only 3 cameras; ACPDS has many lots)")
+    ap.add_argument("--time-limit", type=float, default=0, help="hours: stop starting new epochs in time to finish (Kaggle stops a run at 12 h)")
     ap.add_argument("--domain", default="camera", choices=["camera", "satellite"], help="satellite: pictures scaled to a fixed space size and degraded to satellite sharpness")
     a = ap.parse_args(argv)
 
@@ -123,13 +137,25 @@ def main(argv=None):
     model = build_model(a.encoder, not a.no_pretrained).to(device)
     if a.init:
         model.load_state_dict(torch.load(a.init, map_location=device))
+    # Both GPUs where there are two (Kaggle T4 x2); `model` stays the plain
+    # network for saving, evaluation and export.
+    net = torch.nn.DataParallel(model) if device == "cuda" and torch.cuda.device_count() > 1 else model
+    if net is not model:
+        print(f"training on {torch.cuda.device_count()} GPUs")
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = a.epochs * max(1, len(train) // a.batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=max(1, steps))
     # Boundary pixels are few but decide whether neighbours stay apart.
     ce = torch.nn.CrossEntropyLoss(weight=torch.tensor([0.5, 1.0, 2.0], device=device), ignore_index=255)
     scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda")
-    loader = DataLoader(train, batch_size=a.batch, shuffle=True, num_workers=a.workers, drop_last=len(train) > a.batch, worker_init_fn=seed_worker, persistent_workers=a.workers > 0)
+    sampler = None
+    if a.balance:
+        from collections import Counter
+        src = [ann.source_dataset for _, ann in train.items]
+        count = Counter(src)
+        print("balanced sampling:", dict(count))
+        sampler = torch.utils.data.WeightedRandomSampler([1.0 / count[s] for s in src], num_samples=len(train), replacement=True)
+    loader = DataLoader(train, batch_size=a.batch, shuffle=sampler is None, sampler=sampler, num_workers=a.workers, drop_last=len(train) > a.batch, worker_init_fn=seed_worker, persistent_workers=a.workers > 0)
     best, history, step, first = -1.0, [], 0, 0
     last_path = os.path.join(a.out, "last.pt")
     if a.resume and os.path.exists(last_path):
@@ -143,13 +169,17 @@ def main(argv=None):
         if "scaler" in ck: scaler.load_state_dict(ck["scaler"])
         best, history, step, first = ck["best"], ck["history"], ck["step"], ck["epoch"]
         print(f"resuming after epoch {first} (best val F1 so far {best:.3f})")
+    started, longest = time.time(), 0.0
     for epoch in range(first, a.epochs):
+        if a.time_limit and time.time() - started + 1.05 * longest > a.time_limit * 3600:
+            print(f"time limit: stopping after epoch {epoch} (the test lots and export still run)")
+            break
         model.train()
         t0, losses = time.time(), []
         for x, y in loader:
             x, y = x.to(device), y.to(device)
             with torch.autocast(device_type="cuda", enabled=device == "cuda"):
-                logits = model(x)
+                logits = net(x)
                 loss = ce(logits, y) + dice_loss(logits.float(), y)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
@@ -164,6 +194,18 @@ def main(argv=None):
         m = evaluate_split(model, val, device) if len(val) else {"overall": {"f1": 0.0}}
         f1 = m["overall"]["f1"]
         history.append({"epoch": epoch + 1, "loss": float(np.mean(losses)) if losses else None, "val": m["overall"], "seconds": round(time.time() - t0, 1)})
+        longest = max(longest, time.time() - t0)
+        if a.time_limit and epoch == first:
+            # Fit the run to the time available, keeping the whole learning-rate
+            # schedule (its slow final part matters most).
+            fits = epoch + 1 + int((a.time_limit * 3600 - (time.time() - started)) / (1.25 * longest))
+            if fits < a.epochs:
+                print(f"time limit: {a.epochs} epochs would not fit, training {fits}")
+                a.epochs = max(epoch + 1, fits)
+                steps = a.epochs * max(1, len(train) // a.batch)
+                sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=max(1, steps))
+                for _ in range(min(step, steps - 1)):
+                    sched.step()
         print(f"epoch {epoch + 1:3d} loss {history[-1]['loss']:.4f} val F1 {f1:.3f} ({history[-1]['seconds']}s)")
         if f1 >= best:
             best = f1
