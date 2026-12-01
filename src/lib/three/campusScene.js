@@ -32,10 +32,13 @@ const THEMES = {
   },
 };
 
+const TILT_POLAR = Math.PI * 0.46;
+const FLAT_POLAR = 0.01; // (exactly straight down has no "up" on screen)
+
 const MAJOR = /^(motorway|trunk|primary|secondary|tertiary)(_link)?$/;
 
 export class CampusScene {
-  constructor(canvas, { onPick = null } = {}) {
+  constructor(canvas, { onPick = null, flat = false } = {}) {
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, small ? 1.5 : 2));
@@ -102,7 +105,10 @@ export class CampusScene {
       e.stopImmediatePropagation();
       this.tilt(Math.sign(e.deltaY) * Math.min(0.15, Math.abs(e.deltaY) * 0.0012));
     }, { capture: true, passive: false });
-    this.controls.maxPolarAngle = Math.PI * 0.46;
+    // 2D: looking straight down, no tilt (one finger only moves the map);
+    // turning still works. 3D: tilted like a map app's 3D view.
+    this.flat = flat;
+    this.controls.maxPolarAngle = flat ? FLAT_POLAR : TILT_POLAR;
     this.controls.minDistance = 30;
     this.controls.maxDistance = 6000;
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x222222, 1);
@@ -174,8 +180,22 @@ export class CampusScene {
     else this.idleWaiters.push(fn);
   }
 
+  /** 2D (straight down, no tilt) or 3D (tilted); glides to the new view. */
+  setFlat(flat) {
+    if (flat === this.flat) return;
+    this.flat = flat;
+    this.controls.maxPolarAngle = flat ? FLAT_POLAR : TILT_POLAR;
+    const t = this.controls.target;
+    const off = this.camera.position.clone().sub(t);
+    const sph = new THREE.Spherical().setFromVector3(off);
+    sph.phi = flat ? FLAT_POLAR : Math.atan2(0.6, 0.8);
+    const toPos = t.clone().add(new THREE.Vector3().setFromSpherical(sph));
+    this.flight = { t: 0, dur: 0.6, fromPos: this.camera.position.clone(), toPos, fromLook: t.clone(), toLook: t.clone() };
+  }
+
   /** Tilt the view (radians; + looks more from the side). */
   tilt(d) {
+    if (this.flat) return;
     const t = this.controls.target;
     const off = this.camera.position.clone().sub(t);
     const sph = new THREE.Spherical().setFromVector3(off);
@@ -831,7 +851,12 @@ export class CampusScene {
   /** Fly to a point (metres), from `dist` away, tilted like a map app. */
   flyTo(target, dist = 250, snap = false) {
     const toLook = new THREE.Vector3(target.x, 0, target.z);
-    const toPos = toLook.clone().add(new THREE.Vector3(0, dist * 0.8, dist * 0.6));
+    // Keep the way the map is turned; 2D looks straight down.
+    const off = this.camera.position.clone().sub(this.controls.target);
+    const sph = new THREE.Spherical().setFromVector3(off.lengthSq() ? off : new THREE.Vector3(0, 0.8, 0.6));
+    sph.radius = dist;
+    sph.phi = this.flat ? FLAT_POLAR : Math.atan2(0.6, 0.8);
+    const toPos = toLook.clone().add(new THREE.Vector3().setFromSpherical(sph));
     if (snap) { this.camera.position.copy(toPos); this.controls.target.copy(toLook); this.controls.update(); return; }
     this.flight = { t: 0, dur: 1.1, fromPos: this.camera.position.clone(), toPos, fromLook: this.controls.target.clone(), toLook };
   }

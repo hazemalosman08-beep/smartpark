@@ -171,6 +171,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const whereKey = `${countryCode}/${searchState?.code || ""}/${area?.code === countryCode ? 1 : 0}`;
   const [picked, setPicked] = useState(null);
   const [theme, setTheme] = useState("dark");
+  // 2D (straight down) by default: easiest to move around and find a building.
+  const [flat, setFlat] = useState(() => pref("smartpark.map3d") !== "1");
   const touch = useMemo(() => { try { return window.matchMedia("(pointer: coarse)").matches; } catch { return false; } }, []);
   // "Where are you going?"
   const [goText, setGoText] = useState("");
@@ -211,7 +213,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const occRef = useRef(null);
 
   useEffect(() => {
-    const e = new CampusScene(canvasRef.current, { onPick: setPicked });
+    const e = new CampusScene(canvasRef.current, { onPick: setPicked, flat });
     engine.current = e;
     const parent = canvasRef.current.parentElement;
     const ro = new ResizeObserver(() => e.resize(parent.clientWidth, parent.clientHeight));
@@ -418,6 +420,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     setPicked(null);
   };
   useEffect(() => { engine.current?.setTheme(theme); }, [theme]);
+  useEffect(() => { engine.current?.setFlat(flat); savePref("smartpark.map3d", flat ? "0" : "1"); }, [flat]);
 
   const keep = (data) => { visitOsm = data; setOsm(data); setPicked(null); };
 
@@ -908,7 +911,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
 
       <section style={useSheet ? { top: headerBottom } : { height: "max(420px, calc(100vh - 90px))" }}
         className={`${hero ? "hidden" : useSheet ? "fixed inset-x-0 bottom-0" : `relative ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 rounded-xl border border-white/[0.06] lg:order-none`} overflow-hidden bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
-        <canvas ref={canvasRef} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="3D map of the complex" />
+        <canvas ref={canvasRef} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="Map of the complex" />
         {!osm && !busy && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-neutral-300">
             <Building2 className="h-10 w-10 text-brand-300" />
@@ -951,6 +954,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         {osm && (
           <div style={{ top: overlayTop }} className="absolute right-3 flex gap-1.5">
             <button onClick={() => engine.current?.fit()} className="rounded-lg bg-black/55 p-2 text-neutral-200 ring-1 ring-white/10 backdrop-blur" title="Whole complex"><Crosshair className="h-4 w-4" /></button>
+            <button onClick={() => setFlat((f) => !f)} className="min-w-[2.25rem] rounded-lg bg-black/55 px-2 py-1.5 text-xs font-bold text-neutral-100 ring-1 ring-white/10 backdrop-blur"
+              title={flat ? "Show in 3D (tilted, building heights)" : "Show in 2D (from above)"} aria-label={flat ? "Switch to 3D view" : "Switch to 2D view"}>{flat ? "3D" : "2D"}</button>
             <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="rounded-lg bg-black/55 p-2 text-neutral-200 ring-1 ring-white/10 backdrop-blur" title="Light / dark">{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
           </div>
         )}
