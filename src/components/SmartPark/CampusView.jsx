@@ -192,6 +192,20 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (a) { setCountryCode(a.country || ""); setStateCode(a.state || ""); setPermit(Boolean(a.permit)); }
   }), []);
   const openedHome = useRef(false);
+  // Phones and small tablets: the map fills the screen under the header and
+  // the panel is a sheet over its bottom (a peek, or pulled up).
+  const [mobile, setMobile] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(max-width: 1023px)").matches);
+  const [sheet, setSheet] = useState("peek");
+  const [headerBottom, setHeaderBottom] = useState(46);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(max-width: 1023px)");
+    const measure = () => { setMobile(Boolean(mq?.matches)); setHeaderBottom(Math.round(document.querySelector("header")?.getBoundingClientRect().bottom || 46)); };
+    measure();
+    mq?.addEventListener?.("change", measure);
+    window.addEventListener("resize", measure);
+    return () => { mq?.removeEventListener?.("change", measure); window.removeEventListener("resize", measure); };
+  }, [mode]);
+  const sheetY = useRef(null);
   const [simOcc, setOcc] = useState(null); // simulated: Map lot id -> { free, total, estimated, trend }
   const [occAt, setOccAt] = useState(0);
   const occRef = useRef(null);
@@ -522,6 +536,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
 
   // Drivers, before a place is chosen: one welcoming question instead of a form.
   const hero = mode !== "staff" && !osm && !busy;
+  const useSheet = mobile && !hero;
+  const PEEK = "32dvh";
+  useEffect(() => { if (!busy && osm) setSheet("peek"); }, [busy, osm]);
   const nearMe = () => {
     if (!navigator.geolocation) { setError("This browser can't share your location. Search for a place instead."); return; }
     setLocating(true); setError("");
@@ -538,17 +555,29 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
 
   return (
-    <div className={`flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4 ${hero ? "lg:justify-center" : ""}`}>
-      <aside className={hero
+    <div className={useSheet ? "relative flex-1" : `flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4 ${hero ? "lg:justify-center" : ""}`}>
+      <aside style={useSheet ? { maxHeight: sheet === "full" ? "85dvh" : PEEK } : undefined}
+        className={hero
         ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
-        : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
+        : useSheet
+          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524]/95 px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] backdrop-blur-md transition-[max-height] duration-300 ${staff && feedSetup ? "hidden" : ""}`
+          : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
+        {useSheet && (
+          <button type="button" aria-label={sheet === "full" ? "Show more map" : "Show more"}
+            onClick={() => setSheet((v) => (v === "full" ? "peek" : "full"))}
+            onTouchStart={(e) => { sheetY.current = e.touches[0].clientY; }}
+            onTouchEnd={(e) => { const dy = e.changedTouches[0].clientY - (sheetY.current ?? e.changedTouches[0].clientY); if (dy < -25) setSheet("full"); else if (dy > 25) setSheet("peek"); sheetY.current = null; }}
+            className="sticky top-0 z-20 -mx-3 -mb-1 flex flex-col items-center bg-[#0e1524] pb-1 pt-2">
+            <span className="h-1.5 w-10 rounded-full bg-white/25" />
+          </button>
+        )}
         {hero ? (
           <div className="order-0">
             <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">Where are you parking today?</h2>
             <p className="mt-2 text-sm text-neutral-400 sm:text-base">Find a campus, hospital or stadium and see where to park, closest to where you&apos;re going.</p>
           </div>
         ) : (
-          <p className="-mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-brand-200"><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
+          <p className={`-mb-1 ${useSheet && osm ? "hidden" : "flex"} items-center gap-2 px-1 text-xs font-semibold text-brand-200`}><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
         )}
         {hero && (
           <button type="button" onClick={nearMe} disabled={locating}
@@ -572,7 +601,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             )}
           </div>
         )}
-        <div className={`flex gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
+        <div className={`${useSheet && osm && sheet !== "full" ? "hidden" : "flex"} gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
           <TypePick id="sp-countries" label={hero ? "Only search in (optional)" : "Country"} placeholder="Any country" options={COUNTRIES} value={country}
             onChange={(c) => { setCountryCode(c?.code || ""); if (c?.code !== "US") setStateCode(""); typed.current = true; }} />
           {countryCode === "US" && (
@@ -585,7 +614,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <input
             value={query}
             onChange={(e) => { typed.current = true; setQuery(e.target.value); }}
-            onFocus={() => (places.length || quick.length) && setPlacesOpen(true)}
+            onFocus={() => { if (useSheet) setSheet("full"); if (places.length || quick.length) setPlacesOpen(true); }}
             onBlur={() => setTimeout(() => setPlacesOpen(false), 150)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(places.length - 1, a + 1)); setPlacesOpen(true); }
@@ -795,7 +824,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         )}
       </aside>
 
-      <section style={{ height: "max(420px, calc(100vh - 90px))" }} className={`${hero ? "hidden" : "relative"} ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 overflow-hidden rounded-xl lg:order-none border border-white/[0.06] bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
+      <section style={useSheet ? { top: headerBottom } : { height: "max(420px, calc(100vh - 90px))" }}
+        className={`${hero ? "hidden" : useSheet ? "fixed inset-x-0 bottom-0" : `relative ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 rounded-xl border border-white/[0.06] lg:order-none`} overflow-hidden bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
         <canvas ref={canvasRef} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="3D map of the complex" />
         {!osm && !busy && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-neutral-300">
@@ -817,7 +847,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading more of the map…
           </p>
         )}
-        {osm && (
+        {osm && !useSheet && (
           <p className="pointer-events-none absolute bottom-12 left-3 max-w-[80%] sm:bottom-2 sm:max-w-[60%] text-[11px] text-neutral-400">
             {touch ? "One finger: move · Two fingers: pinch to zoom, twist to turn, slide up or down to tilt" : "Drag: move · Scroll: zoom · Hold click + scroll, or right-drag: tilt and turn"}
           </p>
@@ -901,9 +931,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} onBack={() => setInsideId(null)} />}
-        <p className="absolute bottom-2 right-3 max-w-[90%] text-right text-[11px] text-neutral-400">
+        <p style={useSheet ? { bottom: `calc(${PEEK} + 6px)` } : undefined} className="absolute bottom-2 right-3 max-w-[90%] rounded bg-black/40 px-1.5 text-right text-[10px] sm:text-[11px] text-neutral-300 lg:bg-transparent lg:px-0 lg:text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
-          <span className="ml-2 text-neutral-600" title="App version">v {typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"}</span>
+          <span className="ml-2 text-neutral-500" title="App version">v {(() => { const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"; return useSheet ? v.split(" ")[0] : v; })()}</span>
         </p>
       </section>
     </div>

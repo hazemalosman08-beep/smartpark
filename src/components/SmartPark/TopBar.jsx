@@ -22,11 +22,11 @@ export default function TopBar({ tab, setTab, status }) {
   const [account, setAccount] = useState(() => getAccount());
   useEffect(() => onAccountChange(() => setAccount(getAccount())), []);
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#0b111b]/90 backdrop-blur">
-      <div className="flex items-center gap-3 px-3 py-2 sm:px-4">
+    <header className="sticky top-0 z-40 max-w-full overflow-x-clip border-b border-white/[0.06] bg-[#0b111b]/90 backdrop-blur">
+      <div className="flex items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-brand-500 text-base font-extrabold text-white shadow-[0_0_0_1px_rgba(255,255,255,0.15)_inset]">P</span>
-          <h1 className="text-[15px] font-semibold tracking-tight text-white">SmartPark</h1>
+          <h1 className="hidden text-[15px] font-semibold tracking-tight text-white min-[400px]:block">SmartPark</h1>
         </div>
         <div className="ml-1 flex rounded-full bg-white/[0.05] p-0.5 text-xs font-medium ring-1 ring-white/[0.08]" role="tablist" aria-label="Who is using the app">
           {[["driver", "Drivers", "campus"], ["staff", "Staff", "staff"]].map(([r, label, first]) => (
@@ -34,7 +34,7 @@ export default function TopBar({ tab, setTab, status }) {
               className={`rounded-full px-3 py-1 transition-colors ${role === r ? "bg-white text-neutral-950" : "text-neutral-300 hover:text-white"}`}>{label}</button>
           ))}
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <InstallButton />
           <Link to="/find" className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-neutral-200 ring-1 ring-white/10 hover:bg-white/5">
             <Navigation className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Find my car</span>
@@ -45,7 +45,7 @@ export default function TopBar({ tab, setTab, status }) {
               {(account.name || account.username)[0]}
             </Link>
           ) : (
-            <Link to="/account" className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200">Sign up</Link>
+            <Link to="/account" className="whitespace-nowrap rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-neutral-950 hover:bg-neutral-200">Sign up</Link>
           )}
         </div>
       </div>

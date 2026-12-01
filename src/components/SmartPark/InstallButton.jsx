@@ -17,9 +17,10 @@ export default function InstallButton() {
     <div className="relative">
       <button
         onClick={() => (ios ? setShowIosTip((v) => !v) : promptInstall())}
-        className="flex items-center gap-1.5 rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-400"
+        aria-label="Install app" title="Install app"
+        className="flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-400 sm:px-3"
       >
-        <Download className="h-3.5 w-3.5" /> Install app
+        <Download className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Install app</span>
       </button>
       {showIosTip && (
         <div role="dialog" className="absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-xs text-neutral-200 shadow-xl">
