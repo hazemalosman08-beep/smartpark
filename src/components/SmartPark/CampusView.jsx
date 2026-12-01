@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Building2, Car, Crosshair, LocateFixed, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
+import { Activity, Building2, Car, Clock, Crosshair, LocateFixed, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { feedOccupancy, feedStatuses, placeKey } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
@@ -10,6 +10,7 @@ import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fet
 import { CampusScene } from "@/lib/three/campusScene";
 import { LEVEL_COLOR, createSimulation, occupancyLevel } from "@/lib/occupancySim";
 import { STATES, stateByCode } from "@/lib/usStates";
+import { addRecent, isSaved, readPlaces, removeRecent, toggleSaved } from "@/lib/savedPlaces";
 import { COUNTRIES, countryArea, countryByCode, matchOption } from "@/lib/countries";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -205,6 +206,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Preview of live camera data with made-up numbers (clearly labelled).
   const [simOn, setSimOn] = useState(false);
   const [locating, setLocating] = useState(false);
+  // Saved (starred) and recently opened places, on this device.
+  const [myPlaces, setMyPlaces] = useState(() => readPlaces());
+  const [current, setCurrent] = useState(null); // the place on the map (to star it)
   const [simOcc, setOcc] = useState(null); // simulated: Map lot id -> { free, total, estimated, trend }
   const [occAt, setOccAt] = useState(0);
   const occRef = useRef(null);
@@ -462,6 +466,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       // The area that can be explored by dragging: the whole place if it is
       // big, else about 8 km around it (a bridge, a stadium and what is
       // around them); more of it loads as the view moves.
+      setCurrent(place.nearMe ? null : place);
+      if (!place.nearMe) setMyPlaces((l) => addRecent(l, place));
       keep({ ...data, name: place.name, detail: place.detail, limited, full: limited ? clampBox(place.bounds, MAX_EXPLORE_M, place.centre) : around(bounds, AROUND_M) });
     } catch (err) {
       setError(err?.message && !/fetch/i.test(err.message) ? err.message : "The map servers are busy right now. Try again in a minute.");
@@ -504,6 +510,26 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const counts = useMemo(() => (osm ? buildingCounts(osm) : null), [osm]);
   const lots = useMemo(() => (osm ? osm.parking.filter((p) => !p.space).sort((a, b) => ((a.inComplex === false) - (b.inComplex === false)) || (!a.name - !b.name) || (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }) || (b.capacity || 0) - (a.capacity || 0)) : []), [osm]);
 
+  const quick = [...myPlaces.saved.map((p) => ({ ...p, starred: true })), ...myPlaces.recent.filter((p) => !isSaved(myPlaces, p))];
+  const placeRow = (p, { onPick, big = false }) => (
+    <div key={`${p.starred ? "s" : "r"}-${p.osm ? `${p.osm.type}${p.osm.id}` : p.name}`} className={`group flex items-center gap-1 ${big ? "rounded-lg hover:bg-white/[0.04]" : ""}`}>
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)} className={`flex min-w-0 flex-1 items-start gap-2.5 text-left ${big ? "px-2 py-2" : "px-3 py-2 hover:bg-white/10"}`}>
+        {p.starred ? <Star className="mt-0.5 h-4 w-4 shrink-0 fill-amber-300 text-amber-300" /> : <Clock className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500" />}
+        <span className="min-w-0">
+          <span className="block truncate text-sm text-white">{p.name}</span>
+          {p.detail && <span className="block truncate text-[11px] text-neutral-400">{p.detail}</span>}
+        </span>
+      </button>
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setMyPlaces((l) => toggleSaved(l, p))}
+        aria-label={p.starred ? `Remove ${p.name} from saved` : `Save ${p.name}`} title={p.starred ? "Remove from saved" : "Save"}
+        className="rounded-md p-1.5 text-neutral-500 hover:bg-white/5 hover:text-amber-300"><Star className={`h-4 w-4 ${p.starred ? "fill-amber-300 text-amber-300" : ""}`} /></button>
+      {!p.starred && (
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setMyPlaces((l) => removeRecent(l, p))} aria-label={`Remove ${p.name} from recent`} title="Remove from recent"
+          className="rounded-md p-1.5 text-neutral-600 hover:bg-white/5 hover:text-white"><X className="h-3.5 w-3.5" /></button>
+      )}
+    </div>
+  );
+
   // Drivers, before a place is chosen: one welcoming question instead of a form.
   const hero = mode !== "staff" && !osm && !busy;
   const nearMe = () => {
@@ -514,7 +540,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const { latitude: lat, longitude: lon } = pos.coords;
       // About 1.5 km around you; more loads as you drag the map.
       const dLat = 0.0068, dLon = 0.0068 / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-      load({ name: "Near you", detail: "", centre: { lat, lon }, bounds: { minlat: lat - dLat, maxlat: lat + dLat, minlon: lon - dLon, maxlon: lon + dLon } });
+      load({ name: "Near you", detail: "", nearMe: true, centre: { lat, lon }, bounds: { minlat: lat - dLat, maxlat: lat + dLat, minlon: lon - dLon, maxlon: lon + dLon } });
     }, (err) => {
       setLocating(false);
       setError(err?.code === 1 ? "Location access was turned off. Search for a place instead." : "Couldn't find your location. Search for a place instead.");
@@ -540,6 +566,22 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             {locating ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />} Explore parking near your location
           </button>
         )}
+        {hero && quick.length > 0 && (
+          <div className="order-2 flex flex-col gap-3">
+            {myPlaces.saved.length > 0 && (
+              <div>
+                <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">Saved</p>
+                {quick.filter((p) => p.starred).map((p) => placeRow(p, { onPick: load, big: true }))}
+              </div>
+            )}
+            {quick.some((p) => !p.starred) && (
+              <div>
+                <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-500">Recent</p>
+                {quick.filter((p) => !p.starred).map((p) => placeRow(p, { onPick: load, big: true }))}
+              </div>
+            )}
+          </div>
+        )}
         <div className={`flex gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
           <TypePick id="sp-countries" label={hero ? "Only search in (optional)" : "Country"} placeholder="Any country" options={COUNTRIES} value={country}
             onChange={(c) => { setCountryCode(c?.code || ""); if (c?.code !== "US") setStateCode(""); typed.current = true; }} />
@@ -553,7 +595,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <input
             value={query}
             onChange={(e) => { typed.current = true; setQuery(e.target.value); }}
-            onFocus={() => places.length && setPlacesOpen(true)}
+            onFocus={() => (places.length || quick.length) && setPlacesOpen(true)}
             onBlur={() => setTimeout(() => setPlacesOpen(false), 150)}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(places.length - 1, a + 1)); setPlacesOpen(true); }
@@ -567,7 +609,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               : "w-full rounded-full border border-neutral-700 bg-neutral-900 py-2.5 pl-8 pr-9 text-sm text-white shadow-sm focus:border-brand-400 focus:outline-none"}
           />
           {placesBusy && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-neutral-400" />}
-          {placesOpen && places.length > 0 && (
+          {placesOpen && !hero && !typed.current && quick.length > 0 && (
+            <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900 py-1 shadow-2xl">
+              <p className="px-3 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">Saved and recent</p>
+              {quick.map((p) => placeRow(p, { onPick: load }))}
+            </div>
+          )}
+          {placesOpen && places.length > 0 && typed.current && (
             <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900 shadow-2xl" role="listbox">
               {places.map((p, i) => (
                 <button type="button" key={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => load(p)} onMouseEnter={() => setActive(i)}
@@ -700,7 +748,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <>
             <section className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-4">
               <p className="text-[11px] uppercase tracking-[0.18em] text-neutral-500">Complex</p>
-              <p className="mt-1 text-lg font-semibold text-white">{osm.name}</p>
+              <p className="mt-1 flex items-start gap-2 text-lg font-semibold text-white">
+                <span className="min-w-0 flex-1">{osm.name}</span>
+                {current && (
+                  <button type="button" onClick={() => setMyPlaces((l) => toggleSaved(l, current))} title={isSaved(myPlaces, current) ? "Saved: click to remove" : "Save this place"}
+                    className={`mt-0.5 flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${isSaved(myPlaces, current) ? "bg-amber-300/10 text-amber-200 ring-amber-300/40" : "text-neutral-300 ring-white/15 hover:bg-white/5"}`}>
+                    <Star className={`h-3.5 w-3.5 ${isSaved(myPlaces, current) ? "fill-amber-300 text-amber-300" : ""}`} /> {isSaved(myPlaces, current) ? "Saved" : "Save"}
+                  </button>
+                )}
+              </p>
               {osm.detail && <p className="text-xs text-neutral-400">{osm.detail}</p>}
               <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                 <Stat icon={Building2} value={counts.complex} label={counts.hasOutline ? `buildings (${counts.named} named)` : "buildings in view"} />
