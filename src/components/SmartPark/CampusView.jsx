@@ -205,7 +205,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     window.addEventListener("resize", measure);
     return () => { mq?.removeEventListener?.("change", measure); window.removeEventListener("resize", measure); };
   }, [mode]);
-  const sheetY = useRef(null);
+  const sheetRef = useRef(null);
   const [simOcc, setOcc] = useState(null); // simulated: Map lot id -> { free, total, estimated, trend }
   const [occAt, setOccAt] = useState(0);
   const occRef = useRef(null);
@@ -549,6 +549,69 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
+  const sheetHeight = (st) => (st === "full" ? `calc(100dvh - ${headerBottom + (osm ? 132 : 76)}px)` : PEEK);
+  // The sheet follows the finger: drag the handle (or the list, when it is
+  // scrolled to the top) and it snaps open or closed on release. The
+  // browser's own pull-to-refresh / bounce is switched off meanwhile, so
+  // pulling the sheet down never reloads the page.
+  const sheetTop = useRef(0);
+  sheetTop.current = headerBottom + (osm ? 132 : 76);
+  const sheetHeightRef = useRef(sheetHeight);
+  sheetHeightRef.current = sheetHeight;
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!useSheet || !el) return undefined;
+    const root = document.documentElement;
+    const before = [root.style.overscrollBehavior, document.body.style.overscrollBehavior];
+    root.style.overscrollBehavior = "none"; document.body.style.overscrollBehavior = "none";
+    let drag = null;
+    const start = (e) => {
+      const onHandle = Boolean(e.target.closest?.("[data-sheet-handle]"));
+      if (!onHandle && el.scrollTop > 0) return;
+      drag = { y: e.touches[0].clientY, h: el.getBoundingClientRect().height, onHandle, moved: false, dy: 0 };
+      // On the page, not the sheet: the touched element can be redrawn (and
+      // removed) mid-swipe, and its events would never reach the sheet.
+      window.addEventListener("touchmove", move, { passive: false });
+      window.addEventListener("touchend", end);
+      window.addEventListener("touchcancel", end);
+    };
+    const move = (e) => {
+      if (!drag) return;
+      const dy = e.touches[0].clientY - drag.y;
+      // From the list: upward moves scroll the list as usual.
+      if (!drag.onHandle && !drag.moved && (dy < 0 || el.scrollTop > 0)) { drag = null; return; }
+      if (!drag.moved && Math.abs(dy) < 4) return;
+      drag.moved = true; drag.dy = dy;
+      e.preventDefault();
+      const max = window.innerHeight - sheetTop.current;
+      const h = Math.max(30, Math.min(max, drag.h - dy));
+      el.style.transition = "none";
+      el.style.maxHeight = `${h}px`;
+    };
+    const end = () => {
+      window.removeEventListener("touchmove", move); window.removeEventListener("touchend", end); window.removeEventListener("touchcancel", end);
+      if (!drag) return;
+      const d = drag; drag = null;
+      if (!d.moved) return; // a tap: the handle's click toggles
+      const max = window.innerHeight - sheetTop.current;
+      const h = d.h - d.dy;
+      const next = d.dy < -40 ? "full" : d.dy > 40 ? "peek" : h > max / 2 ? "full" : "peek";
+      el.style.transition = "";
+      el.style.maxHeight = sheetHeightRef.current(next);
+      el.dataset.dragged = "1";
+      setTimeout(() => { delete el.dataset.dragged; }, 400);
+      setSheet(next);
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    return () => {
+      el.removeEventListener("touchstart", start);
+      window.removeEventListener("touchmove", move); window.removeEventListener("touchend", end); window.removeEventListener("touchcancel", end);
+      [root.style.overscrollBehavior, document.body.style.overscrollBehavior] = before;
+    };
+  }, [useSheet]);
+  // React only re-applies the height when it changes; after a drag set it
+  // directly so the sheet always matches its state.
+  useEffect(() => { if (useSheet && sheetRef.current) sheetRef.current.style.maxHeight = sheetHeight(sheet); }, [sheet, useSheet, headerBottom, osm]); // eslint-disable-line react-hooks/exhaustive-deps
   const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
   // A new place has finished opening: back to the peek. (Not when more of
   // the same map streams in as it is dragged.)
@@ -571,7 +634,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
 
   return (
     <div className={useSheet ? "relative flex-1" : `flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start lg:p-4 ${hero ? "lg:justify-center" : ""}`}>
-      <aside style={useSheet ? { maxHeight: sheet === "full" ? `calc(100dvh - ${headerBottom + (osm ? 132 : 76)}px)` : PEEK } : undefined}
+      <aside ref={sheetRef} style={useSheet ? { maxHeight: sheetHeight(sheet) } : undefined}
         className={hero
         ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
         : useSheet
@@ -579,10 +642,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
         {useSheet && (
           <button type="button" aria-label={sheet === "full" ? "Show more map" : "Show more"}
-            onClick={() => setSheet((v) => (v === "full" ? "peek" : "full"))}
-            onTouchStart={(e) => { sheetY.current = e.touches[0].clientY; }}
-            onTouchEnd={(e) => { const dy = e.changedTouches[0].clientY - (sheetY.current ?? e.changedTouches[0].clientY); if (dy < -25) setSheet("full"); else if (dy > 25) setSheet("peek"); sheetY.current = null; }}
-            className="sticky top-0 z-20 -mx-3 -mb-1 flex h-[30px] shrink-0 flex-col items-center justify-center bg-[#0e1524]">
+            onClick={() => { const el = sheetRef.current; if (el?.dataset.dragged) { delete el.dataset.dragged; return; } setSheet((v) => (v === "full" ? "peek" : "full")); }}
+            data-sheet-handle
+            className="sticky top-0 z-20 touch-none -mx-3 -mb-1 flex h-[30px] shrink-0 flex-col items-center justify-center bg-[#0e1524]">
             <span className="h-1.5 w-12 rounded-full bg-white/40" />
           </button>
         )}
