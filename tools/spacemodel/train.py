@@ -109,6 +109,7 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--max-steps", type=int, default=0, help="stop early (smoke tests)")
     ap.add_argument("--init", default="", help="start from these weights (e.g. synthetic pre-training)")
+    ap.add_argument("--resume", action="store_true", help="carry on from <out>/last.pt if it exists (after a disconnect)")
     ap.add_argument("--domain", default="camera", choices=["camera", "satellite"], help="satellite: pictures scaled to a fixed space size and degraded to satellite sharpness")
     a = ap.parse_args(argv)
 
@@ -129,8 +130,20 @@ def main(argv=None):
     ce = torch.nn.CrossEntropyLoss(weight=torch.tensor([0.5, 1.0, 2.0], device=device), ignore_index=255)
     scaler = torch.amp.GradScaler("cuda", enabled=device == "cuda")
     loader = DataLoader(train, batch_size=a.batch, shuffle=True, num_workers=a.workers, drop_last=len(train) > a.batch, worker_init_fn=seed_worker, persistent_workers=a.workers > 0)
-    best, history, step = -1.0, [], 0
-    for epoch in range(a.epochs):
+    best, history, step, first = -1.0, [], 0, 0
+    last_path = os.path.join(a.out, "last.pt")
+    if a.resume and os.path.exists(last_path):
+        ck = torch.load(last_path, map_location=device, weights_only=False)
+        model.load_state_dict(ck["model"]); opt.load_state_dict(ck["opt"])
+        if ck["sched"].get("total_steps") == steps:
+            sched.load_state_dict(ck["sched"])
+        else:  # the run was restarted with a different length: same schedule shape, new length
+            for _ in range(min(ck["step"], steps - 1)):
+                sched.step()
+        if "scaler" in ck: scaler.load_state_dict(ck["scaler"])
+        best, history, step, first = ck["best"], ck["history"], ck["step"], ck["epoch"]
+        print(f"resuming after epoch {first} (best val F1 so far {best:.3f})")
+    for epoch in range(first, a.epochs):
         model.train()
         t0, losses = time.time(), []
         for x, y in loader:
@@ -155,6 +168,11 @@ def main(argv=None):
         if f1 >= best:
             best = f1
             torch.save(model.state_dict(), os.path.join(a.out, "best.pt"))
+        # Everything needed to carry on after a disconnect (written to a
+        # temporary name first, so a cut-off write never spoils the last one).
+        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(), "scaler": scaler.state_dict(),
+                    "best": best, "history": history, "step": step, "epoch": epoch + 1}, last_path + ".tmp")
+        os.replace(last_path + ".tmp", last_path)
         if a.max_steps and step >= a.max_steps:
             break
     # Test lots: once, with the best validation weights.
