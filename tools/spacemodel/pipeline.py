@@ -44,7 +44,9 @@ def download(url, path):
         return path
     print(f"downloading {url}", flush=True)
     tmp = path + ".part"
-    with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
+    # Some hosts (e.g. ACPDS's) refuse Python's default user agent.
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; smartpark-training)"})
+    with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
         shutil.copyfileobj(r, f, length=1 << 20)
     os.replace(tmp, path)
     return path
