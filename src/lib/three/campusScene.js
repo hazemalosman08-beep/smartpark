@@ -160,6 +160,12 @@ export class CampusScene {
         this.controls.target.lerpVectors(f.fromLook, f.toLook, k);
         if (f.t >= 1) this.flight = null;
       }
+      if (Math.abs((this.inset || 0) - (this.insetTarget || 0)) > 0.5) {
+        this.inset = (this.inset || 0) + ((this.insetTarget || 0) - (this.inset || 0)) * 0.2;
+        if (Math.abs(this.inset - this.insetTarget) <= 0.5) this.inset = this.insetTarget;
+        this.applyInset();
+        this.lastActive = t;
+      }
       if (this.controls.update()) this.lastActive = t;
       if (!this.interacting && this.idleWaiters.length && t - this.lastActive > 250) {
         const waiting = this.idleWaiters.splice(0);
@@ -258,8 +264,24 @@ export class CampusScene {
 
   resize(w, h) {
     if (!w || !h) return;
+    this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    this.applyInset();
+  }
+
+  /**
+   * Pixels at the bottom covered by a panel (the phone sheet): the view's
+   * centre moves up to the middle of what is still visible, gliding there.
+   */
+  setBottomInset(px) { this.insetTarget = Math.max(0, px || 0); this.lastActive = performance.now(); }
+
+  applyInset() {
+    const { w, h } = this.size || {};
+    if (!w || !h) return;
+    const k = Math.min(this.inset || 0, h * 0.7);
+    if (k > 0.5) this.camera.setViewOffset(w, h + k, 0, k, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
 

@@ -82,11 +82,12 @@ function rankParking(osm, building, permit, occ, filters = []) {
 
 // The card of a picked lot, pinned to the lot on the map (it follows the
 // view). Staff can add, open or remove the lot's live feed.
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, docked = false }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   const ref = useRef(null);
   useEffect(() => {
+    if (docked) return undefined; // in the phone sheet: not pinned to the map
     let raf;
     const loop = () => {
       const p = engine.current?.screenOf(lot);
@@ -98,10 +99,12 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
     };
     loop();
     return () => cancelAnimationFrame(raf);
-  }, [lot, engine]);
+  }, [lot, engine, docked]);
   const used = o && o.total ? 1 - o.free / o.total : 0;
   return (
-    <div ref={ref} className="absolute z-10 w-60 -translate-x-1/2 -translate-y-[calc(100%+14px)] rounded-xl bg-[#13254a]/95 p-3 text-center text-sm text-white shadow-2xl ring-2 ring-brand-400/70 backdrop-blur" style={{ visibility: "hidden" }}>
+    <div ref={ref} className={docked
+      ? "relative w-full rounded-xl bg-[#13254a] p-3 text-center text-sm text-white ring-1 ring-brand-400/50"
+      : "absolute z-10 w-60 -translate-x-1/2 -translate-y-[calc(100%+14px)] rounded-xl bg-[#13254a]/95 p-3 text-center text-sm text-white shadow-2xl ring-2 ring-brand-400/70 backdrop-blur"} style={docked ? undefined : { visibility: "hidden" }}>
       <button onClick={onClose} aria-label="Close" className="absolute right-2 top-2 text-brand-100/60 hover:text-white"><X className="h-3.5 w-3.5" /></button>
       <p className="px-4 text-base font-bold leading-tight">{lot.name || (/multi/.test(lot.kind) ? "Parking structure" : "Parking lot")}</p>
       <p className="mt-0.5 text-[11px] text-brand-100/70">{/multi/.test(lot.kind) ? "Parking structure" : "Surface lot"}{lot.point ? " · location only" : ""}{lot.capacity ? ` · ${lot.capacity} spaces` : ""}{lot.fee === "yes" ? " · paid" : ""}{lot.access && lot.access !== "yes" ? ` · ${lot.access}` : ""}</p>
@@ -318,6 +321,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return () => { mq?.removeEventListener?.("change", measure); window.removeEventListener("resize", measure); };
   }, [mode]);
   const sheetRef = useRef(null);
+  const dockRef = useRef(null);
+  const [dockH, setDockH] = useState(0);
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el) { setDockH(0); return undefined; }
+    const ro = new ResizeObserver(() => setDockH(Math.min(el.offsetHeight, Math.round(window.innerHeight * 0.6))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const [simOcc, setOcc] = useState(null); // simulated: Map lot id -> { free, total, estimated, trend }
   const [occAt, setOccAt] = useState(0);
   const occRef = useRef(null);
@@ -709,7 +721,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   useEffect(() => { if (findingCar.current && osm && !busy) { findingCar.current = false; setTimeout(showCar, 1200); } }, [osm?.fetchedAt, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (engine.current) engine.current.onPickCar = () => setCarOpen(true); });
   useEffect(() => { if (picked) setCarOpen(false); }, [picked]);
-  useEffect(() => { if (picked?.building && useSheet) { setSheet("peek"); if (sheetRef.current) sheetRef.current.scrollTop = 0; } }, [picked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (picked && useSheet) { setSheet("peek"); if (sheetRef.current) sheetRef.current.scrollTop = 0; } }, [picked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!parked) setCarOpen(false); }, [parked]);
   // ---- Your usual lot here ----
   const usual = useMemo(() => {
@@ -788,7 +800,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const buildingSub = (b) => [b.name && b.address, b.inComplex === false ? `Outside ${osm?.name || "the complex"}` : "", !b.name ? "No name on OpenStreetMap" : ""].filter(Boolean).join(" · ");
   // Phones: a tapped building opens in the sheet, above its usual line.
   const sheetBuilding = useSheet && picked?.building ? picked.building : null;
-  const PEEK = `calc(${30 + (sheetBuilding ? 104 : 0) + (peekLine ? 48 : 0)}px + env(safe-area-inset-bottom))`;
+  // ... and a tapped lot too (its card's height is measured: it varies).
+  const sheetLot = useSheet && picked && !picked.building ? picked : null;
+  const peekPx = 30 + (sheetBuilding ? 104 : 0) + (sheetLot ? dockH + 8 : 0) + (peekLine ? 48 : 0);
+  const PEEK = `calc(${peekPx}px + env(safe-area-inset-bottom))`;
+  // The map centres on what the closed sheet leaves visible.
+  useEffect(() => { engine.current?.setBottomInset(useSheet && sheet === "peek" && osm ? peekPx : 0); }, [useSheet, sheet, osm, peekPx]);
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
@@ -854,7 +871,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [useSheet]);
   // React only re-applies the height when it changes; after a drag set it
   // directly so the sheet always matches its state.
-  useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine), Boolean(sheetBuilding)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine), Boolean(sheetBuilding), dockH]); // eslint-disable-line react-hooks/exhaustive-deps
   const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
   // A new place has finished opening: back to the peek. (Not when more of
   // the same map streams in as it is dragged.)
@@ -925,6 +942,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             className="sticky top-0 z-20 touch-none -mx-3 -mb-1 flex h-[30px] shrink-0 flex-col items-center justify-center bg-[#0e1524]">
             <span className="h-1.5 w-12 rounded-full bg-white/40" />
           </button>
+        )}
+        {sheetLot && (
+          <div ref={dockRef} className="-mt-1 shrink-0">
+            <LotCard docked lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
+            onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
+            onInside={(f) => { setInsideId(f.id); setPicked(null); }}
+            onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id}
+            onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
+          </div>
         )}
         {sheetBuilding && (
           <div className="-mt-1 flex h-[96px] shrink-0 flex-col justify-center gap-2 border-b border-white/[0.06] pb-1">
@@ -1395,7 +1421,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               className="mt-2 flex items-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-500"><Car className="h-3.5 w-3.5" /> Park closest to here</button>
           </div>
         )}
-        {picked && !picked.building && (
+        {picked && !picked.building && !useSheet && (
           <LotCard lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
             onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
