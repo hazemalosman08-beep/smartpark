@@ -30,6 +30,7 @@ import { addRecent, isSaved, readPlaces, removeRecent, toggleSaved } from "@/lib
 import { COUNTRIES, countryArea, countryByCode } from "@/lib/countries";
 import TypePick from "@/components/SmartPark/TypePick";
 import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
+import { makeTestFeed, stepTestFeed } from "@/lib/testFeed"; // TEST FEED
 import { clearParked, getParked, parkHere, parkedAgo, updateParked, usualLot, walkBackUrl } from "@/lib/parkedCar";
 import { Home } from "lucide-react";
 
@@ -179,7 +180,7 @@ function ParkedCard({ car, here, onShow, onClear, onPhoto, onNote }) {
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         <a href={walkBackUrl(car, { apple })} target="_blank" rel="noreferrer"
           className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Walk back</a>
-        {here && <button type="button" onClick={onShow} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><MapPin className="h-4 w-4" /> On the map</button>}
+        <button type="button" onClick={onShow} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><MapPin className="h-4 w-4" /> Find my car</button>
         <button type="button" onClick={() => photoRef.current?.click()} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><Camera className="h-4 w-4" /> {car.photo ? "New photo" : "Photo"}</button>
         {!noting && <button type="button" onClick={() => { setNote(car.note || ""); setNoting(true); }} className="rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5">{car.note ? "Edit note" : "Add note"}</button>}
         <input ref={photoRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { onPhoto(e.target.files?.[0]); e.target.value = ""; }} />
@@ -218,7 +219,7 @@ function FreeBadge({ o, className = "" }) {
   if (!o) return null;
   const level = occupancyLevel(o);
   if (o.stale) return <span className={`font-semibold ${className}`} style={{ color: LEVEL_COLOR.unknown }}>No recent data</span>;
-  return <span className={`font-semibold tabular-nums ${className}`} style={{ color: LEVEL_COLOR[level] }}>{o.live && <span className="mr-1 text-[0.8em] text-green-300">● LIVE</span>}{o.free ? `${o.free} free` : "Full"}</span>;
+  return <span className={`font-semibold tabular-nums ${className}`} style={{ color: LEVEL_COLOR[level] }}>{o.live && <span className={`mr-1 text-[0.8em] ${o.test ? "text-fuchsia-300" : "text-green-300"}`}>{o.test ? "● TEST" : "● LIVE"}</span>}{o.free ? `${o.free} free` : "Full"}</span>;
 }
 
 const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
@@ -425,8 +426,20 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [clock, setClock] = useState(Date.now());
   useEffect(() => { const id = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(id); }, []);
   const key = osm ? placeKey(osm) : "";
-  const placeFeeds = useMemo(() => feeds.filter((f) => f.place === key), [feeds, key]);
-  const feedOcc = useMemo(() => feedOccupancy(placeFeeds, key, clock), [placeFeeds, key, clock]);
+  // TEST FEED: a pretend camera on a random Wayne State lot (testing only).
+  const [testFeed, setTestFeed] = useState(null);
+  useEffect(() => { setTestFeed(makeTestFeed(osm)); }, [osm?.name, osm?.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!testFeed) return undefined;
+    const id = setInterval(() => setTestFeed((f) => (f ? stepTestFeed(f) : f)), 5000);
+    return () => clearInterval(id);
+  }, [Boolean(testFeed)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const placeFeeds = useMemo(() => [...feeds.filter((f) => f.place === key), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [feeds, key, testFeed]);
+  const feedOcc = useMemo(() => {
+    const m = feedOccupancy(placeFeeds, key, clock);
+    for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
+    return m;
+  }, [placeFeeds, key, clock]);
   const occ = useMemo(() => {
     if (!simOcc && !feedOcc.size) return null;
     const m = new Map(simOcc || []);
@@ -634,7 +647,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const lotTitle = (lot) => lot?.name || (/multi/.test(lot?.kind || "") ? "Parking structure" : "Parking lot");
   const parkInLot = (lot) => {
     const at = lotCentre(lot);
-    setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: key, lotId: lot.id, lotName: lotTitle(lot) }));
+    setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: key, lotId: lot.id, lotName: lotTitle(lot), placeObj: current ? { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null, countryCode: current.countryCode || "", state: current.state || "" } : null }));
   };
   const [parkingGps, setParkingGps] = useState(false);
   const parkByGps = () => {
@@ -649,7 +662,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         const b = toLocalBox(osm.bounds, { minlat: at.lat, maxlat: at.lat, minlon: at.lon, maxlon: at.lon });
         lot = osm.parking.find((l) => !l.space && insidePoly({ x: b.minX, y: b.minY }, l.outer)) || null;
       }
-      setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: osm ? key : "", lotId: lot?.id || "", lotName: lot ? lotTitle(lot) : "" }));
+      setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: osm ? key : "", lotId: lot?.id || "", lotName: lot ? lotTitle(lot) : "", ...(osm ? { placeObj: current ? { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null, countryCode: current.countryCode || "", state: current.state || "" } : null } : {}) }));
     }, (err) => { setParkingGps(false); setError(err?.code === 1 ? "Location access is off, so the spot can't be saved by GPS. Pick the lot on the map instead." : "Couldn't find your location. Try again outside, or pick the lot on the map."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   };
   const carPhoto = async (file) => {
@@ -671,11 +684,32 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const b = toLocalBox(osm.bounds, { minlat: parked.lat, maxlat: parked.lat, minlon: parked.lon, maxlon: parked.lon });
     engine.current.setCar(Math.hypot(b.minX, b.minY) < 15000 ? { x: b.minX, y: b.minY } : null);
   }, [parked, osm]);
+  // "Find my car": the map flies to the car and shows its card (like a
+  // tapped building). From another place (or the start screen) the car's
+  // place opens first.
+  const [carOpen, setCarOpen] = useState(false);
+  const findingCar = useRef(false);
   const showCar = () => {
+    if (!parked || !osm) return;
     const b = toLocalBox(osm.bounds, { minlat: parked.lat, maxlat: parked.lat, minlon: parked.lon, maxlon: parked.lon });
     engine.current?.flyTo({ x: b.minX, z: b.minY }, 160);
-    if (useSheet) setSheet("peek");
+    setPicked(null);
+    setCarOpen(true);
+    if (useSheet) { setSheet("peek"); if (sheetRef.current) sheetRef.current.scrollTop = 0; }
   };
+  const findCar = () => {
+    if (!parked) return;
+    if (carHere) { showCar(); return; }
+    findingCar.current = true;
+    if (parked.placeObj) { load(parked.placeObj); return; }
+    // Saved by GPS with no place open: the map around the car.
+    const dLat = 0.005, dLon = 0.005 / Math.max(0.2, Math.cos((parked.lat * Math.PI) / 180));
+    load({ name: parked.place || "Your car", detail: "", nearMe: true, centre: { lat: parked.lat, lon: parked.lon }, bounds: { minlat: parked.lat - dLat, maxlat: parked.lat + dLat, minlon: parked.lon - dLon, maxlon: parked.lon + dLon } });
+  };
+  useEffect(() => { if (findingCar.current && osm && !busy) { findingCar.current = false; setTimeout(showCar, 1200); } }, [osm?.fetchedAt, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (engine.current) engine.current.onPickCar = () => setCarOpen(true); });
+  useEffect(() => { if (picked) setCarOpen(false); }, [picked]);
+  useEffect(() => { if (!parked) setCarOpen(false); }, [parked]);
   // ---- Your usual lot here ----
   const usual = useMemo(() => {
     const u = osm ? usualLot(key) : null;
@@ -746,7 +780,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const peekLine = !useSheet || !osm || busy ? null
     : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`, sub: `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot) }
     : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
-      action: <a href={walkBackUrl(parked, { apple: walkApple })} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Walk back</a> }
+      action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
     : usual ? { kind: "lot", title: `Your usual lot: ${lotTitle(usual.lot)}`, sub: usual.o ? "Tap to show it" : "No camera on it yet", o: usual.o, onClick: () => openLot(usual.lot) }
     : null;
   const PEEK = peekLine ? "calc(78px + env(safe-area-inset-bottom))" : "calc(30px + env(safe-area-inset-bottom))";
@@ -907,7 +941,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         ) : (
           <p className={`-mb-1 ${useSheet && osm ? "hidden" : "flex"} items-center gap-2 px-1 text-xs font-semibold text-brand-200`}><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
         )}
-        {hero && parked && <div className="order-2"><ParkedCard car={parked} here={Boolean(carHere)} onShow={showCar} onClear={() => { clearParked(); setParked(null); }}
+        {hero && parked && <div className="order-2"><ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={() => { clearParked(); setParked(null); }}
               onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} /></div>}
         {hero && !parked && (
           <button type="button" onClick={parkByGps} disabled={parkingGps}
@@ -1141,7 +1175,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             )}
           </section>
         )}
-        {osm && !busy && parked && !hero && <ParkedCard car={parked} here={Boolean(carHere)} onShow={showCar} onClear={() => { clearParked(); setParked(null); }}
+        {osm && !busy && parked && !hero && <ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={() => { clearParked(); setParked(null); }}
               onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} />}
         {osm && !busy && !parked && !trip && !hero && (
           <button type="button" onClick={parkByGps} disabled={parkingGps}
@@ -1170,7 +1204,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                   const lot = osm.parking.find((p) => p.id === f.lotId);
                   return (
                     <li key={f.id}>
-                      <button onClick={() => { if (lot) { engine.current?.flyToLot(lot); setPicked(lot); } }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-neutral-200 ring-1 ring-white/10 hover:bg-white/5">
+                      <button onClick={() => { if (lot) openLot(lot); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-neutral-200 ring-1 ring-white/10 hover:bg-white/5">
                         <Video className={`h-3.5 w-3.5 shrink-0 ${f.id === activeFeedId ? "text-brand-300" : "text-neutral-500"}`} />
                         <span className="min-w-0 flex-1 truncate">{f.lotName || "Unnamed lot"}</span>
                         {o ? <FreeBadge o={o} /> : <span className="text-neutral-500">no reading yet</span>}
@@ -1229,7 +1263,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               <div className="px-2 pb-2"><FilterChips filters={filters} onToggle={toggleFilter} /></div>
               {filters.length > 0 && !shownLots.length && <p className="px-2 pb-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
               {shownLots.map((l) => (
-                <button key={l.id} onClick={() => { engine.current?.flyToLot(l); setPicked(l); }}
+                <button key={l.id} onClick={() => openLot(l)}
                   className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-white/5 ${picked?.id === l.id ? "bg-sky-500/15 text-brand-100" : "text-neutral-200"}`}>
                   <span className="flex h-5 w-5 items-center justify-center rounded text-[11px] font-black text-white" style={{ background: occ?.get(l.id) ? LEVEL_COLOR[occupancyLevel(occ.get(l.id))] : "#0ea5e9" }}>P</span>
                   <span className="truncate">{l.name || (/multi/.test(l.kind) ? "Parking structure" : "Unnamed lot")}</span>
@@ -1277,7 +1311,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <div style={{ top: overlayTop }} className={`pointer-events-none absolute left-3 max-w-[70%] rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
-              {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : `Live from ${feedOcc.size} camera${feedOcc.size === 1 ? "" : "s"}`}
+              {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : testFeed && feedOcc.size === 1 ? "TEST camera · pretend data for testing" : `Live from ${feedOcc.size} camera${feedOcc.size === 1 ? "" : "s"}`}
             </p>
             <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-neutral-300">
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: LEVEL_COLOR.plenty }} />Plenty</span>
@@ -1306,6 +1340,32 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <button onClick={() => setFlat((f) => !f)} className="min-w-[2.25rem] rounded-lg bg-black/55 px-2 py-1.5 text-xs font-bold text-neutral-100 ring-1 ring-white/10 backdrop-blur"
               title={flat ? "Show in 3D (tilted, building heights)" : "Show in 2D (from above)"} aria-label={flat ? "Switch to 3D view" : "Switch to 2D view"}>{flat ? "3D" : "2D"}</button>
             <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="rounded-lg bg-black/55 p-2 text-neutral-200 ring-1 ring-white/10 backdrop-blur" title="Light / dark">{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
+          </div>
+        )}
+        {parked && osm && !carOpen && !picked && peekLine?.kind !== "car" && (
+          <button type="button" onClick={findCar} style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined}
+            className={`absolute ${useSheet ? "left-3" : "bottom-10 left-3"} z-10 flex items-center gap-2 rounded-full bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-xl ring-1 ring-white/20 hover:bg-brand-400 ${fullAlert ? "hidden" : ""}`}>
+            <Car className="h-4 w-4" /> Find my car
+          </button>
+        )}
+        {carOpen && parked && osm && (
+          <div style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined} className={`absolute ${useSheet ? "inset-x-3" : "bottom-10 left-3 w-80"} z-10 rounded-xl bg-black/80 p-3 text-sm text-white ring-1 ring-white/10 backdrop-blur`}>
+            <button onClick={() => setCarOpen(false)} aria-label="Close" className="absolute right-2 top-2 text-neutral-400 hover:text-white"><X className="h-4 w-4" /></button>
+            <div className="flex items-start gap-3 pr-6">
+              {parked.photo
+                ? <img src={parked.photo} alt="Where you parked" className="h-14 w-14 shrink-0 rounded-lg object-cover ring-1 ring-white/10" />
+                : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500"><Car className="h-5 w-5" /></span>}
+              <div className="min-w-0">
+                <p className="font-semibold">Your car · {parked.lotName || "saved spot"}</p>
+                <p className="text-xs text-neutral-300">Parked {parkedAgo(parked.at)}{parked.place ? ` · ${parked.place}` : ""}</p>
+                {parked.note && <p className="mt-0.5 text-xs text-neutral-200">“{parked.note}”</p>}
+              </div>
+            </div>
+            <div className="mt-2.5 flex gap-1.5">
+              <a href={walkBackUrl(parked, { apple: walkApple })} target="_blank" rel="noreferrer"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-400"><Navigation className="h-3.5 w-3.5" /> Walk back to my car</a>
+              <button onClick={() => { clearParked(); setParked(null); }} className="rounded-md px-2.5 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">I&apos;ve left</button>
+            </div>
           </div>
         )}
         {picked?.building && (

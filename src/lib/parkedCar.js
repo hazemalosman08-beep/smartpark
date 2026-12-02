@@ -7,7 +7,7 @@ const USUAL = "smartpark-usual-lots-v1";
 const read = (key, storage) => { try { return JSON.parse(storage?.getItem(key) || "null"); } catch { return null; } };
 const write = (key, v, storage) => { try { if (v == null) storage?.removeItem(key); else storage?.setItem(key, JSON.stringify(v)); return true; } catch { return false; } };
 
-/** The parked car: { lat, lon, place, placeKey, lotId, lotName, note, photo, at } or null. */
+/** The parked car: { lat, lon, place, placeKey, placeObj (to open the place again), lotId, lotName, note, photo, at } or null. */
 export function getParked(storage = globalThis.localStorage) {
   const v = read(KEY, storage);
   return v && Number.isFinite(v.lat) && Number.isFinite(v.lon) ? v : null;
@@ -20,7 +20,7 @@ export function getParked(storage = globalThis.localStorage) {
  */
 export function parkHere(spot, storage = globalThis.localStorage, now = Date.now()) {
   if (!spot || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lon)) return null;
-  const entry = { lat: spot.lat, lon: spot.lon, place: spot.place || "", placeKey: spot.placeKey || "", lotId: spot.lotId || "", lotName: spot.lotName || "", note: spot.note || "", photo: spot.photo || "", at: spot.at || now };
+  const entry = { lat: spot.lat, lon: spot.lon, place: spot.place || "", placeKey: spot.placeKey || "", lotId: spot.lotId || "", lotName: spot.lotName || "", note: spot.note || "", photo: spot.photo || "", at: spot.at || now, placeObj: spot.placeObj || null };
   if (!write(KEY, entry, storage) && entry.photo) { entry.photo = ""; write(KEY, entry, storage); }
   if (entry.placeKey && entry.lotId) {
     const usual = read(USUAL, storage) || {};

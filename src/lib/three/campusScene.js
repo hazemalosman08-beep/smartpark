@@ -204,6 +204,7 @@ export class CampusScene {
     label.sprite.position.set(at.x, 6, at.y);
     label.sprite.scale.set(label.aspect * 0.028, 0.028, 1);
     label.sprite.renderOrder = 30;
+    label.sprite.userData.car = true;
     this.car.add(label.sprite);
     if (fly) this.flyTo({ x: at.x, z: at.y }, 160);
     this.lastActive = performance.now();
@@ -603,7 +604,7 @@ export class CampusScene {
         label = mapLabel(`${name}  no recent data`, { bg: LEVEL_COLOR.unknown, fg: "#fff", badge: "P", badgeFg: LEVEL_COLOR.unknown });
       } else if (o) {
         const level = occupancyLevel(o);
-        label = mapLabel(`${o.live ? "● LIVE  " : ""}${name}  ${o.free ? `${o.free} free` : "Full"}${addHint}`, { bg: LEVEL_COLOR[level], fg: level === "filling" ? "#1c1917" : "#fff", badge: "P", badgeFg: LEVEL_COLOR[level] });
+        label = mapLabel(`${o.test ? "● TEST  " : o.live ? "● LIVE  " : ""}${name}  ${o.free ? `${o.free} free` : "Full"}${addHint}`, { bg: LEVEL_COLOR[level], fg: level === "filling" ? "#1c1917" : "#fff", badge: "P", badgeFg: LEVEL_COLOR[level] });
       } else {
         label = mapLabel(`${name}${lot.capacity ? `  ${lot.capacity}` : ""}${addHint}`, { bg: addHint ? "#166534" : t.lotLabel, fg: "#fff", badge: "P", badgeFg: addHint ? "#166534" : "#1d70c2" });
       }
@@ -887,7 +888,8 @@ export class CampusScene {
     const r = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hit = this.raycaster.intersectObjects([...this.trip.children.filter((c) => c.isSprite), ...this.pickables, ...this.labels.children], false)[0];
+    const hit = this.raycaster.intersectObjects([...this.car.children, ...this.trip.children.filter((c) => c.isSprite), ...this.pickables, ...this.labels.children], false)[0];
+    if (hit?.object?.userData?.car) { this.onPickCar?.(); return; }
     if (hit?.object?.userData?.trip) { this.onPickTrip?.(hit.object.userData.trip); return; }
     const lot = hit?.object?.userData?.lot;
     if (lot) { this.flyToLot(lot); this.onPick?.(lot); return; }
