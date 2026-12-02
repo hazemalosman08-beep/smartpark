@@ -77,7 +77,9 @@ def satellite_view(img, polys, size, rng=None, centre=False):
         cx, cy = W / 2, H / 2
     x0, y0 = int(round(cx - size / 2)), int(round(cy - size / 2))
     out = Image.new("RGB", (size, size), (0, 0, 0))
-    out.paste(img.crop((max(0, x0), max(0, y0), min(W, x0 + size), min(H, y0 + size))), (max(0, -x0), max(0, -y0)))
+    box = (max(0, x0), max(0, y0), min(W, x0 + size), min(H, y0 + size))
+    if box[2] > box[0] and box[3] > box[1]:  # the window can miss a small picture entirely
+        out.paste(img.crop(box), (max(0, -x0), max(0, -y0)))
     polys = [[[x - x0, y - y0] for x, y in p] for p in polys]
     # Spaces mostly outside the window are dropped from the target.
     keep = []
