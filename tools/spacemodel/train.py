@@ -122,6 +122,7 @@ def main(argv=None):
     ap.add_argument("--max-steps", type=int, default=0, help="stop early (smoke tests)")
     ap.add_argument("--init", default="", help="start from these weights (e.g. synthetic pre-training)")
     ap.add_argument("--resume", action="store_true", help="carry on from <out>/last.pt if it exists (after a disconnect)")
+    ap.add_argument("--repeat", type=int, default=0, help="training windows per picture and epoch (default: 8 for satellite, 1 for camera)")
     ap.add_argument("--balance", action="store_true", help="each source dataset gets an equal share of every epoch (PKLot has thousands of frames from only 3 cameras; ACPDS has many lots)")
     ap.add_argument("--time-limit", type=float, default=0, help="hours: stop starting new epochs in time to finish (Kaggle stops a run at 12 h)")
     ap.add_argument("--domain", default="camera", choices=["camera", "satellite"], help="satellite: pictures scaled to a fixed space size and degraded to satellite sharpness")
@@ -129,8 +130,9 @@ def main(argv=None):
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     os.makedirs(a.out, exist_ok=True)
+    a.repeat = a.repeat or (8 if a.domain == "satellite" else 1)
     full = a.full if a.domain == "camera" else a.size
-    train = SpaceDataset(files_for(a.data, "train"), a.size, augment=True, domain=a.domain, full=full)
+    train = SpaceDataset(files_for(a.data, "train"), a.size, augment=True, domain=a.domain, full=full, repeat=a.repeat)
     val = SpaceDataset(files_for(a.data, "val"), a.size, domain=a.domain, full=full)
     test = SpaceDataset(files_for(a.data, "test"), a.size, domain=a.domain, full=full)
     print(f"device {device} | train {len(train)} val {len(val)} test {len(test)} pictures")

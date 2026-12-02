@@ -12,9 +12,10 @@ command again after a disconnect carries on instead of starting over):
      test lots are held out for testing;
   4. pictures shrunk once (fast loading);
   5. training, resumed from <out>/last.pt if present;
-  6. the test lots scored once with the best validation weights, each way of
-     cutting the model's picture into spaces compared, and the model exported
-     for the app (<out>/export/space-seg.onnx + .json).
+  6. the test lots scored once with the best validation weights, and the
+     model exported for the app (<out>/export/space-seg.onnx + .json);
+     --compare-decoders also scores each way of cutting the model's picture
+     into spaces (slow).
 """
 from __future__ import annotations
 
@@ -74,6 +75,7 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--encoder", default="mobilenet_v2")
     ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--compare-decoders", action="store_true", help="also score each way of cutting the model's picture into spaces (slow: ~1.5 h each on Kaggle)")
     ap.add_argument("--balance", action="store_true", help="equal share per source dataset in every epoch")
     ap.add_argument("--time-limit", type=float, default=0, help="hours of training before stopping to test and export")
     ap.add_argument("--test-lots", default="pklot-pucpr")
@@ -149,8 +151,9 @@ def main(argv=None):
     print("  overall:", m["test"]["overall"] if m.get("test") else None)
     for lot, r in (m.get("test") or {}).get("per_lot", {}).items():
         print(f"  {lot:24} precision {r['precision']:.3f}  recall {r['recall']:.3f}  F1 {r['f1']:.3f}")
-    run("tools.spacemodel.evaluate_run", "--data", small, "--weights", os.path.join(a.out, "best.pt"),
-        "--size", str(a.size), "--full", str(a.full), "--encoder", a.encoder)
+    if a.compare_decoders:
+        run("tools.spacemodel.evaluate_run", "--data", small, "--weights", os.path.join(a.out, "best.pt"),
+            "--size", str(a.size), "--full", str(a.full), "--encoder", a.encoder)
     datasets = "acpds(MIT)" + ("" if a.no_pklot else ",pklot(CC-BY-4.0)")
     run("tools.spacemodel.export", "--weights", os.path.join(a.out, "best.pt"), "--metrics", os.path.join(a.out, "metrics.json"),
         "--out", os.path.join(a.out, "export"), "--size", str(a.full), "--encoder", a.encoder, "--datasets", datasets)

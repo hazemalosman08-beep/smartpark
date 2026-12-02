@@ -34,7 +34,7 @@ from .annotation import load
 from .masks import letterbox, render
 
 IGNORE = 255
-PARTIAL_DATASETS = {"pklot"}  # only some visible spaces are labelled
+PARTIAL_DATASETS = {"pklot", "osm-nl"}  # only some visible spaces are labelled
 SPACE_PX = 16  # width of a space in the satellite model's input
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 
@@ -114,18 +114,21 @@ def seed_worker(_):
 
 
 class SpaceDataset:
-    def __init__(self, files, size=512, augment=False, seed=0, domain="camera", full=None):
+    def __init__(self, files, size=512, augment=False, seed=0, domain="camera", full=None, repeat=1):
         self.domain = domain
         self.full = full or size
         self.items = [(f, load(f)) for f in files]
         self.size = size
         self.augment = augment
+        # Training windows per picture and epoch (a satellite picture holds
+        # many spaces; one random window from each would waste it).
+        self.repeat = max(1, repeat) if augment else 1
         self.rng = random.Random(seed)
         # Decoded pictures kept in memory (each DataLoader worker has its own).
         self.cache, self.cache_bytes, self.cache_budget = {}, 0, int(os.environ.get("SPACE_CACHE_MB", "1500")) * 1_000_000
 
     def __len__(self):
-        return len(self.items)
+        return len(self.items) * self.repeat
 
     def _augment(self, img, polys, zoom=True):
         rng = self.rng
@@ -203,6 +206,7 @@ class SpaceDataset:
         return img, polys
 
     def __getitem__(self, i):
+        i %= len(self.items)
         img, polys = self._picture(i)
         if self.domain == "satellite":
             # Augment first (rotation, colour, shadows…), then satellite view.
@@ -250,7 +254,7 @@ class SpaceDataset:
         """Where predictions are scored (model-input pixels at `full`): all of
         the picture, or near labelled spaces for partly labelled datasets."""
         _, polys = self.truth(i)
-        if self.domain == "satellite" or self.items[i][1].source_dataset not in PARTIAL_DATASETS:
+        if self.items[i][1].source_dataset not in PARTIAL_DATASETS:
             return None
         size = self.size if self.domain == "satellite" else self.full
         return ignore_outside(render(polys, size), polys) != IGNORE
