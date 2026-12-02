@@ -790,8 +790,24 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // One line in the closed sheet: the lot being headed to, else the parked
   // car here, else this place's usual lot.
   const walkApple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
+  // A destination with no lot picked: say why, and offer the fix.
+  const pill = (label, onClick) => <button type="button" onClick={onClick} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white">{label}</button>;
+  const noLotLine = () => {
+    const b = trip.building.name || "there";
+    const first = trip.options[0];
+    if (!first) {
+      return filters.length
+        ? { kind: "lot", title: "No lots match your filters", sub: LOT_FILTERS.filter((f) => filters.includes(f.id)).map((f) => f.label).join(" + "), onClick: () => setSheet("full"), action: pill("Clear filters", () => setFilters([])) }
+        : { kind: "lot", title: `No parking lots mapped near ${b}`, sub: "Street parking is your best option", onClick: () => setSheet("full") };
+    }
+    if (first.allowed === false) {
+      return { kind: "lot", title: `Lots near ${b} need a permit`, sub: `${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, onClick: () => openLot(first.lot), action: pill("I have a permit", () => setPermit(true)) };
+    }
+    return { kind: "lot", title: `Closest lot: ${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, sub: "A long walk: street parking may be closer", onClick: () => openLot(first.lot) };
+  };
   const peekLine = !useSheet || !osm || busy ? null
     : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`, sub: `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot) }
+    : trip ? noLotLine()
     : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
       action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
     : usual ? { kind: "lot", title: `Your usual lot: ${lotTitle(usual.lot)}`, sub: usual.o ? "Tap to show it" : "No camera on it yet", o: usual.o, onClick: () => openLot(usual.lot) }
