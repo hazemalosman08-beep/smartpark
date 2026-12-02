@@ -77,7 +77,14 @@ function rankParking(osm, building, permit, occ, filters = []) {
   const full = (o) => occ?.get(o.lot.id)?.free === 0;
   // Usable lots with space, then usable but full, then lots the driver may not use.
   const rank = (o) => (!o.allowed ? 2 : full(o) ? 1 : 0);
-  return all.map((o, i) => ({ o, i })).sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i).map((x) => x.o).slice(0, 5);
+  const ranked = all.map((o, i) => ({ o, i })).sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i).map((x) => x.o).slice(0, 5);
+  // Without a permit, the closest lot may be a permit or private one: list
+  // it too (marked), so the driver sees it is there.
+  if (!permit) {
+    const near = nearestParking(osm, building, 1, { permit: true, filters })[0];
+    if (near && !ranked.some((o) => o.lot.id === near.lot.id) && (!ranked[0] || near.walkMeters < ranked[0].walkMeters)) ranked.push({ ...near, allowed: false });
+  }
+  return ranked;
 }
 
 // The card of a picked lot, pinned to the lot on the map (it follows the
@@ -792,6 +799,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const walkApple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
   // A destination with no lot picked: say why, and offer the fix.
   const pill = (label, onClick) => <button type="button" onClick={onClick} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white">{label}</button>;
+  const closerPermit = !permit && trip?.chosen ? trip.options.find((o) => o.allowed === false && o.walkMeters < trip.chosen.walkMeters) : null;
   const noLotLine = () => {
     const b = trip.building.name || "there";
     const first = trip.options[0];
@@ -806,7 +814,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return { kind: "lot", title: `Closest lot: ${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, sub: "A long walk: street parking may be closer", onClick: () => openLot(first.lot) };
   };
   const peekLine = !useSheet || !osm || busy ? null
-    : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`, sub: `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot) }
+    : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`,
+      sub: closerPermit ? `A permit lot is closer (${closerPermit.walkMinutes} min)` : `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot),
+      action: closerPermit ? pill("I have a permit", () => setPermit(true)) : null }
     : trip ? noLotLine()
     : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
       action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
