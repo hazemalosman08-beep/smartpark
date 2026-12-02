@@ -804,8 +804,6 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const sheetLot = useSheet && picked && !picked.building ? picked : null;
   const peekPx = 30 + (sheetBuilding ? 104 : 0) + (sheetLot ? dockH + 8 : 0) + (peekLine ? 48 : 0);
   const PEEK = `calc(${peekPx}px + env(safe-area-inset-bottom))`;
-  // The map centres on what the closed sheet leaves visible.
-  useEffect(() => { engine.current?.setBottomInset(useSheet && sheet === "peek" && osm ? peekPx : 0); }, [useSheet, sheet, osm, peekPx]);
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
@@ -873,6 +871,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // directly so the sheet always matches its state.
   useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine), Boolean(sheetBuilding), dockH]); // eslint-disable-line react-hooks/exhaustive-deps
   const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
+  // The map centres on what the closed sheet and the search bars leave visible.
+  useEffect(() => { engine.current?.setBottomInset(useSheet && sheet === "peek" && osm ? peekPx : 0, useSheet && osm ? overlayTop + 56 : 0); }, [useSheet, sheet, osm, peekPx, overlayTop]);
   // A new place has finished opening: back to the peek. (Not when more of
   // the same map streams in as it is dragged.)
   const wasBusy = useRef(false);

@@ -274,15 +274,34 @@ export class CampusScene {
    * Pixels at the bottom covered by a panel (the phone sheet): the view's
    * centre moves up to the middle of what is still visible, gliding there.
    */
-  setBottomInset(px) { this.insetTarget = Math.max(0, px || 0); this.lastActive = performance.now(); }
+  setBottomInset(px, top = 0) {
+    this.insetTop = Math.max(0, top || 0);
+    this.insetBottom = Math.max(0, px || 0);
+    // The view's centre moves by half the difference (glides there).
+    this.insetTarget = this.insetBottom - this.insetTop;
+    this.lastActive = performance.now();
+  }
 
   applyInset() {
     const { w, h } = this.size || {};
     if (!w || !h) return;
-    const k = Math.min(this.inset || 0, h * 0.7);
+    const k = Math.max(-h * 0.5, Math.min(this.inset || 0, h * 0.7));
     if (k > 0.5) this.camera.setViewOffset(w, h + k, 0, k, w, h);
+    else if (k < -0.5) this.camera.setViewOffset(w, h - k, 0, 0, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * How far away to look from so a span (m) fits, with a margin, in the part
+   * of the screen not covered by the search bars and the sheet (a narrow
+   * phone needs to be much further away than a wide screen).
+   */
+  fitDistance(span, margin = 1.3) {
+    const { w, h } = this.size || { w: 1, h: 1 };
+    const visH = Math.max(0.25, (h - (this.insetTop || 0) - (this.insetBottom || 0)) / h);
+    const fit = Math.min(visH, this.camera.aspect || 1);
+    return (span * margin) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * fit);
   }
 
   dispose() {
@@ -388,7 +407,7 @@ export class CampusScene {
       // Into a camera lot (a space picked): closer, so its spaces, cars and
       // the route to the space read like the guide screen.
       const close = Boolean(trip.target);
-      this.flyTo({ x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 }, Math.max(ch ? (close ? 80 : 160) : 340, span * (close ? 1.15 : 1.5)));
+      this.flyTo({ x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 }, Math.max(ch ? (close ? 80 : 160) : 340, this.fitDistance(span, close ? 1.1 : 1.3)));
     }
   }
 
@@ -906,7 +925,7 @@ export class CampusScene {
   flyToLot(lot) {
     const c = centre(lot.outer);
     const xs = lot.outer.map((p) => p.x), zs = lot.outer.map((p) => p.y);
-    this.flyTo({ x: c.x, z: c.y }, Math.max(90, Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) * 1.4);
+    this.flyTo({ x: c.x, z: c.y }, Math.max(90, this.fitDistance(Math.max(...xs) - Math.min(...xs), 1.25), this.fitDistance(Math.max(...zs) - Math.min(...zs), 1.25)));
   }
 
   pick(e, canvas) {
