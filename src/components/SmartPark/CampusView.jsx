@@ -72,7 +72,7 @@ function StepDot({ n, active = false, done = false }) {
 const firstChoice = (options) => (options[0] && options[0].allowed !== false && options[0].walkMeters <= FAR_WALK_M ? options[0] : null);
 
 // Closest parking; with occupancy data, full lots go to the end.
-function rankParking(osm, building, permit, occ, filters = []) {
+function rankParking(osm, building, permit, occ, filters = [], hintPermit = true) {
   const all = nearestParking(osm, building, 8, { permit, filters });
   const full = (o) => occ?.get(o.lot.id)?.free === 0;
   // Usable lots with space, then usable but full, then lots the driver may not use.
@@ -80,7 +80,7 @@ function rankParking(osm, building, permit, occ, filters = []) {
   const ranked = all.map((o, i) => ({ o, i })).sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i).map((x) => x.o).slice(0, 5);
   // Without a permit, the closest lot may be a permit or private one: list
   // it too (marked), so the driver sees it is there.
-  if (!permit) {
+  if (!permit && hintPermit) {
     const near = nearestParking(osm, building, 1, { permit: true, filters })[0];
     if (near && !ranked.some((o) => o.lot.id === near.lot.id) && (!ranked[0] || near.walkMeters < ranked[0].walkMeters)) ranked.push({ ...near, allowed: false });
   }
@@ -296,6 +296,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [alertsOn, setAlertsOn] = useState(() => pref("smartpark.alerts") === "1");
   const [fullAlert, setFullAlert] = useState(null); // { lot, alt }
   const [permit, setPermit] = useState(() => { try { return localStorage.getItem("smartpark.permit") === "1"; } catch { return false; } });
+  const [permitAsked, setPermitAsked] = useState(() => pref("smartpark.permitAsked") || (getAccount() ? (getAccount().permit ? "yes" : "no") : ""));
   // Preview of live camera data with made-up numbers (clearly labelled).
   const [simOn, setSimOn] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -423,8 +424,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Changing the permit switch re-ranks the current trip.
   useEffect(() => {
     try { localStorage.setItem("smartpark.permit", permit ? "1" : "0"); } catch { /* blocked */ }
-    setTrip((t) => { if (!t || !osm) return t; const options = rankParking(osm, t.building, permit, occRef.current, filters); return { ...t, options, chosen: firstChoice(options) }; });
-  }, [permit, osm, simOn, filters]); // eslint-disable-line react-hooks/exhaustive-deps
+    setTrip((t) => { if (!t || !osm) return t; const options = rankParking(osm, t.building, permit, occRef.current, filters, permitAsked !== "no"); return { ...t, options, chosen: firstChoice(options) }; });
+  }, [permit, osm, simOn, filters, permitAsked]); // eslint-disable-line react-hooks/exhaustive-deps
   // The simulation: new numbers every few seconds while the preview is on.
   const simRef = useRef(null);
   useEffect(() => {
@@ -553,8 +554,20 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [occ]);
   const buildingsList = useMemo(() => (osm ? destinations(osm) : []), [osm]);
   const suggestions = useMemo(() => searchDestinations(buildingsList, goText), [buildingsList, goText]);
-  const goTo = (building) => {
-    const options = rankParking(osm, building, permit, occRef.current, filters);
+  // First destination ever: ask once whether they have a permit (saved).
+  // "No": permit lots and permit hints are left out from then on.
+  const [askPermit, setAskPermit] = useState(null); // the building waiting for the answer
+  const answerPermit = (yes) => {
+    const b = askPermit;
+    setAskPermit(null);
+    setPermit(yes);
+    setPermitAsked(yes ? "yes" : "no");
+    savePref("smartpark.permitAsked", yes ? "yes" : "no");
+    if (b) goTo(b, { permitNow: yes, hint: yes });
+  };
+  const goTo = (building, { permitNow = permit, hint = permitAsked !== "no" } = {}) => {
+    if (!permitAsked && !askPermit) { setAskPermit(building); setPicked(null); setGoOpen(false); setGoText(building.name); return; }
+    const options = rankParking(osm, building, permitNow, occRef.current, filters, hint);
     setTrip({ building, options, chosen: firstChoice(options) });
     setGoText(building.name);
     setGoOpen(false);
@@ -799,7 +812,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const walkApple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
   // A destination with no lot picked: say why, and offer the fix.
   const pill = (label, onClick) => <button type="button" onClick={onClick} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white">{label}</button>;
-  const closerPermit = !permit && trip?.chosen ? trip.options.find((o) => o.allowed === false && o.walkMeters < trip.chosen.walkMeters) : null;
+  const closerPermit = !permit && permitAsked !== "no" && trip?.chosen ? trip.options.find((o) => o.allowed === false && o.walkMeters < trip.chosen.walkMeters) : null;
   const noLotLine = () => {
     const b = trip.building.name || "there";
     const first = trip.options[0];
@@ -809,7 +822,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         : { kind: "lot", title: `No parking lots mapped near ${b}`, sub: "Street parking is your best option", onClick: () => setSheet("full") };
     }
     if (first.allowed === false) {
-      return { kind: "lot", title: `Lots near ${b} need a permit`, sub: `${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, onClick: () => openLot(first.lot), action: pill("I have a permit", () => setPermit(true)) };
+      return permitAsked === "no"
+        ? { kind: "lot", title: `No public lot near ${b}`, sub: "The lots close by are permit-only · street parking may be best", onClick: () => setSheet("full") }
+        : { kind: "lot", title: `Lots near ${b} need a permit`, sub: `${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, onClick: () => openLot(first.lot), action: pill("I have a permit", () => setPermit(true)) };
     }
     return { kind: "lot", title: `Closest lot: ${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, sub: "A long walk: street parking may be closer", onClick: () => openLot(first.lot) };
   };
@@ -1212,7 +1227,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 <div className="flex items-center justify-between">
                   <p className="text-[11px] uppercase tracking-wider text-neutral-500">{trip.chosen || trip.options.some((o) => o.allowed !== false && o.walkMeters <= FAR_WALK_M) ? "Closest parking" : "Lots in the data (far)"}</p>
                   <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-neutral-300">
-                    <input type="checkbox" checked={permit} onChange={(e) => setPermit(e.target.checked)} className="h-3.5 w-3.5 accent-brand-500" /> I have a parking permit
+                    <input type="checkbox" checked={permit} onChange={(e) => { setPermit(e.target.checked); const v = e.target.checked ? "yes" : "no"; setPermitAsked(v); savePref("smartpark.permitAsked", v); }} className="h-3.5 w-3.5 accent-brand-500" /> I have a parking permit
                   </label>
                 </div>
                 <FilterChips filters={filters} onToggle={toggleFilter} />
@@ -1399,6 +1414,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: LEVEL_COLOR.almost }} />Almost full / full</span>
               {simOcc && <span className="text-neutral-500">updated {new Date(occAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>}
             </p>
+          </div>
+        )}
+        {askPermit && (
+          <div role="dialog" aria-label="Do you have a parking permit?" style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined}
+            className={`absolute z-30 ${useSheet ? "inset-x-3" : "bottom-10 left-3 w-96"} rounded-2xl bg-[#0e1524]/95 p-4 text-white shadow-2xl ring-1 ring-brand-400/40 backdrop-blur`}>
+            <p className="text-base font-semibold">Do you have a parking permit?</p>
+            <p className="mt-1 text-sm text-neutral-300">Some lots{osm?.name ? ` at ${osm.name}` : ""} are only for permit holders. We&apos;ll remember your answer; change it any time in the parking list.</p>
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={() => answerPermit(true)} className="flex-1 rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white hover:bg-brand-400">Yes, I have one</button>
+              <button type="button" onClick={() => answerPermit(false)} className="flex-1 rounded-xl py-2.5 text-sm font-semibold text-neutral-100 ring-1 ring-white/20 hover:bg-white/5">No</button>
+            </div>
           </div>
         )}
         {fullAlert && (
