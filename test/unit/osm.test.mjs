@@ -296,3 +296,17 @@ test("nearbyFromPhoton: nearest first, one per name, no benches or bike stands",
   assert.ok(Math.abs(distanceM(at, { lat: 42.3686, lon: -83.0697 }) - 1113) < 5);
   assert.equal(out[0].countryCode, "US");
 });
+
+test("lot features and filters", async () => {
+  const { lotFeatures, matchesFilters } = await import("../../src/lib/osm.js");
+  assert.deepEqual(lotFeatures({ "capacity:disabled": "4", "capacity:charging": "yes" }), { accessible: 4, ev: true });
+  assert.deepEqual(lotFeatures({ "capacity:disabled": "no" }), { accessible: 0, ev: null });
+  const paidGarage = { fee: "yes", kind: "multi-storey", accessible: 6, ev: null };
+  const plain = { fee: "", kind: "surface", accessible: null, ev: 2 };
+  assert.equal(matchesFilters(plain, ["free"]), true);
+  assert.equal(matchesFilters(paidGarage, ["free"]), false);
+  assert.equal(matchesFilters(paidGarage, ["garage", "accessible"]), true);
+  assert.equal(matchesFilters(plain, ["accessible"]), false);
+  assert.equal(matchesFilters(plain, ["ev"]), true);
+  assert.equal(matchesFilters(plain, []), true);
+});

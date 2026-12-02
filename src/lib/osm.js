@@ -549,7 +549,7 @@ export function parseOsm(data, bounds, { outline = null } = {}) {
         outer: [{ x: c.x - half, y: c.y - half }, { x: c.x + half, y: c.y - half }, { x: c.x + half, y: c.y + half }, { x: c.x - half, y: c.y + half }], holes: [],
         id: `node/${e.id}`, name: t.name || t.ref || "", space: false, point: true,
         kind: t.parking || "surface", capacity: parseInt(t.capacity, 10) || null,
-        access: t.access || "", fee: t.fee || "", levels: parseFloat(t["building:levels"] || t.levels) || null,
+        access: t.access || "", fee: t.fee || "", levels: parseFloat(t["building:levels"] || t.levels) || null, ...lotFeatures(t),
       });
       continue;
     }
@@ -570,7 +570,7 @@ export function parseOsm(data, bounds, { outline = null } = {}) {
         out.parking.push({
           ...poly, id: `${e.type}/${e.id}`, name: t.name || t.ref || "", space: t.amenity === "parking_space",
           kind: t.parking || (t.building ? "multi-storey" : "surface"), capacity: parseInt(t.capacity, 10) || null,
-          access: t.access || "", fee: t.fee || "", levels: parseFloat(t["building:levels"] || t.levels) || null,
+          access: t.access || "", fee: t.fee || "", levels: parseFloat(t["building:levels"] || t.levels) || null, ...lotFeatures(t),
         });
       }
       continue;
@@ -770,14 +770,40 @@ const WALK_SPEED = 1.3; // m/s
 // Streets are a grid: people walk around blocks, not in straight lines.
 const DETOUR = 1.3;
 
+/** Accessible and EV-charging spaces of a lot from its tags: a count, true ("yes", no count) or null (not mapped). */
+export function lotFeatures(t = {}) {
+  const read = (v) => {
+    if (v == null || v === "") return null;
+    if (/^yes$/i.test(v)) return true;
+    if (/^no$/i.test(v)) return 0;
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? n : null;
+  };
+  return { accessible: read(t["capacity:disabled"]), ev: read(t["capacity:charging"]) };
+}
+
+// Driver filters: "free" keeps lots not tagged as paid (most lots have no
+// fee tag at all), the others need the lot to be mapped with that feature.
+export const LOT_FILTERS = [
+  { id: "free", label: "Free", test: (lot) => lot.fee !== "yes" },
+  { id: "accessible", label: "Accessible", test: (lot) => Boolean(lot.accessible) },
+  { id: "ev", label: "EV charging", test: (lot) => Boolean(lot.ev) },
+  { id: "garage", label: "Garage", test: (lot) => /multi|underground/.test(lot.kind || "") },
+];
+
+/** Does the lot pass every chosen filter (ids)? */
+export function matchesFilters(lot, ids = []) {
+  return ids.every((id) => LOT_FILTERS.find((f) => f.id === id)?.test(lot) ?? true);
+}
+
 /**
  * Parking closest to a building: distance between the outlines (edge to
  * edge), walking estimate, and the two closest points (for drawing the walk).
  * Lots the driver may not use come after the others; spaces mapped one by
  * one are left out.
  */
-export function nearestParking(osm, building, n = 5, { permit = true } = {}) {
-  const lots = osm.parking.filter((p) => !p.space && p.outer?.length >= 3);
+export function nearestParking(osm, building, n = 5, { permit = true, filters = [] } = {}) {
+  const lots = osm.parking.filter((p) => !p.space && p.outer?.length >= 3 && matchesFilters(p, filters));
   return lots
     .map((lot) => {
       const { d, a, b } = polygonGap(lot.outer, building.outer);

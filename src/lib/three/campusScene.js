@@ -121,7 +121,8 @@ export class CampusScene {
     this.live = new THREE.Group(); // live lots: every space and the cars in them
     this.guides = new Map(); // feed id -> { scene: LotScene (embedded), holder, key }
     this.guideRoot = new THREE.Group();
-    this.scene.add(this.root, this.labels, this.trip, this.live, this.guideRoot);
+    this.car = new THREE.Group(); // "Your car" pin (kept when the map is redrawn)
+    this.scene.add(this.root, this.labels, this.trip, this.live, this.guideRoot, this.car);
     this.tripData = null;
     this.themeName = "dark";
     this.theme = THEMES.dark;
@@ -191,6 +192,21 @@ export class CampusScene {
     sph.phi = flat ? FLAT_POLAR : Math.atan2(0.6, 0.8);
     const toPos = t.clone().add(new THREE.Vector3().setFromSpherical(sph));
     this.flight = { t: 0, dur: 0.6, fromPos: this.camera.position.clone(), toPos, fromLook: t.clone(), toLook: t.clone() };
+  }
+
+  /** The parked car's pin at a point (local metres { x, y }), or none. */
+  setCar(at, { fly = false } = {}) {
+    for (const o of [...this.car.children]) { this.car.remove(o); o.material?.map?.dispose?.(); o.material?.dispose?.(); }
+    if (!at) return;
+    const label = mapLabel("Your car", { bg: "#2f76f6", fg: "#fff", badge: "🚗", badgeBg: "#ffffff", badgeFg: "#1d70c2" });
+    label.sprite.material.fog = false;
+    label.sprite.center.set(0.5, -0.35); // sits just above the spot, clear of the lot's own label
+    label.sprite.position.set(at.x, 6, at.y);
+    label.sprite.scale.set(label.aspect * 0.028, 0.028, 1);
+    label.sprite.renderOrder = 30;
+    this.car.add(label.sprite);
+    if (fly) this.flyTo({ x: at.x, z: at.y }, 160);
+    this.lastActive = performance.now();
   }
 
   /** Tilt the view (radians; + looks more from the side). */

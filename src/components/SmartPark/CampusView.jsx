@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Building2, Car, Clock, Crosshair, LocateFixed, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
+import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { feedOccupancy, feedStatuses, placeKey } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
 import { placementFor, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
-import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
+import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
 import { LEVEL_COLOR, createSimulation, occupancyLevel } from "@/lib/occupancySim";
 import { STATES, stateByCode } from "@/lib/usStates";
@@ -16,11 +16,21 @@ const fmtDistance = (m, cc) => {
   if (cc === "US" || cc === "GB") { const mi = m / 1609.34; return mi < 0.1 ? `${Math.max(50, Math.round(m * 3.28084 / 50) * 50)} ft` : `${mi.toFixed(1)} mi`; }
   return m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`;
 };
+// Is a point (local metres) inside a polygon?
+const insidePoly = (pt, poly) => {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+};
 const kindLabel = (k) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : "Place");
 import { addRecent, isSaved, readPlaces, removeRecent, toggleSaved } from "@/lib/savedPlaces";
 import { COUNTRIES, countryArea, countryByCode } from "@/lib/countries";
 import TypePick from "@/components/SmartPark/TypePick";
 import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
+import { clearParked, getParked, parkHere, parkedAgo, updateParked, usualLot, walkBackUrl } from "@/lib/parkedCar";
 import { Home } from "lucide-react";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -61,8 +71,8 @@ function StepDot({ n, active = false, done = false }) {
 const firstChoice = (options) => (options[0] && options[0].allowed !== false && options[0].walkMeters <= FAR_WALK_M ? options[0] : null);
 
 // Closest parking; with occupancy data, full lots go to the end.
-function rankParking(osm, building, permit, occ) {
-  const all = nearestParking(osm, building, 8, { permit });
+function rankParking(osm, building, permit, occ, filters = []) {
+  const all = nearestParking(osm, building, 8, { permit, filters });
   const full = (o) => occ?.get(o.lot.id)?.free === 0;
   // Usable lots with space, then usable but full, then lots the driver may not use.
   const rank = (o) => (!o.allowed ? 2 : full(o) ? 1 : 0);
@@ -71,7 +81,7 @@ function rankParking(osm, building, permit, occ) {
 
 // The card of a picked lot, pinned to the lot on the map (it follows the
 // view). Staff can add, open or remove the lot's live feed.
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   const ref = useRef(null);
@@ -102,6 +112,11 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
         </div>
       )}
       {!o && !staff && <p className="mt-1 text-[11px] text-brand-100/60">No camera on this lot yet</p>}
+      {!staff && onPark && (
+        <button onClick={onPark} className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${parkedHere ? "bg-green-500/20 text-green-100" : "bg-brand-500 text-white hover:bg-brand-400"}`}>
+          <Car className="h-4 w-4" /> {parkedHere ? "Your car is here ✓" : "I parked here"}
+        </button>
+      )}
       {staff && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
           <p className="mb-1">Line the spaces up with the lot:</p>
@@ -132,6 +147,72 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
     </div>
   );
 }
+
+// Where the car is: walk back in the phone's maps app, show it on the map,
+// a photo and a note to find it ("Level 3, by the stairs"), and "I've left".
+function ParkedCard({ car, here, onShow, onClear, onPhoto, onNote }) {
+  const photoRef = useRef(null);
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState(car.note || "");
+  const apple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
+  return (
+    <div className="rounded-xl border border-brand-400/30 bg-brand-500/10 p-3">
+      <div className="flex items-start gap-3">
+        {car.photo
+          ? <img src={car.photo} alt="Where you parked" className="h-14 w-14 shrink-0 rounded-lg object-cover ring-1 ring-white/10" />
+          : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white"><Car className="h-5 w-5" /></span>}
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-brand-200">Your car</p>
+          <p className="truncate text-sm font-semibold text-white">{car.lotName || "Saved spot"}{car.place ? <span className="font-normal text-neutral-300"> · {car.place}</span> : ""}</p>
+          <p className="text-xs text-neutral-400">Parked {parkedAgo(car.at)}</p>
+          {car.note && !noting && <p className="mt-1 text-xs text-neutral-200">“{car.note}”</p>}
+        </div>
+        <button type="button" onClick={onClear} className="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-neutral-300 ring-1 ring-white/15 hover:bg-white/5" title="Forget this spot">I&apos;ve left</button>
+      </div>
+      {noting && (
+        <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); onNote(note.trim()); setNoting(false); }}>
+          <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="e.g. Level 3, by the stairs"
+            className="min-w-0 flex-1 rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm text-white placeholder:text-neutral-500" />
+          <button className="rounded-md bg-brand-500 px-3 text-sm font-semibold text-white">Save</button>
+        </form>
+      )}
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <a href={walkBackUrl(car, { apple })} target="_blank" rel="noreferrer"
+          className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Walk back</a>
+        {here && <button type="button" onClick={onShow} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><MapPin className="h-4 w-4" /> On the map</button>}
+        <button type="button" onClick={() => photoRef.current?.click()} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><Camera className="h-4 w-4" /> {car.photo ? "New photo" : "Photo"}</button>
+        {!noting && <button type="button" onClick={() => { setNote(car.note || ""); setNoting(true); }} className="rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5">{car.note ? "Edit note" : "Add note"}</button>}
+        <input ref={photoRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { onPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+      </div>
+    </div>
+  );
+}
+
+// Free / Accessible / EV charging / Garage.
+function FilterChips({ filters, onToggle }) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter parking">
+      {LOT_FILTERS.map((f) => {
+        const on = filters.includes(f.id);
+        return (
+          <button key={f.id} type="button" onClick={() => onToggle(f.id)} aria-pressed={on}
+            className={`rounded-full px-3 py-1 text-xs font-medium ring-1 transition ${on ? "bg-brand-500 text-white ring-brand-400" : "text-neutral-300 ring-white/15 hover:bg-white/5"}`}>
+            {f.id === "accessible" ? "♿ " : f.id === "ev" ? "⚡ " : ""}{f.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// What the filters left out, when nothing passes them.
+const filterHint = (filters) => {
+  const names = LOT_FILTERS.filter((f) => filters.includes(f.id)).map((f) => f.label.toLowerCase());
+  return `No lots here match ${names.join(" + ")}. Many lots in OpenStreetMap don't list accessible or EV spaces yet, so they may still exist.`;
+};
+
+// "♿ 4 · ⚡ 6" for a lot's mapped features.
+const featureText = (lot) => [lot.accessible ? `♿ ${lot.accessible === true ? "yes" : lot.accessible}` : "", lot.ev ? `⚡ ${lot.ev === true ? "yes" : lot.ev}` : ""].filter(Boolean).join(" · ");
 
 function FreeBadge({ o, className = "" }) {
   if (!o) return null;
@@ -177,7 +258,16 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const where = searchState ? searchState.name : country?.name || "";
   const whereKey = `${countryCode}/${searchState?.code || ""}/${area?.code === countryCode ? 1 : 0}`;
   const [picked, setPicked] = useState(null);
-  const [theme, setTheme] = useState("dark");
+  // Light or dark map: follows the phone's setting until the driver picks one.
+  const systemTheme = () => { try { return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; } catch { return "dark"; } };
+  const [theme, setThemeState] = useState(() => pref("smartpark.mapTheme") || systemTheme());
+  const setTheme = (t) => { setThemeState(t); savePref("smartpark.mapTheme", t); };
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const follow = () => { if (!pref("smartpark.mapTheme")) setThemeState(mq.matches ? "light" : "dark"); };
+    mq?.addEventListener?.("change", follow);
+    return () => mq?.removeEventListener?.("change", follow);
+  }, []);
   // 2D (straight down) by default: easiest to move around and find a building.
   const [flat, setFlat] = useState(() => pref("smartpark.map3d") !== "1");
   const touch = useMemo(() => { try { return window.matchMedia("(pointer: coarse)").matches; } catch { return false; } }, []);
@@ -185,6 +275,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [goText, setGoText] = useState("");
   const [goOpen, setGoOpen] = useState(false);
   const [trip, setTrip] = useState(null); // { building, options, chosen }
+  // Lot filters (Free, Accessible, EV charging, Garage), kept on this device.
+  const [filters, setFilters] = useState(() => { try { return JSON.parse(pref("smartpark.filters", "[]")).filter((id) => LOT_FILTERS.some((f) => f.id === id)); } catch { return []; } });
+  useEffect(() => savePref("smartpark.filters", JSON.stringify(filters)), [filters]);
+  const toggleFilter = (id) => setFilters((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  // Where the car is parked (this device only).
+  const [parked, setParked] = useState(() => getParked());
+  // "Lot full" alerts for the lot the driver is heading to.
+  const [alertsOn, setAlertsOn] = useState(() => pref("smartpark.alerts") === "1");
+  const [fullAlert, setFullAlert] = useState(null); // { lot, alt }
   const [permit, setPermit] = useState(() => { try { return localStorage.getItem("smartpark.permit") === "1"; } catch { return false; } });
   // Preview of live camera data with made-up numbers (clearly labelled).
   const [simOn, setSimOn] = useState(false);
@@ -304,8 +403,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Changing the permit switch re-ranks the current trip.
   useEffect(() => {
     try { localStorage.setItem("smartpark.permit", permit ? "1" : "0"); } catch { /* blocked */ }
-    setTrip((t) => { if (!t || !osm) return t; const options = rankParking(osm, t.building, permit, occRef.current); return { ...t, options, chosen: firstChoice(options) }; });
-  }, [permit, osm, simOn]);
+    setTrip((t) => { if (!t || !osm) return t; const options = rankParking(osm, t.building, permit, occRef.current, filters); return { ...t, options, chosen: firstChoice(options) }; });
+  }, [permit, osm, simOn, filters]); // eslint-disable-line react-hooks/exhaustive-deps
   // The simulation: new numbers every few seconds while the preview is on.
   const simRef = useRef(null);
   useEffect(() => {
@@ -423,7 +522,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const buildingsList = useMemo(() => (osm ? destinations(osm) : []), [osm]);
   const suggestions = useMemo(() => searchDestinations(buildingsList, goText), [buildingsList, goText]);
   const goTo = (building) => {
-    const options = rankParking(osm, building, permit, occRef.current);
+    const options = rankParking(osm, building, permit, occRef.current, filters);
     setTrip({ building, options, chosen: firstChoice(options) });
     setGoText(building.name);
     setGoOpen(false);
@@ -527,6 +626,88 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const counts = useMemo(() => (osm ? buildingCounts(osm) : null), [osm]);
   const lots = useMemo(() => (osm ? osm.parking.filter((p) => !p.space).sort((a, b) => ((a.inComplex === false) - (b.inComplex === false)) || (!a.name - !b.name) || (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }) || (b.capacity || 0) - (a.capacity || 0)) : []), [osm]);
 
+  // ---- Where I parked ----
+  const lotCentre = (lot) => {
+    const c = lot.outer.reduce((a, q) => ({ x: a.x + q.x / lot.outer.length, y: a.y + q.y / lot.outer.length }), { x: 0, y: 0 });
+    return toLatLon(osm.bounds, c.x, c.y);
+  };
+  const lotTitle = (lot) => lot?.name || (/multi/.test(lot?.kind || "") ? "Parking structure" : "Parking lot");
+  const parkInLot = (lot) => {
+    const at = lotCentre(lot);
+    setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: key, lotId: lot.id, lotName: lotTitle(lot) }));
+  };
+  const [parkingGps, setParkingGps] = useState(false);
+  const parkByGps = () => {
+    if (!navigator.geolocation) { setError("This browser can't share your location."); return; }
+    setParkingGps(true);
+    navigator.geolocation.getCurrentPosition((pos) => {
+      setParkingGps(false);
+      const at = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      // In a lot of the open map: remember which one.
+      let lot = null;
+      if (osm) {
+        const b = toLocalBox(osm.bounds, { minlat: at.lat, maxlat: at.lat, minlon: at.lon, maxlon: at.lon });
+        lot = osm.parking.find((l) => !l.space && insidePoly({ x: b.minX, y: b.minY }, l.outer)) || null;
+      }
+      setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: osm ? key : "", lotId: lot?.id || "", lotName: lot ? lotTitle(lot) : "" }));
+    }, (err) => { setParkingGps(false); setError(err?.code === 1 ? "Location access is off, so the spot can't be saved by GPS. Pick the lot on the map instead." : "Couldn't find your location. Try again outside, or pick the lot on the map."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  };
+  const carPhoto = async (file) => {
+    if (!file) return;
+    try {
+      const img = await createImageBitmap(file);
+      const k = Math.min(1, 640 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      const next = updateParked({ photo: c.toDataURL("image/jpeg", 0.7) });
+      if (next) setParked(next); else setError("The photo is too big to keep on this device.");
+    } catch { setError("Couldn't read that photo."); }
+  };
+  const carHere = parked && osm && parked.placeKey === key;
+  useEffect(() => {
+    if (!engine.current) return;
+    if (!parked || !osm) { engine.current.setCar(null); return; }
+    const b = toLocalBox(osm.bounds, { minlat: parked.lat, maxlat: parked.lat, minlon: parked.lon, maxlon: parked.lon });
+    engine.current.setCar(Math.hypot(b.minX, b.minY) < 15000 ? { x: b.minX, y: b.minY } : null);
+  }, [parked, osm]);
+  const showCar = () => {
+    const b = toLocalBox(osm.bounds, { minlat: parked.lat, maxlat: parked.lat, minlon: parked.lon, maxlon: parked.lon });
+    engine.current?.flyTo({ x: b.minX, z: b.minY }, 160);
+    if (useSheet) setSheet("peek");
+  };
+  // ---- Your usual lot here ----
+  const usual = useMemo(() => {
+    const u = osm ? usualLot(key) : null;
+    const lot = u && osm.parking.find((l) => l.id === u.lotId);
+    return lot ? { lot, o: occ?.get(lot.id) || null } : null;
+  }, [osm, key, occ, parked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openLot = (lot) => { engine.current?.flyToLot(lot); setPicked(lot); if (useSheet) setSheet("peek"); };
+  // ---- "Lot full" alert ----
+  const lastFree = useRef({ id: "", free: null });
+  useEffect(() => {
+    const chosen = trip?.chosen?.lot;
+    const o = chosen && occ?.get(chosen.id);
+    if (!chosen || !o || o.stale) { lastFree.current = { id: chosen?.id || "", free: null }; return; }
+    const was = lastFree.current.id === chosen.id ? lastFree.current.free : null;
+    lastFree.current = { id: chosen.id, free: o.free };
+    if (!(was > 0 && o.free === 0)) return;
+    const alt = rankParking(osm, trip.building, permit, occ, filters).find((x) => x.lot.id !== chosen.id && x.allowed !== false && (occ.get(x.lot.id)?.free ?? 1) > 0) || null;
+    setFullAlert({ lot: chosen, alt });
+    if (alertsOn && typeof Notification !== "undefined" && Notification.permission === "granted" && document.hidden) {
+      try {
+        new Notification(`${lotTitle(chosen)} just filled up`, { body: alt ? `${lotTitle(alt.lot)}${occ.get(alt.lot.id) ? ` has ${occ.get(alt.lot.id).free} free` : " is the next closest"} · ${alt.walkMinutes} min walk` : "Open SmartPark to pick another lot.", tag: "smartpark-full" });
+      } catch { /* notifications blocked */ }
+    }
+  }, [occ, trip?.chosen?.lot?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setFullAlert(null); }, [trip?.building?.id]);
+  const toggleAlerts = async () => {
+    if (alertsOn) { setAlertsOn(false); savePref("smartpark.alerts", ""); return; }
+    if (typeof Notification !== "undefined" && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* old browsers */ } }
+    setAlertsOn(true); savePref("smartpark.alerts", "1");
+  };
+  const shownLots = lots.filter((l) => matchesFilters(l, filters));
+
   const quick = [...myPlaces.saved.map((p) => ({ ...p, starred: true })), ...myPlaces.recent.filter((p) => !isSaved(myPlaces, p))];
   const placeRow = (p, { onPick, big = false }) => (
     <div key={`${p.starred ? "s" : "r"}-${p.osm ? `${p.osm.type}${p.osm.id}` : p.name}`} className={`group flex items-center gap-1 ${big ? "rounded-lg hover:bg-white/[0.04]" : ""}`}>
@@ -559,7 +740,16 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const useSheet = mobile && !hero;
   // Closed, only the handle shows; pulled up, the details fill the screen
   // under the search bars.
-  const PEEK = "calc(30px + env(safe-area-inset-bottom))";
+  // One line in the closed sheet: the lot being headed to, else the parked
+  // car here, else this place's usual lot.
+  const walkApple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
+  const peekLine = !useSheet || !osm || busy ? null
+    : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`, sub: `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot) }
+    : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
+      action: <a href={walkBackUrl(parked, { apple: walkApple })} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Walk back</a> }
+    : usual ? { kind: "lot", title: `Your usual lot: ${lotTitle(usual.lot)}`, sub: usual.o ? "Tap to show it" : "No camera on it yet", o: usual.o, onClick: () => openLot(usual.lot) }
+    : null;
+  const PEEK = peekLine ? "calc(78px + env(safe-area-inset-bottom))" : "calc(30px + env(safe-area-inset-bottom))";
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
@@ -625,7 +815,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [useSheet]);
   // React only re-applies the height when it changes; after a drag set it
   // directly so the sheet always matches its state.
-  useEffect(() => { if (useSheet && sheetRef.current) sheetRef.current.style.maxHeight = sheetHeight(sheet); }, [sheet, useSheet, headerBottom, osm]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine)]); // eslint-disable-line react-hooks/exhaustive-deps
   const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
   // A new place has finished opening: back to the peek. (Not when more of
   // the same map streams in as it is dragged.)
@@ -697,6 +887,18 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <span className="h-1.5 w-12 rounded-full bg-white/40" />
           </button>
         )}
+        {peekLine && (
+          <div className="-mt-1 flex h-[52px] shrink-0 items-center gap-2.5">
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${peekLine.kind === "car" ? "bg-brand-500 text-white" : "bg-white/10 text-white"}`}>
+              {peekLine.kind === "car" ? <Car className="h-4.5 w-4.5" /> : <span className="text-sm font-black">P</span>}
+            </span>
+            <button type="button" onClick={peekLine.onClick} className="min-w-0 flex-1 text-left">
+              <span className="block truncate text-sm font-semibold text-white">{peekLine.title}</span>
+              <span className="block truncate text-xs text-neutral-400">{peekLine.sub}{peekLine.o && <> · <FreeBadge o={peekLine.o} /></>}</span>
+            </button>
+            {peekLine.action}
+          </div>
+        )}
         {hero ? (
           <div className="order-0">
             <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">Where are you parking today?</h2>
@@ -704,6 +906,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </div>
         ) : (
           <p className={`-mb-1 ${useSheet && osm ? "hidden" : "flex"} items-center gap-2 px-1 text-xs font-semibold text-brand-200`}><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
+        )}
+        {hero && parked && <div className="order-2"><ParkedCard car={parked} here={Boolean(carHere)} onShow={showCar} onClear={() => { clearParked(); setParked(null); }}
+              onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} /></div>}
+        {hero && !parked && (
+          <button type="button" onClick={parkByGps} disabled={parkingGps}
+            className="order-2 -mt-1 flex items-center gap-2 self-start text-sm font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
+            {parkingGps ? <Loader2 className="h-4 w-4 animate-spin" /> : <Car className="h-4 w-4" />} Just parked? Save your spot
+          </button>
         )}
         {hero && (
           <div className="order-2">
@@ -891,6 +1101,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                     <input type="checkbox" checked={permit} onChange={(e) => setPermit(e.target.checked)} className="h-3.5 w-3.5 accent-brand-500" /> I have a parking permit
                   </label>
                 </div>
+                <FilterChips filters={filters} onToggle={toggleFilter} />
+                {filters.length > 0 && !trip.options.length && <p className="rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
                 {shownTrip?.target && (
                   <p className="rounded-lg bg-brand-500/15 px-2.5 py-2 text-sm text-brand-50 ring-1 ring-brand-400/40">
                     Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {trip.chosen.lot.name || "this lot"}: the free space closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). The camera shows it free now.
@@ -904,17 +1116,48 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                     <span className="min-w-0 flex-1">
                       <span className={`block truncate font-medium ${o.allowed === false ? "text-neutral-400" : ""}`}>{o.lot.name || (/multi/.test(o.lot.kind) ? "Parking structure" : "Unnamed lot")}</span>
                       <span className="block text-[11px] text-neutral-400">
-                        {/multi|underground/.test(o.lot.kind) ? "Garage" : "Surface lot"}{o.lot.point ? " · mapped as a point" : ""}{o.lot.capacity ? ` · ${o.lot.capacity} spaces` : ""}{o.private ? (o.allowed ? " · permit holders" : " · private") : o.permitOnly ? " · permit only" : o.customers ? " · visitors" : o.lot.access && !/^(yes|public)$/.test(o.lot.access) ? ` · ${o.lot.access}` : ""}{o.lot.fee === "yes" ? " · paid" : ""}
+                        {/multi|underground/.test(o.lot.kind) ? "Garage" : "Surface lot"}{o.lot.point ? " · mapped as a point" : ""}{o.lot.capacity ? ` · ${o.lot.capacity} spaces` : ""}{o.private ? (o.allowed ? " · permit holders" : " · private") : o.permitOnly ? " · permit only" : o.customers ? " · visitors" : o.lot.access && !/^(yes|public)$/.test(o.lot.access) ? ` · ${o.lot.access}` : ""}{o.lot.fee === "yes" ? " · paid" : ""}{featureText(o.lot) ? ` · ${featureText(o.lot)}` : ""}
                       </span>
                       {occ?.get(o.lot.id) && <FreeBadge o={occ.get(o.lot.id)} className="block text-xs" />}
                     </span>
                     <span className="shrink-0 text-right text-xs leading-tight text-amber-200"><Footprints className="ml-auto h-3.5 w-3.5" />{o.walkMinutes} min<br /><span className="text-neutral-500">{o.walkMeters} m</span></span>
                   </button>
                 ))}
+                {trip.chosen && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button type="button" onClick={() => parkInLot(trip.chosen.lot)}
+                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${parked?.lotId === trip.chosen.lot.id ? "bg-green-500/15 text-green-200 ring-1 ring-green-400/40" : "bg-brand-500 text-white hover:bg-brand-400"}`}>
+                      <Car className="h-4 w-4" /> {parked?.lotId === trip.chosen.lot.id ? "Parked here ✓" : "I parked here"}
+                    </button>
+                    <button type="button" onClick={toggleAlerts} aria-pressed={alertsOn}
+                      title="While SmartPark is open, it tells you if this lot fills up before you get there (and suggests the next one)."
+                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ring-1 ${alertsOn ? "bg-amber-400/10 text-amber-100 ring-amber-400/40" : "text-neutral-200 ring-white/15 hover:bg-white/5"}`}>
+                      {alertsOn ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />} {alertsOn ? "Alerts on" : "Alert me if it fills up"}
+                    </button>
+                  </div>
+                )}
                 <p className="pt-1 text-[11px] text-neutral-500">{occ ? `Ranked by walking distance; full lots last.${simOcc ? " Free spaces are SIMULATED (preview) except lots marked LIVE." : ""}` : "Ranked by walking distance (estimated). Free spaces appear here once the lots' cameras are connected."}</p>
               </div>
             )}
           </section>
+        )}
+        {osm && !busy && parked && !hero && <ParkedCard car={parked} here={Boolean(carHere)} onShow={showCar} onClear={() => { clearParked(); setParked(null); }}
+              onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} />}
+        {osm && !busy && !parked && !trip && !hero && (
+          <button type="button" onClick={parkByGps} disabled={parkingGps}
+            className="flex items-center gap-2 self-start px-1 text-sm font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
+            {parkingGps ? <Loader2 className="h-4 w-4 animate-spin" /> : <Car className="h-4 w-4" />} Just parked? Save your spot
+          </button>
+        )}
+        {osm && !busy && usual && !trip && !useSheet && (
+          <button type="button" onClick={() => openLot(usual.lot)} className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:bg-white/[0.06]">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-sm font-black text-white">P</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-500">Your usual lot</span>
+              <span className="block truncate text-sm font-semibold text-white">{lotTitle(usual.lot)}</span>
+            </span>
+            {usual.o ? <FreeBadge o={usual.o} className="text-sm" /> : <span className="text-xs text-neutral-500">No camera yet</span>}
+          </button>
         )}
         {osm && staff && (
           <section className="rounded-xl border border-brand-500/30 bg-brand-500/[0.05] p-3 text-sm">
@@ -982,8 +1225,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               </button>
             </section>
             <section style={{ maxHeight: "max(240px, calc(100vh - 470px))" }} className="min-h-0 overflow-auto rounded-xl border border-neutral-800 bg-neutral-900/60 p-2">
-              <p className="px-2 py-1 text-[11px] uppercase tracking-[0.18em] text-neutral-500">Parking ({lots.length})</p>
-              {lots.map((l) => (
+              <p className="px-2 py-1 text-[11px] uppercase tracking-[0.18em] text-neutral-500">Parking ({filters.length ? `${shownLots.length} of ${lots.length}` : lots.length})</p>
+              <div className="px-2 pb-2"><FilterChips filters={filters} onToggle={toggleFilter} /></div>
+              {filters.length > 0 && !shownLots.length && <p className="px-2 pb-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
+              {shownLots.map((l) => (
                 <button key={l.id} onClick={() => { engine.current?.flyToLot(l); setPicked(l); }}
                   className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-white/5 ${picked?.id === l.id ? "bg-sky-500/15 text-brand-100" : "text-neutral-200"}`}>
                   <span className="flex h-5 w-5 items-center justify-center rounded text-[11px] font-black text-white" style={{ background: occ?.get(l.id) ? LEVEL_COLOR[occupancyLevel(occ.get(l.id))] : "#0ea5e9" }}>P</span>
@@ -1042,6 +1287,19 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             </p>
           </div>
         )}
+        {fullAlert && (
+          <div role="alert" style={{ bottom: useSheet ? `calc(${PEEK} + 12px)` : 12 }} className="absolute inset-x-3 z-20 mx-auto max-w-md rounded-xl bg-red-950/90 p-3 text-sm text-white shadow-2xl ring-1 ring-red-400/50 backdrop-blur">
+            <button onClick={() => setFullAlert(null)} aria-label="Dismiss" className="absolute right-2 top-2 text-red-200/70 hover:text-white"><X className="h-4 w-4" /></button>
+            <p className="pr-6 font-semibold">{fullAlert.lot.name ? `${fullAlert.lot.name} just filled up` : "The lot you picked just filled up"}</p>
+            {fullAlert.alt ? (
+              <div className="mt-1.5 flex items-center gap-2">
+                <p className="min-w-0 flex-1 text-xs text-red-100/90">{fullAlert.alt.lot.name || "The next closest lot"}{occ?.get(fullAlert.alt.lot.id) ? ` has ${occ.get(fullAlert.alt.lot.id).free} free` : " is the next closest"} · {fullAlert.alt.walkMinutes} min walk</p>
+                <button onClick={() => { setTrip((t) => (t ? { ...t, chosen: t.options.find((x) => x.lot.id === fullAlert.alt.lot.id) || fullAlert.alt, fly: true } : t)); setFullAlert(null); }}
+                  className="shrink-0 rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-red-900">Switch</button>
+              </div>
+            ) : <p className="mt-1 text-xs text-red-100/90">No other lot nearby has free spaces right now.</p>}
+          </div>
+        )}
         {osm && (
           <div style={{ top: overlayTop }} className="absolute right-3 flex gap-1.5">
             <button onClick={() => engine.current?.fit()} className="rounded-lg bg-black/55 p-2 text-neutral-200 ring-1 ring-white/10 backdrop-blur" title="Whole complex"><Crosshair className="h-4 w-4" /></button>
@@ -1064,6 +1322,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <LotCard lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
             onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
+            onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id}
             onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
         )}
         {staff && feedSetup && (
