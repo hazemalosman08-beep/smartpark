@@ -709,6 +709,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   useEffect(() => { if (findingCar.current && osm && !busy) { findingCar.current = false; setTimeout(showCar, 1200); } }, [osm?.fetchedAt, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (engine.current) engine.current.onPickCar = () => setCarOpen(true); });
   useEffect(() => { if (picked) setCarOpen(false); }, [picked]);
+  useEffect(() => { if (picked?.building && useSheet) { setSheet("peek"); if (sheetRef.current) sheetRef.current.scrollTop = 0; } }, [picked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!parked) setCarOpen(false); }, [parked]);
   // ---- Your usual lot here ----
   const usual = useMemo(() => {
@@ -783,7 +784,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
     : usual ? { kind: "lot", title: `Your usual lot: ${lotTitle(usual.lot)}`, sub: usual.o ? "Tap to show it" : "No camera on it yet", o: usual.o, onClick: () => openLot(usual.lot) }
     : null;
-  const PEEK = peekLine ? "calc(78px + env(safe-area-inset-bottom))" : "calc(30px + env(safe-area-inset-bottom))";
+  const buildingTitle = (b) => b.name || b.address || "Unnamed building";
+  const buildingSub = (b) => [b.name && b.address, b.inComplex === false ? `Outside ${osm?.name || "the complex"}` : "", !b.name ? "No name on OpenStreetMap" : ""].filter(Boolean).join(" · ");
+  // Phones: a tapped building opens in the sheet, above its usual line.
+  const sheetBuilding = useSheet && picked?.building ? picked.building : null;
+  const PEEK = `calc(${30 + (sheetBuilding ? 104 : 0) + (peekLine ? 48 : 0)}px + env(safe-area-inset-bottom))`;
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
@@ -849,7 +854,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [useSheet]);
   // React only re-applies the height when it changes; after a drag set it
   // directly so the sheet always matches its state.
-  useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine), Boolean(sheetBuilding)]); // eslint-disable-line react-hooks/exhaustive-deps
   const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
   // A new place has finished opening: back to the peek. (Not when more of
   // the same map streams in as it is dragged.)
@@ -920,6 +925,20 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             className="sticky top-0 z-20 touch-none -mx-3 -mb-1 flex h-[30px] shrink-0 flex-col items-center justify-center bg-[#0e1524]">
             <span className="h-1.5 w-12 rounded-full bg-white/40" />
           </button>
+        )}
+        {sheetBuilding && (
+          <div className="-mt-1 flex h-[96px] shrink-0 flex-col justify-center gap-2 border-b border-white/[0.06] pb-1">
+            <div className="flex items-start gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-400/15 text-amber-300"><Building2 className="h-4.5 w-4.5" /></span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-base font-semibold text-white">{buildingTitle(sheetBuilding)}</p>
+                <p className="truncate text-xs text-neutral-400">{buildingSub(sheetBuilding) || osm?.name}</p>
+              </div>
+              <button type="button" onClick={() => setPicked(null)} aria-label="Close" className="rounded-full p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+            <button type="button" onClick={() => goTo({ ...sheetBuilding, name: buildingTitle(sheetBuilding) })}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white hover:bg-brand-400"><Car className="h-4 w-4" /> Park closest to here</button>
+          </div>
         )}
         {peekLine && (
           <div className="-mt-1 flex h-[52px] shrink-0 items-center gap-2.5">
@@ -1368,13 +1387,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             </div>
           </div>
         )}
-        {picked?.building && (
+        {picked?.building && !useSheet && (
           <div className="absolute bottom-10 left-3 max-w-[80%] rounded-xl bg-black/70 px-4 py-3 text-sm text-white ring-1 ring-white/10 backdrop-blur">
-            <p className="font-semibold">{picked.building.name || picked.building.address || "Unnamed building"}</p>
-            <p className="text-xs text-neutral-300">
-              {[picked.building.name && picked.building.address, picked.building.inComplex === false ? `Outside ${osm?.name || "the complex"}` : "", !picked.building.name ? "No name on OpenStreetMap" : ""].filter(Boolean).join(" · ")}
-            </p>
-            <button onClick={() => goTo({ ...picked.building, name: picked.building.name || picked.building.address || "Selected building" })}
+            <p className="font-semibold">{buildingTitle(picked.building)}</p>
+            <p className="text-xs text-neutral-300">{buildingSub(picked.building)}</p>
+            <button onClick={() => goTo({ ...picked.building, name: buildingTitle(picked.building) })}
               className="mt-2 flex items-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-500"><Car className="h-3.5 w-3.5" /> Park closest to here</button>
           </div>
         )}

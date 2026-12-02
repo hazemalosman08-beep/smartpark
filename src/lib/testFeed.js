@@ -19,11 +19,14 @@ function area(poly) {
 /** A test feed on a random real-sized lot of the place (named lots first), or null. */
 export function makeTestFeed(osm, rand = Math.random) {
   if (!osm || !TEST_FEED_PLACES.test(osm.name || "")) return null;
-  const lots = osm.parking.filter((l) => !l.space && !l.point && l.outer?.length >= 4 && l.inComplex !== false && area(l.outer) > 1500 && area(l.outer) < 40000);
+  const lots = osm.parking.filter((l) => !l.space && !l.point && !/multi|underground|rooftop/.test(l.kind || "") && l.outer?.length >= 4 && l.inComplex !== false && area(l.outer) > 1500 && area(l.outer) < 40000);
   const named = lots.filter((l) => l.name);
   const pool = named.length ? named : lots;
   if (!pool.length) return null;
-  const lot = pool[Math.floor(rand() * pool.length)];
+  // ?testlot=Lot%2031 in the address picks that lot instead of a random one.
+  let want = "";
+  try { want = new URLSearchParams(globalThis.location?.search || "").get("testlot") || ""; } catch { /* no address */ }
+  const lot = (want && lots.find((l) => l.name.toLowerCase() === want.toLowerCase())) || pool[Math.floor(rand() * pool.length)];
   const calibration = { ...sampleCalibration(), sample: false };
   const taken = new Map(calibration.stalls.map((s) => [s.id, { status: rand() < 0.55 ? "occupied" : "free" }]));
   return {

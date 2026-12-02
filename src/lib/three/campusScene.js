@@ -363,7 +363,10 @@ export class CampusScene {
       const pts = [...b.outer, ...(ch ? ch.lot.outer : [])];
       const xs = pts.map((p) => p.x), zs = pts.map((p) => p.y);
       const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs));
-      this.flyTo({ x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 }, Math.max(ch ? 160 : 340, span * 1.5));
+      // Into a camera lot (a space picked): closer, so its spaces, cars and
+      // the route to the space read like the guide screen.
+      const close = Boolean(trip.target);
+      this.flyTo({ x: (Math.min(...xs) + Math.max(...xs)) / 2, z: (Math.min(...zs) + Math.max(...zs)) / 2 }, Math.max(ch ? (close ? 80 : 160) : 340, span * (close ? 1.15 : 1.5)));
     }
   }
 
