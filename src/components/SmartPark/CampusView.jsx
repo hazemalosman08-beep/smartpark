@@ -807,6 +807,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Phones, like a maps app: the search (and "where are you going") float on
   // top of the map; the sheet at the bottom holds the details.
   const topBar = (row) => ({ top: headerBottom + 8 + row * 56 });
+  const [barsOpen, setBarsOpen] = useState(true);
+  const goInputRef = useRef(null);
+  // A search done (a place opened, a destination picked): fold the bars.
+  useEffect(() => { if (osm && !busy) setBarsOpen(false); }, [osm?.fetchedAt, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (trip) setBarsOpen(false); }, [trip?.building?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const sheetHeight = (st) => (st === "full" ? `calc(100dvh - ${headerBottom + (osm ? 132 : 76)}px)` : PEEK);
   // The sheet follows the finger: drag the handle (or the list, when it is
   // scrolled to the top) and it snaps open or closed on release. The
@@ -870,7 +875,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // React only re-applies the height when it changes; after a drag set it
   // directly so the sheet always matches its state.
   useEffect(() => { if (useSheet && sheetRef.current) { sheetRef.current.style.maxHeight = sheetHeight(sheet); if (sheet === "peek") sheetRef.current.scrollTop = 0; } }, [sheet, useSheet, headerBottom, osm, Boolean(peekLine), Boolean(sheetBuilding), dockH]); // eslint-disable-line react-hooks/exhaustive-deps
-  const overlayTop = useSheet ? (osm && !busy ? 128 : 72) : 12;
+  // Phones: once a search is done, the two bars fold into a search button
+  // (more map); tapping it opens them again.
+  const barsFolded = useSheet && osm && !busy && !barsOpen;
+  const overlayTop = useSheet ? (barsFolded ? 8 : osm && !busy ? 128 : 72) : 12;
   // The map centres on what the closed sheet and the search bars leave visible.
   useEffect(() => { engine.current?.setBottomInset(useSheet && sheet === "peek" && osm ? peekPx : 0, useSheet && osm ? overlayTop + 56 : 0); }, [useSheet, sheet, osm, peekPx, overlayTop]);
   // A new place has finished opening: back to the peek. (Not when more of
@@ -1069,7 +1077,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               onChange={(st) => { setStateCode(st?.code || ""); typed.current = true; }} />
           )}
         </div>
-        <form onSubmit={search} style={useSheet ? topBar(0) : undefined} className={useSheet ? "fixed inset-x-3 z-50" : `relative ${hero ? "order-1" : ""}`}>
+        <form onSubmit={search} style={useSheet ? topBar(0) : undefined} className={useSheet ? `fixed inset-x-3 z-50 ${barsFolded ? "hidden" : ""}` : `relative ${hero ? "order-1" : ""}`}>
           <Search className={`absolute top-1/2 -translate-y-1/2 text-neutral-500 ${hero || useSheet ? "left-4 h-5 w-5" : "left-2.5 h-4 w-4"}`} />
           <input
             value={query}
@@ -1129,9 +1137,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         {osm && !busy && (
           <section className={useSheet ? "" : "rounded-xl border border-brand-400/35 bg-brand-500/[0.07] p-3"}>
             <p className={`mb-2 items-center gap-2 text-sm font-semibold text-white ${useSheet ? "hidden" : "flex"}`}><StepDot n={2} active /> Where are you going?</p>
-            <div style={useSheet ? topBar(1) : undefined} className={useSheet ? "fixed inset-x-3 z-40" : "relative"}>
+            <div style={useSheet ? topBar(1) : undefined} className={useSheet ? `fixed inset-x-3 z-40 ${barsFolded ? "hidden" : ""}` : "relative"}>
               {useSheet && <MapPin className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-amber-300" />}
               <input
+                ref={goInputRef}
                 value={goText}
                 onChange={(e) => { setGoText(e.target.value); setGoOpen(true); }}
                 onFocus={() => setGoOpen(true)}
@@ -1326,7 +1335,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
 
       <section style={useSheet ? { top: headerBottom } : { height: "max(420px, calc(100vh - 90px))" }}
         className={`${hero ? "hidden" : useSheet ? "fixed inset-x-0 bottom-0" : `relative ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 rounded-xl border border-white/[0.06] lg:order-none`} overflow-hidden bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
-        <canvas ref={canvasRef} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="Map of the complex" />
+        <canvas ref={canvasRef} onPointerDown={() => { if (useSheet && osm && barsOpen && !busy) { document.activeElement?.blur?.(); setBarsOpen(false); } }} className={`block h-full w-full touch-none ${osm ? "" : "opacity-0"}`} aria-label="Map of the complex" />
         {!osm && !busy && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-neutral-300">
             <Building2 className="h-10 w-10 text-brand-300" />
@@ -1353,7 +1362,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </p>
         )}
         {occ && (
-          <div style={{ top: overlayTop }} className={`pointer-events-none absolute left-3 max-w-[70%] rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
+          <div style={{ top: overlayTop }} className={`pointer-events-none absolute ${barsFolded ? "left-[68px] max-w-[calc(100%-200px)]" : "left-3 max-w-[70%]"} rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
               {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : testFeed && feedOcc.size === 1 ? "TEST camera · pretend data for testing" : `Live from ${feedOcc.size} camera${feedOcc.size === 1 ? "" : "s"}`}
@@ -1378,6 +1387,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               </div>
             ) : <p className="mt-1 text-xs text-red-100/90">No other lot nearby has free spaces right now.</p>}
           </div>
+        )}
+        {barsFolded && (
+          <button type="button" aria-label="Search" onClick={() => { setBarsOpen(true); setTimeout(() => goInputRef.current?.focus(), 50); }}
+            className="absolute left-3 top-2 z-20 flex h-12 w-12 items-center justify-center rounded-full bg-[#141c2b] text-white shadow-[0_6px_24px_rgba(0,0,0,0.45)] ring-1 ring-white/10">
+            <Search className="h-5 w-5" />
+            {trip && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full bg-amber-300 ring-2 ring-[#141c2b]" />}
+          </button>
         )}
         {osm && (
           <div style={{ top: overlayTop }} className="absolute right-3 flex gap-1.5">
