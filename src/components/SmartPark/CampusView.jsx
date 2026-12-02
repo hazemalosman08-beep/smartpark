@@ -1361,7 +1361,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             {touch ? "One finger: move · Two fingers: pinch to zoom, twist to turn, slide up or down to tilt" : "Drag: move · Scroll: zoom · Hold click + scroll, or right-drag: tilt and turn"}
           </p>
         )}
-        {occ && (
+        {occ && !(testFeed && !simOcc && feedOcc.size === 1) /* TEST FEED: no legend box for the pretend camera alone */ && (
           <div style={{ top: overlayTop }} className={`pointer-events-none absolute ${barsFolded ? "left-[68px] max-w-[calc(100%-200px)]" : "left-3 max-w-[70%]"} rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
