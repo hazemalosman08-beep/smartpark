@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clearParked, getParked, parkHere, parkedAgo, updateParked, usualLot, walkBackUrl } from "../../src/lib/parkedCar.js";
+import { clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot, walkBackUrl } from "../../src/lib/parkedCar.js";
 
 const mem = (limit = Infinity) => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { if (v.length > limit) throw new Error("quota"); m.set(k, v); }, removeItem: (k) => m.delete(k) }; };
 
@@ -39,4 +39,10 @@ test("walk-back links and times", () => {
   assert.equal(parkedAgo(0, 25 * 60000), "25 min ago");
   assert.equal(parkedAgo(0, 3 * 3600000), "3 h ago");
   assert.equal(parkedAgo(0, 50 * 3600000), "2 days ago");
+});
+
+test("driving directions to a lot", () => {
+  const lot = { lat: 42.3586, lon: -83.0697 };
+  assert.match(directionsUrl(lot), /google\.com\/maps\/dir\/.*destination=42\.358600,-83\.069700&travelmode=driving/);
+  assert.match(directionsUrl(lot, { apple: true }), /maps\.apple\.com\/\?daddr=42\.358600,-83\.069700&dirflg=d/);
 });

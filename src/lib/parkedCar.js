@@ -48,10 +48,15 @@ export function usualLot(placeKey, storage = globalThis.localStorage) {
   return (placeKey && (read(USUAL, storage) || {})[placeKey]) || null;
 }
 
+/** Directions to a point in the phone's maps app (Apple Maps or Google Maps). mode: "walking" | "driving". */
+export function directionsUrl(at, { apple = false, mode = "driving" } = {}) {
+  const p = `${at.lat.toFixed(6)},${at.lon.toFixed(6)}`;
+  return apple ? `https://maps.apple.com/?daddr=${p}&dirflg=${mode === "walking" ? "w" : "d"}` : `https://www.google.com/maps/dir/?api=1&destination=${p}&travelmode=${mode}`;
+}
+
 /** Walking directions back to the car in the phone's maps app. */
 export function walkBackUrl(car, { apple = false } = {}) {
-  const at = `${car.lat.toFixed(6)},${car.lon.toFixed(6)}`;
-  return apple ? `https://maps.apple.com/?daddr=${at}&dirflg=w` : `https://www.google.com/maps/dir/?api=1&destination=${at}&travelmode=walking`;
+  return directionsUrl(car, { apple, mode: "walking" });
 }
 
 /** "just now", "25 min ago", "3 h ago", "2 days ago". */
