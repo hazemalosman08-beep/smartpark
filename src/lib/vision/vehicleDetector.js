@@ -16,6 +16,8 @@ const asked = params.get("detector");
 // ?aerial=off: no separate overhead-car model (YOLO11-OBB, AGPL) - for testing
 // whether the general detector is enough from above.
 export const AERIAL_MODEL_ON = params.get("aerial") !== "off";
+// ?dfmin=0.3,0.4: D-FINE's confidence floors (vehicles, top-down look-alikes), for tuning.
+const DFINE_MIN = params.get("dfmin")?.split(",").map(Number).filter((n) => n > 0 && n < 1);
 
 let worker = null;
 let nextId = 1;
@@ -124,6 +126,6 @@ export async function detectVehiclesLocal(source, { tiles = true, hires = false,
   if (status.state === "idle") setStatus({ state: "loading" });
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve: (msg) => resolve({ ...msg, boxes: filterLookalikes(msg.boxes, { overhead }) }), reject });
-    ensureWorker().postMessage({ type: "detect", id, bitmap, tiles, hires, minScore, aerial: AERIAL_MODEL_ON ? aerial : false, aerialUrl: new URL(`${import.meta.env?.BASE_URL || "/"}models/yolo11s-aerial.onnx`, window.location.href).toString(), modelUrl: modelUrl() }, [bitmap]);
+    ensureWorker().postMessage({ type: "detect", id, bitmap, tiles, hires, minScore, aerial: AERIAL_MODEL_ON ? aerial : false, dfineMin: DFINE_MIN?.length === 2 ? DFINE_MIN : null, aerialUrl: new URL(`${import.meta.env?.BASE_URL || "/"}models/yolo11s-aerial.onnx`, window.location.href).toString(), modelUrl: modelUrl() }, [bitmap]);
   });
 }

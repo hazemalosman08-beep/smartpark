@@ -96,6 +96,7 @@ async function load(modelUrl) {
 // numbers as YOLO (car = 2); YOLO gives raw [1, 84, 8400] scores. Both are
 // read below.
 const isDfine = () => session?.inputNames.includes("orig_target_sizes");
+let DFINE_MIN_VEHICLE = 0.3, DFINE_MIN_LOOKALIKE = 0.4;
 function feedsFor(input, W, H) {
   const feeds = { [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) };
   if (isDfine()) feeds.orig_target_sizes = new ort.Tensor("int64", BigInt64Array.from([BigInt(W), BigInt(H)]), [1, 2]);
@@ -184,8 +185,11 @@ async function inferCrop(bitmap, crop, frame, minScore, lookalikes = true, size 
       if (!VEHICLE_CLASSES.has(cls) && !LOOKALIKE_CLASSES.has(cls)) continue;
       const lookalike = LOOKALIKE_CLASSES.has(cls);
       if (lookalike && !lookalikes) continue;
+      // D-FINE scores differ from YOLO's: real cars score high, and it adds
+      // many weak guesses that YOLO does not; the app's 0.12 (set for YOLO)
+      // would keep them. Its own floors: 0.3 for vehicles, 0.4 look-alikes.
+      if (scores[i] < Math.max(minScore, lookalike ? DFINE_MIN_LOOKALIKE : DFINE_MIN_VEHICLE)) continue;
       const vehicle = lookalike ? scores[i] * 0.9 : scores[i];
-      if (vehicle < minScore) continue;
       place(coords[i * 4], coords[i * 4 + 1], coords[i * 4 + 2], coords[i * 4 + 3], vehicle, lookalike ? 2 : cls, lookalike);
     }
     return nms(boxes, 0.7);
@@ -383,6 +387,7 @@ self.onmessage = async (event) => {
         self.postMessage({ type: "result", id: msg.id, boxes, ms: performance.now() - started, backend, tiled: false, hires: false, aerial: true, width: frame.width, height: frame.height });
         return;
       }
+      if (msg.dfineMin) [DFINE_MIN_VEHICLE, DFINE_MIN_LOOKALIKE] = msg.dfineMin; // testing only
       let all = await inferCrop(bitmap, whole, frame, minScore);
       // Small pictures need the close-ups most, so tiles are used at any size.
       const useTiles = Boolean(msg.tiles);
