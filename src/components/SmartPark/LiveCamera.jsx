@@ -648,9 +648,16 @@ export default function LiveCamera({
     const boxes = liveRef.current.lastBoxes || [];
     const aerialShare = boxes.length ? boxes.filter((b) => b.aerial).length / boxes.length : 0;
     const looksAerial = boxes.length >= 4 && aerialShare >= 0.6 ? "overhead" : null;
-    const view = (!manual && (fresh || !cal.stalls.length) && (looksAerial || guessView(vehicles))) || cal.view || "angled";
     try {
       const pixels = imagePixels(el);
+      const firstRun = !manual && (fresh || !cal.stalls.length);
+      let guess = firstRun ? looksAerial || guessView(vehicles) : null;
+      // Too few cars to tell (a nearly empty lot): the paint decides. A solid
+      // grid of painted spaces read as a top-down picture means it is one.
+      if (firstRun && !guess) {
+        try { if (autoMapLot({ image: pixels, vehicles, view: "overhead" }).stats.painted >= 10) guess = "overhead"; } catch { /* no paint found */ }
+      }
+      const view = guess || cal.view || "angled";
       // Tilted camera: measure the tilt from the parked cars (unless the lot
       // corners were set by hand) so spaces and the plan are straightened.
       const manualGround = cal.ground && !cal.ground.auto ? cal.ground : null;

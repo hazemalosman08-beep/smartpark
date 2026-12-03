@@ -7,6 +7,8 @@ export const MODELS = {
   // Apache-2.0 (free for commercial use): D-FINE, COCO weights by its authors.
   "dfine-s": { file: "models/dfine-s.onnx", label: "D-FINE-S (accurate)" },
   "dfine-n": { file: "models/dfine-n.onnx", label: "D-FINE-N (fast)" },
+  "dfine-m": { file: "models/dfine-m.onnx", label: "D-FINE-M (more accurate, slower)" },
+  "dfine-l": { file: "models/dfine-l.onnx", label: "D-FINE-L (most accurate, slowest)" },
 };
 // ?detector=dfine-s in the address picks a model (for side-by-side tests).
 const params = (() => { try { return new URLSearchParams(globalThis.location?.search || ""); } catch { return new URLSearchParams(); } })();
