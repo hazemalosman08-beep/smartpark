@@ -479,11 +479,6 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Inside a live lot: its own 3D guide (by feed id, so it follows new readings).
   const [insideId, setInsideId] = useState(null);
   const insideFeed = placeFeeds.find((f) => f.id === insideId) || null;
-  // The lot being set up, as lat/lon (to fetch its satellite image online).
-  const setupOutline = useMemo(() => {
-    const lot = feedSetup && osm?.parking.find((p) => p.id === feedSetup.lotId);
-    return lot ? lot.outer.map((q) => toLatLon(osm.bounds, q.x, q.y)) : null;
-  }, [feedSetup?.lotId, osm]); // eslint-disable-line react-hooks/exhaustive-deps
   // A feed just saved: show its lot on the map, space by space.
   useEffect(() => {
     const f = feeds.find((x) => x.id === showInside?.id);
@@ -1581,7 +1576,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                   : <>Now the <b>lot&apos;s camera</b>: Webcam, Phone camera, or a photo / video of it. Map its spaces (Find spaces automatically, or draw them).{feedSetup.aerialCal ? " Next you click 4 matching points on the camera and the satellite picture, so the camera's readings land on the right spaces." : ""}</>}
               </p>
             </section>
-            {feedSetup.stage === "aerial" ? <AerialDrop key={feedSetup.id} onReady={setAerial} lotOutline={setupOutline} /> : <div className="p-3">{cameraSlot}</div>}
+            {feedSetup.stage === "aerial" ? <AerialDrop key={feedSetup.id} onReady={setAerial} /> : <div className="p-3">{cameraSlot}</div>}
           </div>
         )}
         {liveLots.map((l) => (

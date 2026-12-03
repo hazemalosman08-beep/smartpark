@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Crop, ImagePlus, Loader2, RotateCcw, Satellite } from "lucide-react";
-import { IMAGERY, fetchLotImage } from "@/lib/lotImagery";
+import { Crop, ImagePlus, Loader2, RotateCcw } from "lucide-react";
 import { autoMapLot } from "@/lib/vision/autoMap";
 import { imagePixels } from "@/lib/vision/stallFinder";
 import { findSatelliteStalls } from "@/lib/vision/satelliteStalls";
@@ -48,7 +47,7 @@ import { EMPTY_CALIBRATION, normalizeCalibration } from "@/lib/vision/lot";
  * Its spaces are found automatically (painted lines seen from above); the
  * image becomes the lot's 3D animation. onReady({ blob, calibration }) or null.
  */
-export default function AerialDrop({ onReady, lotOutline = null }) {
+export default function AerialDrop({ onReady }) {
   const inputRef = useRef(null);
   const [url, setUrl] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -63,20 +62,8 @@ export default function AerialDrop({ onReady, lotOutline = null }) {
   const original = useRef(null); // the image before cropping
   const [cropped, setCropped] = useState(false);
   const meta = useRef(null); // { geo, mask } for an image fetched online
-  const [fetching, setFetching] = useState(false);
-  const fetchOnline = async () => {
-    if (!lotOutline?.length) return;
-    setError(""); setFetching(true);
-    try {
-      const r = await fetchLotImage(lotOutline);
-      await take(new File([r.blob], "satellite.jpg", { type: "image/jpeg" }), { meta: { geo: r.geo, mask: r.mask } });
-    } catch (err) {
-      setError(`Could not get the satellite image (${err?.message || "network"}). Drop an image instead.`);
-    }
-    setFetching(false);
-  };
-  // Fetched straight away when the lot's outline is known.
-  useEffect(() => { if (lotOutline?.length) fetchOnline(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // No online imagery: satellite tiles from map providers are not licensed
+  // for finding spaces in a commercial product. Staff add their own picture.
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   const at = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -193,16 +180,14 @@ export default function AerialDrop({ onReady, lotOutline = null }) {
           </div>
         ) : (
           <>
-            {fetching ? <Loader2 className="h-10 w-10 animate-spin text-brand-300" /> : <ImagePlus className="h-10 w-10 text-brand-300" />}
-            <p className="text-lg font-semibold text-white">{fetching ? "Getting the satellite image of this lot…" : "Add satellite image"}</p>
-            <p className="max-w-md text-sm text-brand-100/70">Drop a satellite or aerial picture of this lot here, click to choose one, or paste a screenshot (Cmd/Ctrl + V). Crop it to the lot so it fits the lot exactly.</p>
+            <ImagePlus className="h-10 w-10 text-brand-300" />
+            <p className="text-lg font-semibold text-white">Add an overhead picture of the lot</p>
+            <p className="max-w-md text-sm text-brand-100/70">Drop it here, click to choose one, or paste it (Cmd/Ctrl + V). Crop it to the lot so it fits the lot exactly.</p>
+            <p className="max-w-md text-xs text-brand-100/60">Use a picture you are allowed to use: your own drone photo, your organisation&apos;s aerial imagery, or free government aerial photos. Screenshots of Google Maps or other map apps are not allowed by their terms.</p>
           </>
         )}
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { take(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
-      {!url && lotOutline?.length > 0 && !fetching && (
-        <button onClick={fetchOnline} className="flex items-center gap-1.5 self-start rounded-md bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white"><Satellite className="h-4 w-4" /> Get the satellite image automatically</button>
-      )}
       {url && (
         <div className="flex flex-wrap items-center gap-2">
           {cropping ? (
@@ -217,7 +202,6 @@ export default function AerialDrop({ onReady, lotOutline = null }) {
                 <button onClick={() => take(original.current, { meta: original.meta || null })} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><RotateCcw className="h-4 w-4" /> Undo crop</button>
               )}
               <button onClick={() => inputRef.current?.click()} className="rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5">Use my own image</button>
-              {lotOutline?.length > 0 && !meta.current && <button onClick={fetchOnline} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><Satellite className="h-4 w-4" /> Get it automatically</button>}
             </>
           )}
         </div>
@@ -225,10 +209,9 @@ export default function AerialDrop({ onReady, lotOutline = null }) {
       <p className="text-sm text-brand-100/80">
         {busy ? <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding the spaces…</span>
           : error ? <span className="text-rose-200">{error}</span>
-          : found ? <>{meta.current?.geo && <span className="mr-1 text-green-300">Satellite image fetched for this lot, searched inside its outline.</span>}Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, then press <b>Next</b>.</>
+          : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, then press <b>Next</b>.</>
           : null}
       </p>
-      {meta.current && <p className="text-[10px] text-neutral-500">{IMAGERY.attribution}</p>}
     </div>
   );
 }
