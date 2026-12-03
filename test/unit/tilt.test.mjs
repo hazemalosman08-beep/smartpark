@@ -1,3 +1,4 @@
+import test from "node:test";
 import assert from "node:assert/strict";
 import { estimateTilt } from "../../src/lib/vision/autoTilt.js";
 import { applyHomography, homographyFromPoints } from "../../src/lib/vision/geometry.js";
@@ -34,3 +35,21 @@ assert.ok(max / min < 1.25, `straightened car widths even (${min.toFixed(2)}..${
 const flat = Array.from({ length: 12 }, (_, i) => ({ x: (i % 4) * 20 + 5, y: Math.floor(i / 4) * 25 + 10, w: 6, h: 12 }));
 assert.equal(estimateTilt(flat, W, H), null);
 console.log("tilt ok", tilt.strength, widths.length, "cars", min.toFixed(2), max.toFixed(2));
+
+test("tilt from cars is not thrown off by one odd box (row medians, oversized and stray boxes left out)", async () => {
+  const fs = await import("node:fs");
+  const { estimateTilt, dropOversized, rowMedians } = await import("../../src/lib/vision/autoTilt.js");
+  const { picture, cars } = JSON.parse(fs.readFileSync(new URL("../fixtures/tilted-dfine-cars.json", import.meta.url)));
+  const v = cars.map(([x, y, w, h]) => ({ x, y, w, h }));
+  // A whole-row "truck" 25% wide among cars ~4% wide is not a car.
+  assert.ok(v.some((c) => c.w > 20));
+  assert.ok(!dropOversized(v).some((c) => c.w > 20));
+  // Same tilt whether or not the stray boxes are there.
+  const clean = v.filter((c) => c.w < 20 && c.y + c.h / 2 > 40);
+  const a = estimateTilt(v, picture.width, picture.height), b = estimateTilt(clean, picture.width, picture.height);
+  assert.ok(a && b, "a tilt is found with and without the stray boxes");
+  assert.equal(a.strength, b.strength);
+  // Row medians: every car in a row gets the row's width.
+  const pts = rowMedians([{ y: 100, s: 30 }, { y: 102, s: 50 }, { y: 101, s: 40 }, { y: 300, s: 60 }], 560);
+  assert.deepEqual(pts.filter((p) => p.y < 200).map((p) => p.s), [40, 40, 40]);
+});

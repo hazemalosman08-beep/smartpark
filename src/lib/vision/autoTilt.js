@@ -59,7 +59,11 @@ export function rowMedians(pts, height) {
     if (row && p.y - row[row.length - 1].y <= height * 0.04) row.push(p);
     else rows.push([p]);
   }
-  return rows.flatMap((row) => {
+  // Real parking rows hold several cars; with enough of them, stray boxes in
+  // rows of one or two (a tree, a sign, a building edge) are left out.
+  const full = rows.filter((row) => row.length >= 3);
+  const use = full.length >= 3 || (full.length >= 2 && full.reduce((n, r) => n + r.length, 0) >= 8) ? full : rows;
+  return use.flatMap((row) => {
     if (row.length < 2) return row;
     const s = median(row.map((p) => p.s));
     return row.map((p) => ({ ...p, s }));
