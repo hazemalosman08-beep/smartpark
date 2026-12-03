@@ -246,42 +246,52 @@ function splitAtCrossings(segs) {
   return out;
 }
 
+// Two segments on one painted line (same direction, within 3 px of each
+// other's line, at most a small gap apart) become one. Longest first; each
+// pass merges as it goes, passes repeat until nothing changes. (It used to
+// restart the whole scan after every single merge: minutes on pictures with
+// thousands of short edges, e.g. a straightened view full of cars.)
+// Direction (radians) cached on the segment: computed once, not per comparison.
+const dirOf = (s) => (s._t ??= Math.atan2(s.q.y - s.p.y, s.q.x - s.p.x));
+
+function mergeTwo(A, B) {
+  const t = dirOf(A);
+  let d = Math.abs(t - dirOf(B)) % Math.PI;
+  d = Math.min(d, Math.PI - d);
+  if (d > 0.08) return null;
+  const ux = Math.cos(t), uy = Math.sin(t);
+  const off = (p) => Math.abs((p.x - A.p.x) * -uy + (p.y - A.p.y) * ux);
+  if (off(B.p) > 3 || off(B.q) > 3) return null;
+  const proj = (p) => (p.x - A.p.x) * ux + (p.y - A.p.y) * uy;
+  const b0 = Math.min(proj(B.p), proj(B.q)), b1 = Math.max(proj(B.p), proj(B.q));
+  const gap = Math.max(b0 - A.len, -b1, 0);
+  if (gap > Math.max(8, 0.2 * A.len)) return null;
+  const lo = Math.min(0, b0), hi = Math.max(A.len, b1);
+  // Same direction as A (extended along it): the cached angle stays valid.
+  return { ...A, p: { x: A.p.x + ux * lo, y: A.p.y + uy * lo }, q: { x: A.p.x + ux * hi, y: A.p.y + uy * hi }, len: hi - lo, _t: t };
+}
+
 function mergeCollinear(list) {
-  let segs = list.map((s) => ({ ...s }));
+  let segs = list.map((s) => ({ ...s, _t: undefined }));
   for (let changed = true; changed;) {
     changed = false;
     segs.sort((a, b) => b.len - a.len);
-    outer: for (let i = 0; i < segs.length; i += 1) {
-      const A = segs[i];
-      const t = Math.atan2(A.q.y - A.p.y, A.q.x - A.p.x);
-      const ux = Math.cos(t), uy = Math.sin(t);
+    const used = new Uint8Array(segs.length);
+    const out = [];
+    for (let i = 0; i < segs.length; i += 1) {
+      if (used[i]) continue;
+      let A = segs[i];
       for (let j = i + 1; j < segs.length; j += 1) {
-        const B = segs[j];
-        const tb = Math.atan2(B.q.y - B.p.y, B.q.x - B.p.x);
-        let d = Math.abs(t - tb) % Math.PI;
-        d = Math.min(d, Math.PI - d);
-        if (d > 0.08) continue;
-        const off = (p) => Math.abs((p.x - A.p.x) * -uy + (p.y - A.p.y) * ux);
-        if (off(B.p) > 3 || off(B.q) > 3) continue;
-        const proj = (p) => (p.x - A.p.x) * ux + (p.y - A.p.y) * uy;
-        const b0 = Math.min(proj(B.p), proj(B.q)), b1 = Math.max(proj(B.p), proj(B.q));
-        const gap = Math.max(b0 - A.len, -b1, 0);
-        if (gap > Math.max(8, 0.2 * A.len)) continue;
-        const lo = Math.min(0, b0), hi = Math.max(A.len, b1);
-        segs[i] = {
-          ...A,
-          p: { x: A.p.x + ux * lo, y: A.p.y + uy * lo },
-          q: { x: A.p.x + ux * hi, y: A.p.y + uy * hi },
-          len: hi - lo,
-        };
-        segs.splice(j, 1);
-        changed = true;
-        break outer;
+        if (used[j]) continue;
+        const merged = mergeTwo(A, segs[j]);
+        if (merged) { A = merged; used[j] = 1; changed = true; }
       }
+      out.push(A);
     }
+    segs = out;
   }
   // Keep the angle field consistent with the merged geometry (degrees, 0..180).
-  return segs.map((s) => ({ ...s, angle: ((Math.atan2(s.q.y - s.p.y, s.q.x - s.p.x) * 180) / Math.PI + 180) % 180 }));
+  return segs.map(({ _t, ...s }) => ({ ...s, angle: ((Math.atan2(s.q.y - s.p.y, s.q.x - s.p.x) * 180) / Math.PI + 180) % 180 }));
 }
 
 /**

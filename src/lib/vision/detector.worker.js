@@ -72,8 +72,15 @@ async function load(modelUrl) {
         try {
           session = await ort.InferenceSession.create(bytes, { executionProviders: [provider], graphOptimizationLevel: "all" });
           backend = provider;
-          // Warm-up so the first real frame is not slow.
-          await session.run(feedsFor(new Float32Array(3 * SIZE * SIZE), SIZE, SIZE));
+          // Warm-up so the first real frame is not slow. Its results are read
+          // too: on WebGPU some models (D-FINE S/N) run but their outputs
+          // cannot be read ("non-tensor typed value"), so the next backend
+          // (WebAssembly) is used for them.
+          const warm = await session.run(feedsFor(new Float32Array(3 * SIZE * SIZE), SIZE, SIZE));
+          for (const name of session.outputNames) {
+            const value = warm[name];
+            if (value?.getData) await value.getData(); else void value?.data?.length;
+          }
           return;
         } catch (error) {
           lastError = error;
@@ -97,6 +104,15 @@ async function load(modelUrl) {
 // read below.
 const isDfine = () => session?.inputNames.includes("orig_target_sizes");
 let DFINE_MIN_VEHICLE = 0.35, DFINE_MIN_LOOKALIKE = 0.5;
+// One run at a time: the runtime does not allow two runs of a model at once
+// (overlapping requests broke reading the results: "non-tensor typed value").
+let queue = Promise.resolve();
+function runOne(sess, feeds) {
+  const next = queue.then(() => sess.run(feeds));
+  queue = next.catch(() => {});
+  return next;
+}
+
 function feedsFor(input, W, H) {
   const feeds = { [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) };
   if (isDfine()) feeds.orig_target_sizes = new ort.Tensor("int64", BigInt64Array.from([BigInt(W), BigInt(H)]), [1, 2]);
@@ -159,7 +175,7 @@ async function inferCrop(bitmap, crop, frame, minScore, lookalikes = true, size 
   const square = size === SIZE;
   const { input, scale, padX, padY, W, H } = preprocess(bitmap, crop, size, square);
   if (isDfine() && (W !== SIZE || H !== SIZE)) throw new Error("This model takes 640 x 640 only");
-  const result = await session.run(feedsFor(input, W, H));
+  const result = await runOne(session, feedsFor(input, W, H));
   const boxes = [];
   const place = (bx1, by1, bx2, by2, vehicle, vehicleClass, lookalike) => {
     const x1 = Math.max(0, (bx1 - padX) / scale) + crop.x;
@@ -244,7 +260,7 @@ function rotatedIoU(a, b) {
 
 async function inferAerial(bitmap, crop, frame, minScore) {
   const { input, scale, padX, padY, W, H } = preprocess(bitmap, crop, AERIAL_SIZE, false);
-  const out = (await aerial.run({ [aerial.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) }))[aerial.outputNames[0]];
+  const out = (await runOne(aerial, { [aerial.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) }))[aerial.outputNames[0]];
   const v = out.data;
   const [, channels, n] = out.dims; // [1, 20, N]: cx cy w h, 15 classes, angle
   const boxes = [];
