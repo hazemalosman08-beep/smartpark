@@ -13,7 +13,10 @@ const path = require("path");
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1440, height: 950 } });
   await p.goto(process.env.BASE_URL || "http://localhost:5200/");
-  await p.locator("input[type=file]").setInputFiles(img);
+  // The camera page (Staff -> Cameras): its picture input also takes videos.
+  await p.getByRole("tab", { name: /staff/i }).first().click().catch(() => {});
+  await p.getByRole("button", { name: /^Cameras/ }).first().click().catch(() => {});
+  await p.locator('input[type=file][accept*="video"]').setInputFiles(img);
   await p.getByText(/Found \d+ spaces|No spaces found/).first().waitFor({ timeout: 240000 });
   await p.waitForTimeout(3000);
   const app = await p.evaluate(() => window.__smartparkLive());
