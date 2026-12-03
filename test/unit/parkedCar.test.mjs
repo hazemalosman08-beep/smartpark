@@ -34,7 +34,7 @@ test("a photo too big for storage is dropped, the spot is kept", () => {
 test("walk-back links and times", () => {
   const car = { lat: 42.3586, lon: -83.0697 };
   assert.match(walkBackUrl(car), /google\.com\/maps\/dir\/.*destination=42\.358600,-83\.069700&travelmode=walking/);
-  assert.match(walkBackUrl(car, { apple: true }), /maps\.apple\.com\/\?daddr=42\.358600,-83\.069700&dirflg=w/);
+  assert.equal(walkBackUrl(car, { apple: true }), "https://maps.apple.com/directions?destination=42.358600,-83.069700&mode=walking");
   assert.equal(parkedAgo(0, 30 * 1000), "just now");
   assert.equal(parkedAgo(0, 25 * 60000), "25 min ago");
   assert.equal(parkedAgo(0, 3 * 3600000), "3 h ago");
@@ -44,5 +44,5 @@ test("walk-back links and times", () => {
 test("driving directions to a lot", () => {
   const lot = { lat: 42.3586, lon: -83.0697 };
   assert.match(directionsUrl(lot), /google\.com\/maps\/dir\/.*destination=42\.358600,-83\.069700&travelmode=driving/);
-  assert.match(directionsUrl(lot, { apple: true }), /maps\.apple\.com\/\?daddr=42\.358600,-83\.069700&dirflg=d/);
+  assert.equal(directionsUrl(lot, { apple: true }), "https://maps.apple.com/directions?destination=42.358600,-83.069700&mode=driving");
 });

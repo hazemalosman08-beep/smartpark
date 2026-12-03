@@ -48,10 +48,15 @@ export function usualLot(placeKey, storage = globalThis.localStorage) {
   return (placeKey && (read(USUAL, storage) || {})[placeKey]) || null;
 }
 
-/** Directions to a point in the phone's maps app (Apple Maps or Google Maps). mode: "walking" | "driving". */
+/**
+ * Directions to an exact point in the phone's maps app. mode: "walking" | "driving".
+ * Apple: the unified Maps URL (iOS 18.4+), which takes the coordinate as the
+ * destination; the older "daddr=lat,lon" link is swapped for the nearest
+ * named place, which can be a different building than the lot.
+ */
 export function directionsUrl(at, { apple = false, mode = "driving" } = {}) {
   const p = `${at.lat.toFixed(6)},${at.lon.toFixed(6)}`;
-  return apple ? `https://maps.apple.com/?daddr=${p}&dirflg=${mode === "walking" ? "w" : "d"}` : `https://www.google.com/maps/dir/?api=1&destination=${p}&travelmode=${mode}`;
+  return apple ? `https://maps.apple.com/directions?destination=${p}&mode=${mode}` : `https://www.google.com/maps/dir/?api=1&destination=${p}&travelmode=${mode}`;
 }
 
 /** Walking directions back to the car in the phone's maps app. */
