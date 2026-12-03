@@ -92,10 +92,10 @@ async function load(modelUrl) {
 }
 
 // D-FINE (Apache-2.0) takes the picture and its size and gives up to 300
-// boxes (x1, y1, x2, y2 in that size) with COCO's original class numbers;
-// YOLO gives raw [1, 84, 8400] scores. Both are read below.
+// boxes (x1, y1, x2, y2 in that size) with the same 0-based COCO class
+// numbers as YOLO (car = 2); YOLO gives raw [1, 84, 8400] scores. Both are
+// read below.
 const isDfine = () => session?.inputNames.includes("orig_target_sizes");
-const DFINE_CLASS = new Map([[3, 2], [4, 3], [6, 5], [8, 7], [7, 6], [33, 28], [73, 63], [75, 65], [77, 67], [84, 73]]); // original id -> 0-based COCO index used here
 function feedsFor(input, W, H) {
   const feeds = { [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) };
   if (isDfine()) feeds.orig_target_sizes = new ort.Tensor("int64", BigInt64Array.from([BigInt(W), BigInt(H)]), [1, 2]);
@@ -180,8 +180,8 @@ async function inferCrop(bitmap, crop, frame, minScore, lookalikes = true, size 
     // One class per box (its best); look-alikes count as cars at 0.9 x their score.
     const labels = result.labels.data, coords = result.boxes.data, scores = result.scores.data;
     for (let i = 0; i < scores.length; i += 1) {
-      const cls = DFINE_CLASS.get(Number(labels[i]));
-      if (cls === undefined) continue;
+      const cls = Number(labels[i]);
+      if (!VEHICLE_CLASSES.has(cls) && !LOOKALIKE_CLASSES.has(cls)) continue;
       const lookalike = LOOKALIKE_CLASSES.has(cls);
       if (lookalike && !lookalikes) continue;
       const vehicle = lookalike ? scores[i] * 0.9 : scores[i];
