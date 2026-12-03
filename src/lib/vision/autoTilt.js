@@ -44,10 +44,47 @@ function robustLine(points) {
  * Returns { ground, strength } or null when the picture shows no clear tilt.
  * ground: { quad (camera %), width (m), length (m), auto: true }.
  */
+/**
+ * Cars in one row are at about the same distance, but single boxes vary a lot
+ * in width (angle, a door open, a box a little loose): each car takes its
+ * row's median width, so the size-vs-distance line follows the rows, not the
+ * odd box (one extra or missing car no longer decides whether a tilt is
+ * seen). Rows: cars within 4% of the picture height of each other.
+ */
+export function rowMedians(pts, height) {
+  const sorted = [...pts].sort((a, b) => a.y - b.y);
+  const rows = [];
+  for (const p of sorted) {
+    const row = rows[rows.length - 1];
+    if (row && p.y - row[row.length - 1].y <= height * 0.04) row.push(p);
+    else rows.push([p]);
+  }
+  return rows.flatMap((row) => {
+    if (row.length < 2) return row;
+    const s = median(row.map((p) => p.s));
+    return row.map((p) => ({ ...p, s }));
+  });
+}
+
+/**
+ * Boxes far wider than the cars at the same distance are not one car (a
+ * whole row, a building or a bus shelter read as a truck): left out, as they
+ * would bend the size-vs-distance line. Needs 3+ neighbours to judge.
+ * (% boxes: x, y, w, h.)
+ */
+export function dropOversized(cars, band = 8, factor = 2.5) {
+  return cars.filter((c) => {
+    const cy = c.y + c.h / 2;
+    const near = cars.filter((o) => o !== c && Math.abs(o.y + o.h / 2 - cy) <= band).map((o) => o.w).sort((a, b) => a - b);
+    if (near.length < 3) return true;
+    return c.w <= near[Math.floor(near.length / 2)] * factor;
+  });
+}
+
 export function estimateTilt(vehicles, width, height) {
-  const cars = vehicles.filter((v) => v.w > 0 && v.h > 0);
+  const cars = dropOversized(vehicles.filter((v) => v.w > 0 && v.h > 0));
   if (cars.length < 6) return null;
-  const pts = cars.map((v) => ({ x: ((v.x + v.w / 2) / 100) * width, y: ((v.y + v.h / 2) / 100) * height, s: (v.w / 100) * width, h: (v.h / 100) * height }));
+  const pts = rowMedians(cars.map((v) => ({ x: ((v.x + v.w / 2) / 100) * width, y: ((v.y + v.h / 2) / 100) * height, s: (v.w / 100) * width, h: (v.h / 100) * height })), height);
   const ys = pts.map((p) => p.y);
   const spread = Math.max(...ys) - Math.min(...ys);
   if (spread < height * 0.3) return null; // cars all at one distance: no way to measure

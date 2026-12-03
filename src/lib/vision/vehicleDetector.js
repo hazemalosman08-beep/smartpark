@@ -9,7 +9,11 @@ export const MODELS = {
   "dfine-n": { file: "models/dfine-n.onnx", label: "D-FINE-N (fast)" },
 };
 // ?detector=dfine-s in the address picks a model (for side-by-side tests).
-const asked = (() => { try { return new URLSearchParams(globalThis.location?.search || "").get("detector"); } catch { return null; } })();
+const params = (() => { try { return new URLSearchParams(globalThis.location?.search || ""); } catch { return new URLSearchParams(); } })();
+const asked = params.get("detector");
+// ?aerial=off: no separate overhead-car model (YOLO11-OBB, AGPL) - for testing
+// whether the general detector is enough from above.
+export const AERIAL_MODEL_ON = params.get("aerial") !== "off";
 
 let worker = null;
 let nextId = 1;
@@ -118,6 +122,6 @@ export async function detectVehiclesLocal(source, { tiles = true, hires = false,
   if (status.state === "idle") setStatus({ state: "loading" });
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve: (msg) => resolve({ ...msg, boxes: filterLookalikes(msg.boxes, { overhead }) }), reject });
-    ensureWorker().postMessage({ type: "detect", id, bitmap, tiles, hires, minScore, aerial, aerialUrl: new URL(`${import.meta.env?.BASE_URL || "/"}models/yolo11s-aerial.onnx`, window.location.href).toString(), modelUrl: modelUrl() }, [bitmap]);
+    ensureWorker().postMessage({ type: "detect", id, bitmap, tiles, hires, minScore, aerial: AERIAL_MODEL_ON ? aerial : false, aerialUrl: new URL(`${import.meta.env?.BASE_URL || "/"}models/yolo11s-aerial.onnx`, window.location.href).toString(), modelUrl: modelUrl() }, [bitmap]);
   });
 }
