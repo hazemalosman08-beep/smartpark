@@ -49,20 +49,31 @@ export function usualLot(placeKey, storage = globalThis.localStorage) {
 }
 
 /**
- * Directions to an exact point in the phone's maps app. mode: "walking" | "driving".
+ * Directions to an exact point in the driver's maps app.
+ * app: "apple" | "google" | "waze"; mode: "walking" | "driving".
  * Apple: the unified Maps URL (iOS 18.4+), which takes the coordinate as the
- * destination; the older "daddr=lat,lon" link is swapped for the nearest
- * named place, which can be a different building than the lot.
+ * destination (the older "daddr=lat,lon" link was swapped for the nearest
+ * named place). Google and Waze take exact coordinates on every phone.
+ * Waze only drives: walking falls back to Apple (Apple devices) or Google.
  */
-export function directionsUrl(at, { apple = false, mode = "driving" } = {}) {
+export function directionsUrl(at, { app = "google", mode = "driving", appleDevice = false } = {}) {
   const p = `${at.lat.toFixed(6)},${at.lon.toFixed(6)}`;
-  return apple ? `https://maps.apple.com/directions?destination=${p}&mode=${mode}` : `https://www.google.com/maps/dir/?api=1&destination=${p}&travelmode=${mode}`;
+  if (app === "waze" && mode === "walking") app = appleDevice ? "apple" : "google";
+  if (app === "apple") return `https://maps.apple.com/directions?destination=${p}&mode=${mode}`;
+  if (app === "waze") return `https://waze.com/ul?ll=${p}&navigate=yes`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${p}&travelmode=${mode}`;
 }
 
-/** Walking directions back to the car in the phone's maps app. */
-export function walkBackUrl(car, { apple = false } = {}) {
-  return directionsUrl(car, { apple, mode: "walking" });
+/** Walking directions back to the car. */
+export function walkBackUrl(car, opts = {}) {
+  return directionsUrl(car, { ...opts, mode: "walking" });
 }
+
+export const MAPS_APPS = [
+  { id: "apple", label: "Apple Maps", appleOnly: true },
+  { id: "google", label: "Google Maps" },
+  { id: "waze", label: "Waze", note: "driving only" },
+];
 
 /** "just now", "25 min ago", "3 h ago", "2 days ago". */
 export function parkedAgo(at, now = Date.now()) {

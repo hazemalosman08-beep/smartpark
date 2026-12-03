@@ -34,7 +34,10 @@ test("a photo too big for storage is dropped, the spot is kept", () => {
 test("walk-back links and times", () => {
   const car = { lat: 42.3586, lon: -83.0697 };
   assert.match(walkBackUrl(car), /google\.com\/maps\/dir\/.*destination=42\.358600,-83\.069700&travelmode=walking/);
-  assert.equal(walkBackUrl(car, { apple: true }), "https://maps.apple.com/directions?destination=42.358600,-83.069700&mode=walking");
+  assert.equal(walkBackUrl(car, { app: "apple" }), "https://maps.apple.com/directions?destination=42.358600,-83.069700&mode=walking");
+  // Waze cannot walk: Apple Maps on Apple devices, else Google Maps.
+  assert.match(walkBackUrl(car, { app: "waze", appleDevice: true }), /^https:\/\/maps\.apple\.com\/directions/);
+  assert.match(walkBackUrl(car, { app: "waze" }), /^https:\/\/www\.google\.com\/maps/);
   assert.equal(parkedAgo(0, 30 * 1000), "just now");
   assert.equal(parkedAgo(0, 25 * 60000), "25 min ago");
   assert.equal(parkedAgo(0, 3 * 3600000), "3 h ago");
@@ -44,5 +47,6 @@ test("walk-back links and times", () => {
 test("driving directions to a lot", () => {
   const lot = { lat: 42.3586, lon: -83.0697 };
   assert.match(directionsUrl(lot), /google\.com\/maps\/dir\/.*destination=42\.358600,-83\.069700&travelmode=driving/);
-  assert.equal(directionsUrl(lot, { apple: true }), "https://maps.apple.com/directions?destination=42.358600,-83.069700&mode=driving");
+  assert.equal(directionsUrl(lot, { app: "apple" }), "https://maps.apple.com/directions?destination=42.358600,-83.069700&mode=driving");
+  assert.equal(directionsUrl(lot, { app: "waze" }), "https://waze.com/ul?ll=42.358600,-83.069700&navigate=yes");
 });

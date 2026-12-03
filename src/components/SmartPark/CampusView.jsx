@@ -31,7 +31,7 @@ import { COUNTRIES, countryArea, countryByCode } from "@/lib/countries";
 import TypePick from "@/components/SmartPark/TypePick";
 import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
 import { makeTestFeed, stepTestFeed } from "@/lib/testFeed"; // TEST FEED
-import { clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot, walkBackUrl } from "@/lib/parkedCar";
+import { MAPS_APPS, clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot } from "@/lib/parkedCar";
 import { Home } from "lucide-react";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -89,7 +89,7 @@ function rankParking(osm, building, permit, occ, filters = [], hintPermit = true
 
 // The card of a picked lot, pinned to the lot on the map (it follows the
 // view). Staff can add, open or remove the lot's live feed.
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveUrl = "", docked = false }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   const ref = useRef(null);
@@ -123,10 +123,10 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
         </div>
       )}
       {!o && !staff && <p className="mt-1 text-[11px] text-brand-100/60">No camera on this lot yet</p>}
-      {!staff && (onPark || driveUrl) && (
+      {!staff && (onPark || driveLink) && (
         <div className="mt-2 flex gap-1.5">
-          {driveUrl && (
-            <a href={driveUrl} target="_blank" rel="noreferrer" className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400">
+          {driveLink && (
+            <a {...driveLink} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400">
               <Navigation className="h-4 w-4" /> Take me here
             </a>
           )}
@@ -170,11 +170,10 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
 
 // Where the car is: walk back in the phone's maps app, show it on the map,
 // a photo and a note to find it ("Level 3, by the stairs"), and "I've left".
-function ParkedCard({ car, here, onShow, onClear, onPhoto, onNote }) {
+function ParkedCard({ car, here, onShow, onClear, onPhoto, onNote, walkLink }) {
   const photoRef = useRef(null);
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState(car.note || "");
-  const apple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
   return (
     <div className="rounded-xl border border-brand-400/30 bg-brand-500/10 p-3">
       <div className="flex items-start gap-3">
@@ -197,7 +196,7 @@ function ParkedCard({ car, here, onShow, onClear, onPhoto, onNote }) {
         </form>
       )}
       <div className="mt-2.5 flex flex-wrap gap-1.5">
-        <a href={walkBackUrl(car, { apple })} target="_blank" rel="noreferrer"
+        <a {...walkLink}
           className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Walk back</a>
         <button type="button" onClick={onShow} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><MapPin className="h-4 w-4" /> Find my car</button>
         <button type="button" onClick={() => photoRef.current?.click()} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5"><Camera className="h-4 w-4" /> {car.photo ? "New photo" : "Photo"}</button>
@@ -688,7 +687,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Apple devices open Apple Maps; everything else Google Maps.
   const walkApple = typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
   // Driving directions to a lot in the phone's maps app ("Take me here").
-  const driveUrlFor = (lot) => directionsUrl(lotCentre(lot), { apple: walkApple, mode: "driving" });
+  // Which maps app directions open in: asked the first time, then remembered.
+  const [mapsApp, setMapsApp] = useState(() => pref("smartpark.mapsApp"));
+  const [askMaps, setAskMaps] = useState(null); // { at, mode } waiting for the choice
+  const dirUrl = (at, mode, app = mapsApp) => directionsUrl(at, { app: app || (walkApple ? "apple" : "google"), mode, appleDevice: walkApple });
+  // Props for a real link (a tap on a link is what opens the maps app on a
+  // phone); without a saved choice it asks first.
+  const dirLink = (at, mode) => ({
+    href: dirUrl(at, mode), target: "_blank", rel: "noreferrer",
+    onClick: (e) => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at, mode }); } },
+  });
+  const driveLinkFor = (lot) => dirLink(lotCentre(lot), "driving");
   const lotTitle = (lot) => lot?.name || (/multi/.test(lot?.kind || "") ? "Parking structure" : "Parking lot");
   const parkInLot = (lot) => {
     const at = lotCentre(lot);
@@ -844,7 +853,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`,
       sub: closerPermit ? `A permit lot is closer (${closerPermit.walkMinutes} min)` : `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot),
       action: closerPermit ? pill("I have a permit", () => setPermit(true))
-        : <a href={driveUrlFor(trip.chosen.lot)} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me here</a> }
+        : <a {...driveLinkFor(trip.chosen.lot)} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me here</a> }
     : trip ? noLotLine()
     : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
       action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
@@ -1010,7 +1019,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <LotCard docked lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
             onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
-            onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveUrl={picked.outer?.length > 0 ? driveUrlFor(picked) : ""}
+            onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={picked.outer?.length > 0 ? dirLink(lotCentre(picked), "driving") : null}
             onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
           </div>
         )}
@@ -1049,7 +1058,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <p className={`-mb-1 ${useSheet && osm ? "hidden" : "flex"} items-center gap-2 px-1 text-xs font-semibold text-brand-200`}><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
         )}
         {hero && parked && <div className="order-2"><ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={() => { clearParked(); setParked(null); }}
-              onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} /></div>}
+              onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} walkLink={dirLink(parked, "walking")} /></div>}
         {hero && !parked && (
           <button type="button" onClick={parkByGps} disabled={parkingGps}
             className="order-2 -mt-1 flex items-center gap-2 self-start text-sm font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
@@ -1267,7 +1276,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 ))}
                 {trip.chosen && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    <a href={driveUrlFor(trip.chosen.lot)} target="_blank" rel="noreferrer"
+                    <a {...driveLinkFor(trip.chosen.lot)}
                       className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Take me here</a>
                     <button type="button" onClick={() => parkInLot(trip.chosen.lot)}
                       className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${parked?.lotId === trip.chosen.lot.id ? "bg-green-500/15 text-green-200 ring-1 ring-green-400/40" : "text-white ring-1 ring-white/20 hover:bg-white/5"}`}>
@@ -1286,7 +1295,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </section>
         )}
         {osm && !busy && parked && !hero && <ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={() => { clearParked(); setParked(null); }}
-              onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} />}
+              onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} walkLink={dirLink(parked, "walking")} />}
         {osm && !busy && !parked && !trip && !hero && (
           <button type="button" onClick={parkByGps} disabled={parkingGps}
             className="flex items-center gap-2 self-start px-1 text-sm font-medium text-brand-300 hover:text-brand-200 disabled:opacity-60">
@@ -1367,6 +1376,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 </span>
                 <span><span className="block font-semibold">Preview with cameras</span><span className="block text-[11px] text-neutral-400">Simulated free spaces, so you can see how it will work</span></span>
               </button>
+              {mapsApp && (
+                <p className="mt-2 flex items-center justify-between px-1 text-xs text-neutral-400">
+                  <span>Directions open in {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp}</span>
+                  <button type="button" onClick={() => { savePref("smartpark.mapsApp", ""); setMapsApp(""); }} className="font-medium text-brand-300 underline">Change</button>
+                </p>
+              )}
             </section>
             <section style={{ maxHeight: "max(240px, calc(100vh - 470px))" }} className="min-h-0 overflow-auto rounded-xl border border-neutral-800 bg-neutral-900/60 p-2">
               <p className="px-2 py-1 text-[11px] uppercase tracking-[0.18em] text-neutral-500">Parking ({filters.length ? `${shownLots.length} of ${lots.length}` : lots.length})</p>
@@ -1431,6 +1446,26 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             </p>
           </div>
         )}
+        {askMaps && (
+          <div role="dialog" aria-label="Open directions in" style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined}
+            className={`absolute z-30 ${useSheet ? "inset-x-3" : "bottom-10 left-3 w-96"} rounded-2xl bg-[#0e1524]/95 p-4 text-white shadow-2xl ring-1 ring-brand-400/40 backdrop-blur`}>
+            <div className="flex items-start justify-between">
+              <p className="text-base font-semibold">Open directions in</p>
+              <button type="button" onClick={() => setAskMaps(null)} aria-label="Close" className="text-neutral-400 hover:text-white"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="mt-1 text-sm text-neutral-300">We&apos;ll remember your choice.</p>
+            <div className="mt-3 flex flex-col gap-2">
+              {MAPS_APPS.filter((m) => !m.appleOnly || walkApple).map((m) => (
+                <a key={m.id} href={dirUrl(askMaps.at, askMaps.mode, m.id)} target="_blank" rel="noreferrer"
+                  onClick={() => { savePref("smartpark.mapsApp", m.id); setMapsApp(m.id); setAskMaps(null); }}
+                  className="flex items-center justify-between rounded-xl px-4 py-2.5 text-sm font-semibold ring-1 ring-white/15 hover:bg-white/5">
+                  <span className="flex items-center gap-2"><Navigation className="h-4 w-4 text-brand-300" /> {m.label}</span>
+                  {m.note && <span className="text-xs font-normal text-neutral-400">{askMaps.mode === "walking" ? "no walking: opens " + (walkApple ? "Apple Maps" : "Google Maps") : m.note}</span>}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
         {askPermit && (
           <div role="dialog" aria-label="Do you have a parking permit?" style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined}
             className={`absolute z-30 ${useSheet ? "inset-x-3" : "bottom-10 left-3 w-96"} rounded-2xl bg-[#0e1524]/95 p-4 text-white shadow-2xl ring-1 ring-brand-400/40 backdrop-blur`}>
@@ -1490,7 +1525,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               </div>
             </div>
             <div className="mt-2.5 flex gap-1.5">
-              <a href={walkBackUrl(parked, { apple: walkApple })} target="_blank" rel="noreferrer"
+              <a {...dirLink(parked, "walking")}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-400"><Navigation className="h-3.5 w-3.5" /> Walk back to my car</a>
               <button onClick={() => { clearParked(); setParked(null); }} className="rounded-md px-2.5 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">I&apos;ve left</button>
             </div>
@@ -1508,7 +1543,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <LotCard lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
             onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
-            onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveUrl={picked.outer?.length > 0 ? driveUrlFor(picked) : ""}
+            onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={picked.outer?.length > 0 ? dirLink(lotCentre(picked), "driving") : null}
             onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
         )}
         {staff && feedSetup && (
