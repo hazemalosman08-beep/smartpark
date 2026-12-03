@@ -73,7 +73,7 @@ async function load(modelUrl) {
           session = await ort.InferenceSession.create(bytes, { executionProviders: [provider], graphOptimizationLevel: "all" });
           backend = provider;
           // Warm-up so the first real frame is not slow.
-          await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", new Float32Array(3 * SIZE * SIZE), [1, 3, SIZE, SIZE]) });
+          await session.run(feedsFor(new Float32Array(3 * SIZE * SIZE), SIZE, SIZE));
           return;
         } catch (error) {
           lastError = error;
@@ -89,6 +89,17 @@ async function load(modelUrl) {
     loading = null;
     throw error;
   }
+}
+
+// D-FINE (Apache-2.0) takes the picture and its size and gives up to 300
+// boxes (x1, y1, x2, y2 in that size) with COCO's original class numbers;
+// YOLO gives raw [1, 84, 8400] scores. Both are read below.
+const isDfine = () => session?.inputNames.includes("orig_target_sizes");
+const DFINE_CLASS = new Map([[3, 2], [4, 3], [6, 5], [8, 7], [7, 6], [33, 28], [73, 63], [75, 65], [77, 67], [84, 73]]); // original id -> 0-based COCO index used here
+function feedsFor(input, W, H) {
+  const feeds = { [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) };
+  if (isDfine()) feeds.orig_target_sizes = new ort.Tensor("int64", BigInt64Array.from([BigInt(W), BigInt(H)]), [1, 2]);
+  return feeds;
 }
 
 const canvas = new OffscreenCanvas(SIZE, SIZE);
@@ -146,11 +157,42 @@ function nms(boxes, threshold) {
 async function inferCrop(bitmap, crop, frame, minScore, lookalikes = true, size = SIZE) {
   const square = size === SIZE;
   const { input, scale, padX, padY, W, H } = preprocess(bitmap, crop, size, square);
-  const feeds = { [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, H, W]) };
-  const output = (await session.run(feeds))[session.outputNames[0]];
+  if (isDfine() && (W !== SIZE || H !== SIZE)) throw new Error("This model takes 640 x 640 only");
+  const result = await session.run(feedsFor(input, W, H));
+  const boxes = [];
+  const place = (bx1, by1, bx2, by2, vehicle, vehicleClass, lookalike) => {
+    const x1 = Math.max(0, (bx1 - padX) / scale) + crop.x;
+    const y1 = Math.max(0, (by1 - padY) / scale) + crop.y;
+    const x2 = Math.min(crop.w, (bx2 - padX) / scale) + crop.x;
+    const y2 = Math.min(crop.h, (by2 - padY) / scale) + crop.y;
+    if (x2 - x1 < 3 || y2 - y1 < 3) return;
+    // A box touching an inner edge of a close-up tile is probably a cut-off piece.
+    const edge = 3;
+    const cut =
+      crop.tile &&
+      ((x1 - crop.x < edge && crop.x > 0) ||
+        (crop.x + crop.w - x2 < edge && crop.x + crop.w < frame.width) ||
+        (y1 - crop.y < edge && crop.y > 0) ||
+        (crop.y + crop.h - y2 < edge && crop.y + crop.h < frame.height));
+    boxes.push({ x1, y1, x2, y2, score: vehicle, label: VEHICLE_CLASSES.get(vehicleClass), lookalike, cut, tile: Boolean(crop.tile) });
+  };
+  if (isDfine()) {
+    // One class per box (its best); look-alikes count as cars at 0.9 x their score.
+    const labels = result.labels.data, coords = result.boxes.data, scores = result.scores.data;
+    for (let i = 0; i < scores.length; i += 1) {
+      const cls = DFINE_CLASS.get(Number(labels[i]));
+      if (cls === undefined) continue;
+      const lookalike = LOOKALIKE_CLASSES.has(cls);
+      if (lookalike && !lookalikes) continue;
+      const vehicle = lookalike ? scores[i] * 0.9 : scores[i];
+      if (vehicle < minScore) continue;
+      place(coords[i * 4], coords[i * 4 + 1], coords[i * 4 + 2], coords[i * 4 + 3], vehicle, lookalike ? 2 : cls, lookalike);
+    }
+    return nms(boxes, 0.7);
+  }
+  const output = result[session.outputNames[0]];
   const values = output.data;
   const [, channels, anchors] = output.dims; // [1, 84, 8400]
-  const boxes = [];
   for (let i = 0; i < anchors; i += 1) {
     let best = 0;
     let bestClass = -1;
@@ -172,24 +214,8 @@ async function inferCrop(bitmap, crop, frame, minScore, lookalikes = true, size 
     if (vehicle < minScore) continue;
     // A box the model is far surer is a person/sign is not a vehicle.
     if (!lookalike && !VEHICLE_CLASSES.has(bestClass) && best > vehicle * 2.5) continue;
-    const cx = (values[i] - padX) / scale;
-    const cy = (values[anchors + i] - padY) / scale;
-    const w = values[2 * anchors + i] / scale;
-    const h = values[3 * anchors + i] / scale;
-    const x1 = Math.max(0, cx - w / 2) + crop.x;
-    const y1 = Math.max(0, cy - h / 2) + crop.y;
-    const x2 = Math.min(crop.w, cx + w / 2) + crop.x;
-    const y2 = Math.min(crop.h, cy + h / 2) + crop.y;
-    if (x2 - x1 < 3 || y2 - y1 < 3) continue;
-    // A box touching an inner edge of a close-up tile is probably a cut-off piece.
-    const edge = 3;
-    const cut =
-      crop.tile &&
-      ((x1 - crop.x < edge && crop.x > 0) ||
-        (crop.x + crop.w - x2 < edge && crop.x + crop.w < frame.width) ||
-        (y1 - crop.y < edge && crop.y > 0) ||
-        (crop.y + crop.h - y2 < edge && crop.y + crop.h < frame.height));
-    boxes.push({ x1, y1, x2, y2, score: vehicle, label: VEHICLE_CLASSES.get(vehicleClass), lookalike, cut, tile: Boolean(crop.tile) });
+    const cx = values[i], cy = values[anchors + i], w = values[2 * anchors + i], h = values[3 * anchors + i];
+    place(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, vehicle, vehicleClass, lookalike);
   }
   // 0.7, not 0.5: in a crowded row neighbouring cars overlap a lot from an angle,
   // and a stricter threshold deletes real neighbours.
@@ -285,6 +311,17 @@ function tilesFor(width, height) {
   ];
 }
 
+// A finer grid of close-ups (3 x 3, overlapping): the sharper look of the
+// high-resolution pass for a model that only takes 640 x 640 (D-FINE).
+function fineTilesFor(width, height) {
+  const tw = Math.round(width * 0.42), th = Math.round(height * 0.42);
+  const out = [];
+  for (let r = 0; r < 3; r += 1) for (let c = 0; c < 3; c += 1) {
+    out.push({ x: Math.round(((width - tw) * c) / 2), y: Math.round(((height - th) * r) / 2), w: tw, h: th, tile: true });
+  }
+  return out;
+}
+
 function fuse(all) {
   // Whole vehicles first; fragments only survive where nothing else covers them.
   const whole = all.filter((b) => !b.cut);
@@ -351,10 +388,14 @@ self.onmessage = async (event) => {
       const useTiles = Boolean(msg.tiles);
       const useHires = Boolean(msg.hires);
       if (useHires) {
-        try {
-          all = all.concat(await inferCrop(bitmap, whole, frame, minScore, true, HIRES));
-        } catch {
-          // A fixed-size (older) model file cannot take other input sizes.
+        if (isDfine()) {
+          for (const tile of fineTilesFor(frame.width, frame.height)) all = all.concat(await inferCrop(bitmap, tile, frame, minScore));
+        } else {
+          try {
+            all = all.concat(await inferCrop(bitmap, whole, frame, minScore, true, HIRES));
+          } catch {
+            // A fixed-size (older) model file cannot take other input sizes.
+          }
         }
       }
       if (useTiles) {
