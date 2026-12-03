@@ -5,7 +5,7 @@ import { Cpu, Eraser, FileVideo, Grid3x3, Loader2, MapPin, Pause, Play, Route, S
 } from "lucide-react";
 import RemoteCameraDialog from "@/components/SmartPark/RemoteCameraDialog";
 import { makePairCode, receivePhoneCamera } from "@/lib/phoneLink";
-import { detectVehiclesLocal, onDetectorStatus, preloadDetector, setDetectorModel, MODELS } from "@/lib/vision/vehicleDetector";
+import { DEFAULT_MODEL, detectVehiclesLocal, onDetectorStatus, preloadDetector, setDetectorModel, MODELS } from "@/lib/vision/vehicleDetector";
 import { createTracker } from "@/lib/vision/tracker";
 import {
   assignVehiclesToStalls, createOccupancy, dedupeStalls, occupancyCounts, groundPoint, guessView, makeStallRow, nextRowLetter, stallIoU,
@@ -724,7 +724,7 @@ export default function LiveCamera({
         <div className="ml-auto flex items-center gap-2 text-[11px] text-neutral-400">
           <Cpu className="h-3.5 w-3.5" />
           <select
-            value={detector.model || "accurate"}
+            value={detector.model || DEFAULT_MODEL}
             onChange={(e) => setDetectorModel(e.target.value)}
             className="rounded border border-neutral-700 bg-neutral-900 px-1.5 py-1 text-[11px] text-neutral-200"
             title="Detection model"

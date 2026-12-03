@@ -1,14 +1,18 @@
 // Main-thread handle on the in-browser vehicle detector (see detector.worker.js).
 // One worker for the whole app; requests are serialized so frames never pile up.
 
+// D-FINE: Apache-2.0 (free for commercial use), COCO weights by its authors;
+// on the accuracy suite D-FINE-M is the best (no regressions, more cars found
+// than YOLO11-S). YOLO11 (AGPL-3.0: not for a closed commercial product
+// without an Ultralytics licence) stays only for comparison.
 export const MODELS = {
-  accurate: { file: "models/yolo11s.onnx", label: "YOLO11-S (accurate)" },
-  fast: { file: "models/yolo11n.onnx", label: "YOLO11-N (fast)" },
-  // Apache-2.0 (free for commercial use): D-FINE, COCO weights by its authors.
-  "dfine-s": { file: "models/dfine-s.onnx", label: "D-FINE-S (accurate)" },
-  "dfine-n": { file: "models/dfine-n.onnx", label: "D-FINE-N (fast)" },
-  "dfine-m": { file: "models/dfine-m.onnx", label: "D-FINE-M (more accurate, slower)" },
+  "dfine-m": { file: "models/dfine-m.onnx", label: "D-FINE-M (most accurate)" },
+  "dfine-s": { file: "models/dfine-s.onnx", label: "D-FINE-S (faster)" },
+  "dfine-n": { file: "models/dfine-n.onnx", label: "D-FINE-N (fastest)" },
+  accurate: { file: "models/yolo11s.onnx", label: "YOLO11-S (AGPL, comparison only)" },
+  fast: { file: "models/yolo11n.onnx", label: "YOLO11-N (AGPL, comparison only)" },
 };
+export const DEFAULT_MODEL = "dfine-m";
 // ?detector=dfine-s in the address picks a model (for side-by-side tests).
 const params = (() => { try { return new URLSearchParams(globalThis.location?.search || ""); } catch { return new URLSearchParams(); } })();
 const asked = params.get("detector");
@@ -21,7 +25,7 @@ const DFINE_MIN = params.get("dfmin")?.split(",").map(Number).filter((n) => n > 
 let worker = null;
 let nextId = 1;
 const pending = new Map();
-let status = { state: "idle", backend: "", error: null, model: MODELS[asked] ? asked : "accurate" };
+let status = { state: "idle", backend: "", error: null, model: MODELS[asked] ? asked : DEFAULT_MODEL };
 const listeners = new Set();
 
 function setStatus(patch) {
@@ -39,7 +43,7 @@ export const getDetectorStatus = () => status;
 
 function modelUrl(model = status.model) {
   const base = import.meta.env?.BASE_URL || "/";
-  return new URL(`${base}${(MODELS[model] || MODELS.accurate).file}`, window.location.href).toString();
+  return new URL(`${base}${(MODELS[model] || MODELS[DEFAULT_MODEL]).file}`, window.location.href).toString();
 }
 
 function ensureWorker() {
