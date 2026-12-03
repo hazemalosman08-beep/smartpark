@@ -38,7 +38,10 @@ async function main() {
       const truth = JSON.parse(fs.readFileSync(file));
       const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
       await page.goto(base);
-      await page.locator("input[type=file]").setInputFiles(path.join(DIR, truth.image));
+      // The camera page (Staff -> Cameras): its picture input also takes videos.
+      await page.getByRole("tab", { name: /staff/i }).first().click().catch(() => {});
+      await page.getByRole("button", { name: /^Cameras/ }).first().click().catch(() => {});
+      await page.locator('input[type=file][accept*="video"]').setInputFiles(path.join(DIR, truth.image));
       await page.getByText(/Found \d+ spaces|No spaces found/).first().waitFor({ timeout: 240000 });
       await page.waitForTimeout(3000);
       const app = await page.evaluate(() => window.__smartparkLive());
