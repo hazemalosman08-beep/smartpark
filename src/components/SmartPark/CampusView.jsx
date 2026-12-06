@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
+import { canEdit, fetchSharedLots } from "@/lib/sharedLots";
 import { demoFeed, feedOccupancy, feedStatuses, placeKey, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
@@ -92,6 +93,8 @@ function rankParking(osm, building, permit, occ, filters = [], hintPermit = true
 function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
+  // A lot built on another device: everyone sees it; only that device edits it.
+  const mine = !feed?.shared || canEdit(feed.id);
   const ref = useRef(null);
   useEffect(() => {
     if (docked) return undefined; // in the phone sheet: not pinned to the map
@@ -137,7 +140,10 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
           )}
         </div>
       )}
-      {staff && feed?.reading?.spaces?.length > 0 && (
+      {staff && feed?.handBuilt && (
+        <p className="mt-1.5 text-[10px] text-brand-100/60">{!mine ? "Built on another device: only that device can change it." : feed.share === "shared" || feed.shared ? "Saved for every driver ✓" : feed.share === "saving" ? "Saving for every driver…" : feed.share === "local" ? `Saved on this device only (${feed.shareError || "server not reachable"})` : ""}</p>
+      )}
+      {staff && mine && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
           <p className="mb-1">Line the spaces up with the lot:</p>
           <div className="flex flex-wrap justify-center gap-1">
@@ -161,7 +167,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
           Build its spaces by hand
         </button>
       )}
-      {staff && feed && (
+      {staff && feed && mine && (
         <div className="mt-2.5 flex gap-1.5">
           {feed.handBuilt && !feed.camera ? (
             <button onClick={() => onBuild?.(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>
@@ -471,17 +477,32 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setInterval(() => setTestFeed((f) => (f ? stepTestFeed(f) : f)), 5000);
     return () => clearInterval(id);
   }, [Boolean(testFeed)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Lots built by hand on any device (saved on the server): loaded for this
+  // place, again every 2 minutes. This device's own copy wins.
+  const [shared, setShared] = useState([]);
+  useEffect(() => {
+    setShared([]);
+    if (!key) return undefined;
+    let dead = false;
+    const load = () => fetchSharedLots(key).then((l) => { if (!dead) setShared(l); }).catch(() => {});
+    load();
+    const id = setInterval(load, 120000);
+    return () => { dead = true; clearInterval(id); };
+  }, [key]);
+  const allFeeds = useMemo(() => [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))], [feeds, shared]);
   // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
-  const handIds = feeds.filter((f) => f.handBuilt && !f.camera && f.place === key).map((f) => `${f.id}:${f.updatedAt}`).join(",");
+  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && f.place === key).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
   useEffect(() => {
-    const hand = feeds.filter((f) => f.handBuilt && !f.camera && f.place === key);
-    setDemos(new Map(hand.map((f) => [f.id, demoFeed(f)])));
+    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && f.place === key);
+    // Lots already running keep their cars; new or rebuilt lots get new ones.
+    setDemos((prev) => new Map(hand.map((f) => { const d = prev.get(f.id); return [f.id, d && d.statuses.size === (f.calibration?.stalls?.length || 0) ? d : demoFeed(f)]; })));
     if (!hand.length) return undefined;
     const id = setInterval(() => setDemos((m) => new Map([...m].map(([k, f]) => [k, stepDemoFeed(f)]))), 5000);
     return () => clearInterval(id);
   }, [handIds]); // eslint-disable-line react-hooks/exhaustive-deps
-  const placeFeeds = useMemo(() => [...feeds.filter((f) => f.place === key).map((f) => demos.get(f.id) || f), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [feeds, key, testFeed, demos]);
+  // A demo keeps its cars; the lot's plan and placement come from the latest copy.
+  const placeFeeds = useMemo(() => [...allFeeds.filter((f) => f.place === key).map((f) => { const d = demos.get(f.id); return d ? { ...f, demo: true, statuses: d.statuses, reading: d.reading } : f; }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, testFeed, demos]);
   const feedOcc = useMemo(() => {
     const m = feedOccupancy(placeFeeds, key, clock);
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED

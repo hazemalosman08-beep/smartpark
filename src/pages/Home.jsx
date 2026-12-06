@@ -21,6 +21,7 @@ import { loadPhoto, savePhoto } from "@/lib/photoStore";
 import { CameraLinkDialog, ComplexBar } from "@/components/SmartPark/SitePanel";
 import FeedMatch from "@/components/SmartPark/FeedMatch";
 import LotBuilder from "@/components/SmartPark/LotBuilder";
+import { publishLot, unpublishLot } from "@/lib/sharedLots";
 import { feedPictures, loadFeeds, mapToAerial, newFeed, readingFrom, saveFeeds } from "@/lib/campusFeeds";
 
 const EMPTY_MAP = new Map();
@@ -232,16 +233,32 @@ export default function Home() {
   // A lot of the campus map built by hand: its spaces become the lot's guide
   // for drivers and staff (made-up cars, shown as DEMO, until a camera is added).
   const saveHandBuilt = useCallback(({ osm, lot, feed }, cal) => {
-    const f = feed || newFeed(osm, lot);
-    setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), { ...f, calibration: cal, handBuilt: true, aerial: true, camera: null, reading: null, placement: feed ? f.placement : undefined, updatedAt: new Date().toISOString() }]);
+    const base = feed || newFeed(osm, lot);
+    const f = { ...base, calibration: cal, handBuilt: true, aerial: true, camera: null, reading: null, placement: feed ? base.placement : undefined, updatedAt: new Date().toISOString(), share: "saving" };
+    setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), f]);
     setBuilding(false);
     setShowInside({ id: f.id, nonce: Date.now() });
+    shareLot(f);
+  }, [setFeeds]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Saved on the server too, so every driver's phone sees it (kept here if that fails).
+  const shareLot = useCallback((f) => {
+    publishLot(f)
+      .then(() => setFeeds((prev) => prev.map((x) => (x.id === f.id ? { ...x, share: "shared", shareError: null } : x))))
+      .catch((e) => setFeeds((prev) => prev.map((x) => (x.id === f.id ? { ...x, share: "local", shareError: String(e?.message || e) } : x))));
   }, [setFeeds]);
+  const shareTimer = useRef(null);
   // Staff line a live lot's spaces up with the lot on the campus map.
-  const placeFeed = useCallback((feed, placement) => setFeeds((prev) => prev.map((f) => (f.id === feed.id ? { ...f, placement } : f))), [setFeeds]);
+  const placeFeed = useCallback((feed, placement) => {
+    setFeeds((prev) => prev.map((f) => (f.id === feed.id ? { ...f, placement } : f)));
+    if (feed.handBuilt) { // lined up: save it for everyone once the buttons stop
+      clearTimeout(shareTimer.current);
+      shareTimer.current = setTimeout(() => shareLot({ ...feed, placement }), 1200);
+    }
+  }, [setFeeds, shareLot]);
   const removeFeed = useCallback((feed) => {
     if (!window.confirm(`Remove the live feed from ${feed.lotName || "this lot"}?`)) return;
     setFeeds((prev) => prev.filter((x) => x.id !== feed.id));
+    if (feed.handBuilt) unpublishLot(feed).catch(() => {});
     feedPictures.remove(feed.id);
     feedPictures.remove(`${feed.id}:camera`);
     setActiveFeedId((id) => (id === feed.id ? null : id));

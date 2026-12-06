@@ -22,3 +22,7 @@
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache"
+
+# Server functions (shared lots, saved with Netlify Blobs).
+[functions]
+  directory = "netlify/functions"
