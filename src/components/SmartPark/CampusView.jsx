@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { canEdit, fetchSharedLots } from "@/lib/sharedLots";
 import { builtInsFor } from "@/lib/builtInLots";
-import { demoFeed, feedOccupancy, feedStatuses, placeKey, stepDemoFeed } from "@/lib/campusFeeds";
+import { demoFeed, feedOccupancy, feedStatuses, placeKey, readingFrom, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
@@ -512,7 +512,18 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return () => clearInterval(id);
   }, [handIds]); // eslint-disable-line react-hooks/exhaustive-deps
   // A demo keeps its cars; the lot's plan and placement come from the latest copy.
-  const placeFeeds = useMemo(() => [...allFeeds.filter(ofPlace).map((f) => { const d = demos.get(f.id); return d ? { ...f, demo: true, statuses: d.statuses, reading: d.reading } : f; }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos]);
+  // The space a driver is being taken to stays free in a demo (made-up cars
+  // don't take it from them).
+  const locked = trip?.locked || null;
+  const placeFeeds = useMemo(() => [...allFeeds.filter(ofPlace).map((f) => {
+    const d = demos.get(f.id);
+    if (!d) return f;
+    if (locked?.feedId === f.id && d.statuses.has(locked.spaceId)) {
+      const statuses = new Map(d.statuses).set(locked.spaceId, { status: "free" });
+      return { ...f, demo: true, statuses, reading: readingFrom(f.calibration, statuses) };
+    }
+    return { ...f, demo: true, statuses: d.statuses, reading: d.reading };
+  }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos, locked?.feedId, locked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const feedOcc = useMemo(() => {
     const m = feedOccupancy(placeFeeds.map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
@@ -594,12 +605,23 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const optionOf = (id) => trip.options.find((o) => o.lot.id === id);
     const usable = (o) => o && o.allowed !== false;
     let best = null;
-    for (const ll of liveLots) {
+    const centreOf = (sp) => sp.poly.reduce((a, p) => ({ x: a.x + p.x / sp.poly.length, y: a.y + p.y / sp.poly.length }), { x: 0, y: 0 });
+    // On the way to a space ("Take me there"): it stays the space while it is free.
+    if (trip.locked) {
+      const ll = liveLots.find((l) => l.feedId === trip.locked.feedId);
+      const sp = ll?.spaces.find((x) => x.id === trip.locked.spaceId && x.status === "free");
+      if (sp) {
+        const c = centreOf(sp), ids = [ll.lotId, ...(ll.feed?.lotIds || [])];
+        const option = ids.map(optionOf).find((o) => o && pointToPolygon(c, o.lot.outer).d < 3) || optionOf(ll.lotId) || trip.chosen;
+        best = { sp, c, ...pointToPolygon(c, trip.building.outer), ll, option };
+      }
+    }
+    for (const ll of best ? [] : liveLots) {
       const ids = [ll.lotId, ...(ll.feed?.lotIds || [])];
       if (trip.manual ? !ids.includes(trip.chosen.lot.id) : !ids.some((id) => usable(optionOf(id)))) continue;
       for (const sp of ll.spaces) {
         if (sp.status !== "free" || sp.kind === "accessible" || sp.kind === "reserved") continue;
-        const c = sp.poly.reduce((a, p) => ({ x: a.x + p.x / sp.poly.length, y: a.y + p.y / sp.poly.length }), { x: 0, y: 0 });
+        const c = centreOf(sp);
         // the map lot the space is in (a lot plan can cover several)
         const inLot = ids.map(optionOf).find((o) => o && pointToPolygon(c, o.lot.outer).d < 3) || optionOf(ll.lotId) || null;
         if (trip.manual ? inLot?.lot.id !== trip.chosen.lot.id && ids.length > 1 : !usable(inLot)) continue;
@@ -621,6 +643,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const t = shownTrip?.target;
     if (!t) return false;
     setInsideTrip({ targetId: t.spaceId, label: t.label, driveLink: driveLinkFor(shownTrip.chosen.lot) });
+    setTrip((x) => (x ? { ...x, locked: { spaceId: t.spaceId, feedId: t.feedId }, fly: false } : x));
     setInsideId(t.feedId);
     return true;
   };
@@ -1673,7 +1696,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings}
-          trip={insideTrip} onBack={() => { setInsideId(null); setInsideTrip(null); }} />}
+          trip={insideTrip} onBack={() => { setInsideId(null); setInsideTrip(null); setTrip((x) => (x?.locked ? { ...x, locked: null, fly: false } : x)); }} />}
         <p style={useSheet ? { bottom: `calc(${PEEK} + 6px)` } : undefined} className="absolute bottom-2 right-3 max-w-[90%] rounded bg-black/40 px-1.5 text-right text-[10px] sm:text-[11px] text-neutral-300 lg:bg-transparent lg:px-0 lg:text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
           <span className="ml-2 text-neutral-500" title="App version">v {(() => { const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"; return useSheet ? v.split(" ")[0] : v; })()}</span>

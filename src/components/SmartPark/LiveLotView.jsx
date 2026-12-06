@@ -51,6 +51,14 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const { scene, features, rect } = useScene(backdrop, lot);
 
   const r = feed.reading;
+  // "Take me there": turn-by-turn on the whole screen, as a maps app.
+  if (trip && lot.stalls.length) {
+    return (
+      <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : "live"}
+        backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={trip.targetId || null}
+        nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, driveLink: trip.driveLink }} />
+    );
+  }
   return (
     <div className="absolute inset-0 z-20 flex flex-col bg-[#0b111b]">
       <div className="flex flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2 text-sm">

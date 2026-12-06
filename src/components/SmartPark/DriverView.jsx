@@ -1,8 +1,9 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   Accessibility, ArrowUp, ArrowUpLeft, ArrowUpRight, Box, Building2, Camera, CarFront, CornerUpLeft, CornerUpRight, Expand, Eye,
-  Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Sun,
+  Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Sun, X,
 } from "lucide-react";
 import DriverMap from "@/components/SmartPark/DriverMap";
 import { webglAvailable } from "@/lib/three/webgl";
@@ -26,7 +27,7 @@ const loadPref = (key, fallback) => { try { return localStorage.getItem(key) || 
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage blocked */ } };
 
 // The screen drivers see: a 3D guide (or the flat map) with the way to a space.
-export default function DriverView({ lot, graph, fromEntrance, statuses, tracks = [], source = "simulated", backdrop, scene, features, sceneRect, embedded = false, targetId = null }) {
+export default function DriverView({ lot, graph, fromEntrance, statuses, tracks = [], source = "simulated", backdrop, scene, features, sceneRect, embedded = false, targetId = null, nav = null }) {
   const rootRef = useRef(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [clock, setClock] = useState(() => new Date());
@@ -80,10 +81,11 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const ManeuverIcon = next ? MANEUVER_ICON[next.kind] || ArrowUp : ArrowUp;
   const scale = lot.scaleSource === "measured" ? "" : " (estimated)";
 
-  return (
-    <div ref={rootRef} className={`flex flex-col bg-[#070b0e] text-slate-100 ${embedded ? "min-h-full" : "h-full min-h-[calc(100vh-57px)]"}`}>
-      {/* header strip */}
-      <header className="flex flex-wrap items-center gap-3 border-b border-white/5 px-4 py-3 sm:px-5">
+  const view_ = (
+    <div ref={rootRef} style={nav ? { height: "100dvh" } : undefined}
+      className={nav ? "fixed inset-0 z-[1000] flex flex-col overflow-hidden bg-[#070b0e] text-slate-100" : `flex flex-col bg-[#070b0e] text-slate-100 ${embedded ? "min-h-full" : "h-full min-h-[calc(100vh-57px)]"}`}>
+      {/* header strip (not in turn-by-turn navigation: the map fills the screen) */}
+      {!nav && <header className="flex flex-wrap items-center gap-3 border-b border-white/5 px-4 py-3 sm:px-5">
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-500 text-sm font-black text-emerald-950">P</span>
         <div className="leading-tight">
           <p className="text-sm font-semibold tracking-wide">Parking guidance</p>
@@ -98,11 +100,11 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
         <button onClick={toggleFullscreen} className="flex items-center gap-1.5 rounded-md border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-white/5" title="Full screen for an entrance display">
           {fullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Expand className="h-3.5 w-3.5" />} <span className="hidden sm:inline">{fullscreen ? "Exit" : "Full screen"}</span>
         </button>
-      </header>
+      </header>}
 
-      <div className="flex flex-1 flex-col gap-4 p-3 sm:p-4 lg:flex-row lg:p-5">
+      <div className={nav ? "relative flex min-h-0 flex-1" : "flex flex-1 flex-col gap-4 p-3 sm:p-4 lg:flex-row lg:p-5"}>
         {/* map: first on phones */}
-        <section className={`relative order-first h-[68vh] w-full overflow-hidden rounded-2xl ring-1 lg:order-last lg:h-auto lg:min-h-[60vh] lg:flex-1 ${light ? "bg-[#e8edf2] ring-black/10" : "bg-[#0a0f14] ring-white/5"}`}>
+        <section className={nav ? `relative h-full w-full flex-1 overflow-hidden ${light ? "bg-[#e8edf2]" : "bg-[#0a0f14]"}` : `relative order-first h-[68vh] w-full overflow-hidden rounded-2xl ring-1 lg:order-last lg:h-auto lg:min-h-[60vh] lg:flex-1 ${light ? "bg-[#e8edf2] ring-black/10" : "bg-[#0a0f14] ring-white/5"}`}>
           {can3d ? (
             // 3D and 2D: one scene; 2D looks straight down and moves by hand.
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
@@ -119,7 +121,8 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
 
           {/* next turn */}
           {g.target && next && (
-            <div className="pointer-events-none absolute left-1/2 top-14 z-10 w-[min(92%,420px)] -translate-x-1/2 md:top-3 md:w-[min(52%,420px)]">
+            <div className={nav ? "pointer-events-none absolute inset-x-3 z-10 mx-auto max-w-xl" : "pointer-events-none absolute left-1/2 top-14 z-10 w-[min(92%,420px)] -translate-x-1/2 md:top-3 md:w-[min(52%,420px)]"}
+              style={nav ? { top: "calc(env(safe-area-inset-top) + 12px)" } : undefined}>
               <div className="flex items-center gap-3 rounded-2xl bg-[#0f5132]/95 px-4 py-3 text-white shadow-xl ring-1 ring-emerald-300/30 backdrop-blur">
                 <ManeuverIcon className="h-9 w-9 shrink-0" strokeWidth={2.4} />
                 <div className="min-w-0 leading-tight">
@@ -131,7 +134,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           )}
 
           {/* data honesty */}
-          <div className="absolute left-3 top-3 z-10 hidden flex-col items-start gap-1.5 text-[11px] md:flex">
+          <div className={`absolute left-3 top-3 z-10 hidden flex-col items-start gap-1.5 text-[11px] ${nav ? "" : "md:flex"}`}>
             {g.driver?.stale ? (
               <Chip tone="bg-amber-500/25 text-amber-100"><Navigation className="h-3 w-3" /> {g.driver.vehicle_id} out of view · last seen {Math.max(1, Math.round((Date.now() - g.driver.lastSeenAt) / 1000))} s ago</Chip>
             ) : g.driver ? (
@@ -145,7 +148,8 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           </div>
 
           {/* view controls */}
-          <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-1.5">
+          <div className={`absolute right-3 z-10 flex flex-col items-end gap-1.5 ${nav ? "" : "top-3"}`} style={nav ? { top: "calc(env(safe-area-inset-top) + 104px)" } : undefined}>
+            {nav && can3d && <Segmented dark={!light} value={dim} onChange={setDim} options={[["3d", <><Box className="h-3.5 w-3.5" /> 3D</>], ["2d", <><MapIcon className="h-3.5 w-3.5" /> 2D</>]]} />}
             {can3d ? (
               <>
                 {dim === "3d" ? <Segmented
@@ -167,8 +171,22 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             )}
           </div>
 
+          {/* turn-by-turn: the bottom card (space, walk, drive there, exit), as a maps app */}
+          {nav && (
+            <div className="absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-3 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur"
+              style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)" }}>
+              <div className="flex items-center gap-3">
+                <button onClick={nav.onExit} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X className="h-5 w-5" /></button>
+                <div className="min-w-0 flex-1 leading-tight">
+                  <p className="truncate text-lg font-bold">{g.target ? <>Space <span className="text-emerald-300">{g.target.label}</span></> : "No free space right now"}{g.target ? <span className="text-sm font-normal text-slate-300"> · {Math.round(remaining)} m drive</span> : null}</p>
+                  <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
+                </div>
+                {nav.driveLink && <a {...nav.driveLink} className="flex shrink-0 items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Drive</a>}
+              </div>
+            </div>
+          )}
           {/* trip summary */}
-          {g.target && (
+          {!nav && g.target && (
             <div className="absolute inset-x-3 bottom-3 z-10 flex items-center gap-3 rounded-2xl bg-black/65 px-4 py-2.5 text-white ring-1 ring-white/10 backdrop-blur sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2">
               <span className="rounded-lg bg-emerald-400 px-2.5 py-0.5 text-lg font-extrabold text-emerald-950">{g.target.label}</span>
               {wk && (
@@ -195,7 +213,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
         </section>
 
         {/* information */}
-        <aside className="flex flex-col gap-3 lg:w-[340px] lg:shrink-0">
+        {!nav && <aside className="flex flex-col gap-3 lg:w-[340px] lg:shrink-0">
           <section className="rounded-2xl bg-white/[0.03] p-5 ring-1 ring-white/5">
             <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">Spaces available</p>
             <div className="mt-2 flex items-end gap-2">
@@ -294,10 +312,12 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             <Legend swatch="bg-slate-500/60" label="Not verified" />
             <span className="flex items-center gap-1"><Camera className="h-3 w-3" /> Cars move only when the camera sees them move</span>
           </div>
-        </aside>
+        </aside>}
       </div>
     </div>
   );
+  // Turn-by-turn covers the whole page (app bar and sheets included), as a maps app.
+  return nav ? createPortal(view_, document.body) : view_;
 }
 
 // Walking time, rounded the way people say it.
