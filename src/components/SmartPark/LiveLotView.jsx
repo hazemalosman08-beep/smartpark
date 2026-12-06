@@ -5,13 +5,17 @@ import useScene from "@/hooks/useScene";
 import { buildLaneGraph, deriveLot, distancesFrom, normalizeCalibration } from "@/lib/vision/lot";
 import { warpFrameToPlan } from "@/lib/vision/warp";
 import { feedPictures, feedStatuses } from "@/lib/campusFeeds";
+import { withSurroundings } from "@/lib/feedPlacement";
 
 // Inside one lot of the campus: the lot's own 3D guide (the Driver screen)
 // from its live feed: every space free or taken as the camera sees it, the
 // best free space and the route to it from the entrance.
-export default function LiveLotView({ feed, lotName, onBack }) {
+export default function LiveLotView({ feed, lotName, surroundings = null, onBack }) {
   const calibration = useMemo(() => normalizeCalibration(feed.calibration), [feed.calibration]);
-  const lot = useMemo(() => deriveLot(calibration), [calibration]);
+  // The lot, with the real buildings around it from the map (their outlines
+  // and names). A building drawn by hand where the map has a real one is
+  // left out; the hand-drawn door (where people walk to) stays.
+  const lot = useMemo(() => withSurroundings(deriveLot(calibration), surroundings), [calibration, surroundings]);
   const graph = useMemo(() => buildLaneGraph(lot.lanes), [lot]);
   const fromEntrance = useMemo(() => distancesFrom(graph, lot.entrance), [graph, lot]);
   const statuses = useMemo(() => feedStatuses(feed), [feed]);
@@ -52,7 +56,7 @@ export default function LiveLotView({ feed, lotName, onBack }) {
         <span className="font-semibold text-white">{lotName || feed.lotName || "Parking lot"}</span>
         {r && <span className={`text-xs ${feed.demo || feed.test ? "text-fuchsia-300" : "text-green-300"}`}>{feed.demo ? "● DEMO" : feed.test ? "● TEST" : "● LIVE"} · {r.free} of {r.total} free</span>}
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16">
         {lot.stalls.length ? (
           <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : "live"}
             backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded />
@@ -63,3 +67,4 @@ export default function LiveLotView({ feed, lotName, onBack }) {
     </div>
   );
 }
+

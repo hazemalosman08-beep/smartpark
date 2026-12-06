@@ -13,7 +13,7 @@ import { pointAlong } from "@/lib/vision/navigation";
 export const THEMES = {
   dark: {
     bg: 0x0a0f14, ground: 0x141b22, line: 0xe2e8f0, lineOpacity: 0.7,
-    building: 0x3b4756, roof: 0x4a5767, buildingEdge: 0x93a4b8, island: 0x1d4a33, curb: 0x5c6670,
+    building: 0x3b4756, roof: 0x66768b, mainRoof: 0x8a6d3b, buildingEdge: 0x93a4b8, island: 0x1d4a33, curb: 0x5c6670,
     trunk: 0x4b3a2a, canopy: 0x2c6a45,
     free: 0x22c55e, taken: 0xef4444, reserved: 0x3b82f6, unknown: 0x64748b, accessible: 0x3b82f6,
     route: 0x3b82f6, routeGlow: 0x60a5fa, target: 0x4ade80, ghost: 0x60a5fa,
@@ -23,7 +23,7 @@ export const THEMES = {
   },
   light: {
     bg: 0xe8edf2, ground: 0xd3d9df, line: 0xffffff, lineOpacity: 0.95,
-    building: 0xeef1f4, roof: 0xdfe4ea, buildingEdge: 0x8b97a5, island: 0x9fd39a, curb: 0xcbd1d7,
+    building: 0xeef1f4, roof: 0xc5ccd5, mainRoof: 0xe4c48a, buildingEdge: 0x8b97a5, island: 0x9fd39a, curb: 0xcbd1d7,
     trunk: 0x8a6b4a, canopy: 0x5fae6a,
     free: 0x16a34a, taken: 0xdc2626, reserved: 0x2563eb, unknown: 0x94a3b8, accessible: 0x2563eb,
     route: 0x2563eb, routeGlow: 0x3b82f6, target: 0x16a34a, ghost: 0x2563eb,
@@ -38,6 +38,7 @@ const CURB_HEIGHT = 0.15; // m
 const CAR = { length: 4.6, width: 1.85 };
 const MAX_CARS = 400;
 const LABEL = 0.036; // label height, share of the screen height
+const TOP_FOV = 24; // 2D view lens (degrees): close to a flat map
 
 export class LotScene {
   /**
@@ -69,6 +70,9 @@ export class LotScene {
     this.theme = THEMES.dark;
     this.themeName = "dark";
     this.mode = "bird";
+    // The 2D view: straight down, moved and zoomed by hand (null = fit the lot).
+    this.top = null;
+    if (!this.embedded) this.listenTop(canvas);
     this.groups = {};
     for (const name of ["static", "stalls", "cars", "route", "walk", "marker", "labels"]) {
       this.groups[name] = new THREE.Group();
@@ -110,6 +114,118 @@ export class LotScene {
 
   stop() { this.running = false; cancelAnimationFrame(this.raf); }
 
+  // ------------------------------------------------- 2D view: pan and zoom
+  // One finger or the mouse drags the map; two fingers pinch; the wheel zooms
+  // where the pointer is; a double tap fits the whole lot again.
+  listenTop(canvas) {
+    const pts = new Map();
+    let pinch = null, lastTap = 0;
+    const local = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height }; };
+    const on = (type, fn, opts) => { canvas.addEventListener(type, fn, opts); this.unlisten.push(() => canvas.removeEventListener(type, fn, opts)); };
+    this.unlisten = [];
+    on("pointerdown", (e) => {
+      if (this.mode !== "top") return;
+      canvas.setPointerCapture?.(e.pointerId);
+      pts.set(e.pointerId, local(e));
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: a.w, h: a.h } };
+      }
+      if (pts.size === 1) {
+        const now = performance.now();
+        if (now - lastTap < 300) { this.top = null; lastTap = 0; } else lastTap = now;
+      }
+    });
+    const end = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+    on("pointerup", end);
+    on("pointercancel", end);
+    on("pointermove", (e) => {
+      if (this.mode !== "top" || !pts.has(e.pointerId)) return;
+      const p = local(e), prev = pts.get(e.pointerId);
+      pts.set(e.pointerId, p);
+      const view = this.topState();
+      if (pts.size === 1) {
+        const upp = this.topUnitsPerPixel(view, p.h);
+        this.top = { ...view, cx: view.cx - (p.x - prev.x) * upp, cz: view.cz - (p.y - prev.y) * upp };
+      } else if (pts.size === 2 && pinch) {
+        const [a, b] = [...pts.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, w: a.w, h: a.h };
+        const upp = this.topUnitsPerPixel(view, mid.h);
+        // Move with the fingers, then zoom about them.
+        const moved = { ...view, cx: view.cx - (mid.x - pinch.mid.x) * upp, cz: view.cz - (mid.y - pinch.mid.y) * upp };
+        this.top = this.zoomTop(moved, pinch.d / Math.max(1, d), mid);
+        pinch = { d, mid };
+      }
+    });
+    on("wheel", (e) => {
+      if (this.mode !== "top") return;
+      e.preventDefault();
+      this.top = this.zoomTop(this.topState(), Math.exp(e.deltaY * 0.0015), local(e));
+    }, { passive: false });
+  }
+
+  /** The 2D view now: { cx, cz, h } (centre and camera height, metres). */
+  topState() { return this.top || this.topFit(); }
+
+  topFit() {
+    const b = this.lotBox(true);
+    const fov = (TOP_FOV * Math.PI) / 180;
+    const w = (b.maxX - b.minX) * 1.08, d = (b.maxZ - b.minZ) * 1.08;
+    // The next-turn card covers about the top quarter of the map and the trip
+    // summary the bottom tenth: fit the lot in the band between them.
+    const span = Math.max(d, w / Math.max(0.2, this.camera.aspect), 20) * 1.4;
+    return { cx: (b.minX + b.maxX) / 2, cz: (b.minZ + b.maxZ) / 2 - span * 0.075, h: span / (2 * Math.tan(fov / 2)), fit: true };
+  }
+
+  topUnitsPerPixel(view, heightPx) {
+    return (2 * view.h * Math.tan((TOP_FOV * Math.PI) / 360)) / Math.max(1, heightPx);
+  }
+
+  zoomTop(view, factor, at) {
+    const fit = this.topFit();
+    const h = Math.min(fit.h * 3, Math.max(12, view.h * factor));
+    // Keep the point under the fingers / pointer where it is.
+    const k0 = this.topUnitsPerPixel(view, at.h), k1 = this.topUnitsPerPixel({ h }, at.h);
+    const px = at.x - at.w / 2, py = at.y - at.h / 2;
+    const wx = view.cx + px * k0, wz = view.cz + py * k0;
+    return { cx: wx - px * k1, cz: wz - py * k1, h };
+  }
+
+  topView() {
+    const v = this.topState();
+    // A hair off vertical keeps "up" on the screen = north of the plan.
+    return { pos: new THREE.Vector3(v.cx, v.h, v.cz + v.h * 1e-4), look: new THREE.Vector3(v.cx, 0, v.cz) };
+  }
+
+  /**
+   * On the 2D map, labels that would sit on top of a more important one are
+   * hidden until you zoom in (your space, then the building you walk to, the
+   * entrance, lots, other buildings). Other views show them all.
+   */
+  declutter() {
+    const sprites = [...this.groups.labels.children, ...this.groups.marker.children.flatMap((o) => (o.isSprite ? [o] : o.children || []))]
+      .filter((o) => o.isSprite && o.userData.priority !== undefined);
+    if (this.mode !== "top") { for (const sp of sprites) sp.visible = true; return; }
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const k = size.y / (2 * Math.tan((this.camera.fov * Math.PI) / 360)); // sprite scale -> pixels
+    const taken = [];
+    const v = new THREE.Vector3();
+    for (const sp of [...sprites].sort((a, b) => b.userData.priority - a.userData.priority)) {
+      sp.getWorldPosition(v).project(this.camera);
+      const x = ((v.x + 1) / 2) * size.x, y = ((1 - v.y) / 2) * size.y;
+      const w = sp.scale.x * k, h = sp.scale.y * k;
+      const pad = 4; // px between labels
+      const r = { x0: x - w / 2 - pad, x1: x + w / 2 + pad, y0: y - h / 2 - pad, y1: y + h / 2 + pad };
+      const hit = taken.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
+      sp.visible = !hit;
+      if (!hit) taken.push(r);
+    }
+  }
+
+  /** Fit the whole lot again (2D view). */
+  resetView() { this.top = null; }
+
   resize(w, h) {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
@@ -119,6 +235,7 @@ export class LotScene {
 
   dispose() {
     this.stop();
+    for (const off of this.unlisten || []) off();
     this.controls.dispose();
     this.scene.traverse((o) => {
       o.geometry?.dispose?.();
@@ -211,8 +328,17 @@ export class LotScene {
     this.groups.walk.add(mesh);
   }
 
+  /** Label size: smaller on the 2D map, where they would cover the lot. */
+  labelSize() { return this.labelK * (this.mode === "top" ? 0.5 : 1); }
+
   setMode(mode) {
+    if (mode === "top" && this.mode !== "top") this.top = null;
+    const relabel = (mode === "top") !== (this.mode === "top");
     this.mode = mode;
+    if (relabel && this.data.lot) { this.buildStatic(); this.buildMarker(); }
+    // Straight down with a long lens: a flat map, with the 3D lot's look.
+    const fov = mode === "top" ? TOP_FOV : 45;
+    if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.controls.enabled = mode === "free";
     if (mode === "free") {
       this.controls.target.copy(this.cam.look);
@@ -313,10 +439,16 @@ export class LotScene {
       ...(features?.buildings || []),
       ...(lot.footprints || []).map((f) => ({ outer: f.points, holes: [] })),
     ];
+    // The building people walk to: a warm roof, easy to spot from above.
+    const door = lot.building;
+    const nearDoor = (outer) => door && (inside(door, outer) || outer.some((a, i) => segDist(door, a, outer[(i + 1) % outer.length]) < 2 / this.m));
+    let mainMarked = false;
     for (const poly of footprints) {
       const geo = extrude(poly, BUILDING_HEIGHT, this.m);
       if (!geo) continue;
-      g.add(new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: t.roof }), new THREE.MeshLambertMaterial({ color: t.building })]));
+      const isMain = !mainMarked && nearDoor(poly.outer);
+      if (isMain) mainMarked = true;
+      g.add(new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: isMain ? t.mainRoof : t.roof }), new THREE.MeshLambertMaterial({ color: t.building })]));
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: t.buildingEdge, transparent: true, opacity: 0.6 }));
       g.add(edges);
     }
@@ -356,14 +488,14 @@ export class LotScene {
       const known = a.total - a.unknown;
       const text = known ? `${a.name}  ${a.open} free / ${a.total}` : `${a.name}  no camera reading`;
       const bg = !known ? "#475569" : a.open === 0 ? "#dc2626" : a.open / known < 0.1 ? "#ea580c" : a.open / known < 0.3 ? "#d97706" : "#16a34a";
-      this.addPin({ x: a.x * (lot.calibration?.aspect || 1), y: a.y }, text, { bg, fg: "#fff", height: 6 });
+      this.addPin({ x: a.x * (lot.calibration?.aspect || 1), y: a.y }, text, { bg, fg: "#fff", height: 6, priority: 60 });
     }
 
     // Entrance and buildings (destinations).
-    if (lot.entrance) this.addPin(lot.entrance, "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3 });
+    if (lot.entrance) this.addPin(lot.entrance, "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3, priority: 70 });
     for (const bld of this.embedded ? [] : lot.buildings || []) {
       const dest = this.data.destinationId ? bld.id === this.data.destinationId : bld === lot.buildings[0];
-      this.addPin(bld, bld.name.toUpperCase(), { bg: dest ? "#f59e0b" : "#78716c", fg: dest ? "#1c1917" : "#fff", height: footprints.some((f) => inside(bld, f.outer)) ? BUILDING_HEIGHT + 3 : 4 });
+      this.addPin(bld, bld.name.toUpperCase(), { bg: dest ? "#f59e0b" : "#78716c", fg: dest ? "#1c1917" : "#fff", height: footprints.some((f) => inside(bld, f.outer)) ? BUILDING_HEIGHT + 3 : 4, priority: dest ? 90 : 40 });
     }
   }
 
@@ -373,7 +505,7 @@ export class LotScene {
     if (this.data.lot) this.buildStatic();
   }
 
-  addPin(p, text, { bg, fg, height }) {
+  addPin(p, text, { bg, fg, height, priority = 50 }) {
     const base = this.W(p);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, height, 6), new THREE.MeshBasicMaterial({ color: bg }));
     pole.position.set(base.x, height / 2, base.z);
@@ -382,7 +514,8 @@ export class LotScene {
     dot.position.set(base.x, 0.06, base.z);
     const label = makeLabel(text, { bg, fg });
     label.sprite.position.set(base.x, height + 0.9, base.z);
-    label.sprite.scale.set(label.aspect * LABEL * this.labelK, LABEL * this.labelK, 1);
+    label.sprite.userData.priority = priority; // the 2D map hides lower ones that collide
+    label.sprite.scale.set(label.aspect * LABEL * this.labelSize(), LABEL * this.labelSize(), 1);
     this.groups.labels.add(pole, dot, label.sprite);
   }
 
@@ -468,8 +601,9 @@ export class LotScene {
     tip.rotation.x = Math.PI;
     tip.position.y = 0.45;
     const label = makeLabel(target.label, { bg: "#22c55e", fg: "#052e16", bold: true });
+    label.sprite.userData.priority = 100; // your space: always shown
     label.sprite.position.y = 2.2;
-    label.sprite.scale.set(label.aspect * LABEL * 1.25 * this.labelK, LABEL * 1.25 * this.labelK, 1);
+    label.sprite.scale.set(label.aspect * LABEL * 1.25 * this.labelSize(), LABEL * 1.25 * this.labelSize(), 1);
     pin.add(head, tip, label.sprite);
     pin.position.set(c.x, 1.6, c.z);
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.15, 40), new THREE.MeshBasicMaterial({ color: t.target, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
@@ -507,12 +641,15 @@ export class LotScene {
   }
 
   // ------------------------------------------------------------- cameras
-  lotBox() {
+  lotBox(withBuildings = false) {
     const { lot, rect } = this.data;
     // A whole complex: frame the whole satellite picture.
     if (lot.campus && rect) return { minX: rect.x * this.m, maxX: (rect.x + rect.w) * this.m, minZ: rect.y * this.m, maxZ: (rect.y + rect.h) * this.m };
     const pts = lot.stalls.length ? lot.stalls.flatMap((s) => s.poly) : [{ x: lot.bounds.x, y: lot.bounds.y }, { x: lot.bounds.x + lot.bounds.w, y: lot.bounds.y + lot.bounds.h }];
     if (lot.entrance) pts.push(lot.entrance);
+    // The lot's own buildings; the map's buildings around it (osm-…) are
+    // there to zoom out to, not part of "the whole lot".
+    if (withBuildings) for (const f of lot.footprints || []) if (!String(f.id || "").startsWith("osm-")) pts.push(...f.points);
     const xs = pts.map((p) => p.x * this.m), zs = pts.map((p) => p.y * this.m);
     return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
   }
@@ -527,7 +664,8 @@ export class LotScene {
 
   fitBird(snap = false) {
     if (!this.data.lot) return;
-    const v = this.birdView();
+    if (this.mode === "top") this.top = null; // a new lot: show all of it
+    const v = this.mode === "top" ? this.topView() : this.birdView();
     if (snap) { this.cam.pos.copy(v.pos); this.cam.look.copy(v.look); this.camera.position.copy(v.pos); this.camera.lookAt(v.look); }
     if (this.mode === "free") { this.controls.target.copy(v.look); this.camera.position.copy(v.pos); }
   }
@@ -631,12 +769,30 @@ export class LotScene {
     if (this.mode === "free") {
       this.controls.update();
     } else {
-      const want = this.mode === "driver" && egoPose ? this.driverView(egoPose, remaining) : this.birdView();
-      const kc = 1 - Math.exp(-dt * (this.mode === "driver" ? 3 : 2.2));
+      const want = this.mode === "top" ? this.topView() : this.mode === "driver" && egoPose ? this.driverView(egoPose, remaining) : this.birdView();
+      // The 2D view follows the fingers closely.
+      const kc = 1 - Math.exp(-dt * (this.mode === "top" ? 18 : this.mode === "driver" ? 3 : 2.2));
       this.cam.pos.lerp(want.pos, kc);
       this.cam.look.lerp(want.look, kc);
       this.camera.position.copy(this.cam.pos);
       this.camera.lookAt(this.cam.look);
+    }
+    this.declutter();
+    // The 2D view looks from high up: no haze between it and the lot.
+    const fog = this.scene.fog;
+    if (fog) {
+      const top = this.mode === "top";
+      const h = this.camera.position.y;
+      fog.near = top ? h * 1.5 : 250;
+      fog.far = top ? h * 4 : 900;
+    }
+    // Depth precision: from high up, the flat layers (ground, lot, paint)
+    // would flicker into each other unless the near plane comes up too.
+    {
+      const top = this.mode === "top";
+      const h = this.camera.position.y;
+      const near = top ? Math.max(0.5, h * 0.5) : 0.5, far = top ? Math.max(4000, h * 2) : 4000;
+      if (this.camera.near !== near || this.camera.far !== far) { this.camera.near = near; this.camera.far = far; this.camera.updateProjectionMatrix(); }
     }
     this.renderer.render(this.scene, this.camera);
   }
@@ -852,4 +1008,10 @@ function carGeometries() {
     dark: mergeGeometries([strip(glass), ...tyres.map(strip)]),
   };
   return carCache;
+}
+
+function segDist(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L));
+  return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
 }

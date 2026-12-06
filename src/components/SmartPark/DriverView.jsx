@@ -39,6 +39,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [accessible, setAccessible] = useState(false);
   const [driverId, setDriverId] = useState(null);
   const [progress, setProgress] = useState(0);
+  const [resetKey, setResetKey] = useState(0); // "show the whole lot" in the 2D view
   useEffect(() => savePref("smartpark.guide.dim", dim), [dim]);
   useEffect(() => savePref("smartpark.guide.view", view), [view]);
   useEffect(() => savePref("smartpark.guide.theme", theme), [theme]);
@@ -52,7 +53,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const allSteps = wk ? [...steps, { kind: "walk", text: `Walk ${walkTime(wk.seconds)} (${wk.meters} m) to ${g.navLot.destination?.name || "the building"}${via}` }] : steps;
   // Progress along the route: the preview car's, or zero (the route is
   // re-planned from your live position).
-  const previewing = !g.driver && dim === "3d";
+  const previewing = !g.driver && can3d; // the 2D view is the same scene, from above
   const done = previewing ? progress : 0;
   const next = nextManeuver(g.maneuvers, done);
   const remaining = Math.max(0, g.summary.meters - done);
@@ -74,13 +75,13 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
     else rootRef.current?.requestFullscreen?.().catch(() => {});
   };
 
-  const light = theme === "light" && dim === "3d";
+  const light = theme === "light" && can3d;
   const src = SOURCE[source] || SOURCE.simulated;
   const ManeuverIcon = next ? MANEUVER_ICON[next.kind] || ArrowUp : ArrowUp;
   const scale = lot.scaleSource === "measured" ? "" : " (estimated)";
 
   return (
-    <div ref={rootRef} className={`flex h-full flex-col bg-[#070b0e] text-slate-100 ${embedded ? "" : "min-h-[calc(100vh-57px)]"}`}>
+    <div ref={rootRef} className={`flex flex-col bg-[#070b0e] text-slate-100 ${embedded ? "min-h-full" : "h-full min-h-[calc(100vh-57px)]"}`}>
       {/* header strip */}
       <header className="flex flex-wrap items-center gap-3 border-b border-white/5 px-4 py-3 sm:px-5">
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-500 text-sm font-black text-emerald-950">P</span>
@@ -102,11 +103,12 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
       <div className="flex flex-1 flex-col gap-4 p-3 sm:p-4 lg:flex-row lg:p-5">
         {/* map: first on phones */}
         <section className={`relative order-first h-[68vh] w-full overflow-hidden rounded-2xl ring-1 lg:order-last lg:h-auto lg:min-h-[60vh] lg:flex-1 ${light ? "bg-[#e8edf2] ring-black/10" : "bg-[#0a0f14] ring-white/5"}`}>
-          {dim === "3d" ? (
-            <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading 3D view…</div>}>
+          {can3d ? (
+            // 3D and 2D: one scene; 2D looks straight down and moves by hand.
+            <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
               <Guide3D
                 lot={lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={view} onProgress={setProgress}
+                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={setProgress} resetKey={resetKey}
               />
             </Suspense>
           ) : (
@@ -144,14 +146,18 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
 
           {/* view controls */}
           <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-1.5">
-            {dim === "3d" ? (
+            {can3d ? (
               <>
-                <Segmented
+                {dim === "3d" ? <Segmented
                   dark={!light}
                   value={view}
                   onChange={setView}
                   options={[["driver", <><Navigation className="h-3.5 w-3.5" /><span className="hidden sm:inline">Driver</span></>], ["bird", <><Eye className="h-3.5 w-3.5" /><span className="hidden sm:inline">Bird's-eye</span></>], ["free", <><Move3d className="h-3.5 w-3.5" /><span className="hidden sm:inline">Free</span></>]]}
-                />
+                /> : (
+                  <button onClick={() => setResetKey((k) => k + 1)} className={`flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs ring-1 backdrop-blur ${light ? "bg-white/80 text-slate-700 ring-black/10" : "bg-black/50 text-slate-200 ring-white/10"}`} title="Show the whole lot">
+                    <Expand className="h-3.5 w-3.5" /> Whole lot
+                  </button>
+                )}
                 <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={`rounded-lg p-2 ring-1 backdrop-blur ${light ? "bg-white/80 text-slate-700 ring-black/10" : "bg-black/50 text-slate-200 ring-white/10"}`} title={theme === "dark" ? "Light mode" : "Dark mode"}>
                   {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 </button>

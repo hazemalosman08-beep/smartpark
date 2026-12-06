@@ -5,7 +5,7 @@ import { demoFeed, feedOccupancy, feedStatuses, placeKey, stepDemoFeed } from "@
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
-import { placementFor, pointToPolygon, toCampus } from "@/lib/feedPlacement";
+import { buildingsAround, placementFor, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
@@ -562,6 +562,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     }
     return out;
   }, [osm, placeFeeds, feedOcc]);
+
+  // Inside a lot: the real buildings around it (from the map) in its guide.
+  const insideBuildings = useMemo(() => {
+    const ll = insideFeed && liveLots.find((l) => l.feedId === insideFeed.id);
+    return ll ? buildingsAround(osm?.buildings, ll.spaces, ll.placement) : null;
+  }, [insideFeed?.id, liveLots, osm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The trip into a live lot: the free space closest to the building, and
   // the walk from that space.
@@ -1625,7 +1631,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <FeedGuide key={l.feedId} engine={engine} feed={l.feed} lot={l.plan} statuses={l.statuses} placement={l.placement}
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
-        {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} onBack={() => setInsideId(null)} />}
+        {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings} onBack={() => setInsideId(null)} />}
         <p style={useSheet ? { bottom: `calc(${PEEK} + 6px)` } : undefined} className="absolute bottom-2 right-3 max-w-[90%] rounded bg-black/40 px-1.5 text-right text-[10px] sm:text-[11px] text-neutral-300 lg:bg-transparent lg:px-0 lg:text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
           <span className="ml-2 text-neutral-500" title="App version">v {(() => { const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"; return useSheet ? v.split(" ")[0] : v; })()}</span>

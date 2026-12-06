@@ -87,6 +87,31 @@ export function toCampus(p, pl) {
   return { x: pl.cx + (x * c - y * s), y: pl.cy + (x * s + y * c) };
 }
 
+/** The inverse of toCampus: a campus point (metres) in the plan's units. */
+export function fromCampus(p, pl) {
+  const dx = p.x - pl.cx, dy = p.y - pl.cy;
+  const c = Math.cos(pl.angle), s = Math.sin(pl.angle);
+  let x = dx * c + dy * s;
+  const y = -dx * s + dy * c;
+  if (pl.flip) x = -x;
+  return { x: x / (pl.sx ?? pl.scale) + pl.pcx, y: y / (pl.sy ?? pl.scale) + pl.pcy };
+}
+
+/**
+ * The campus buildings around a placed lot, in the lot plan's units, for the
+ * lot's own guide: [{ id, name, points }]. Buildings within `reach` metres of
+ * the lot's spaces.
+ */
+export function buildingsAround(buildings, spacesOnCampus, pl, reach = 60) {
+  const pts = spacesOnCampus.flatMap((s) => s.poly);
+  if (!pts.length) return [];
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const box = { x0: Math.min(...xs) - reach, x1: Math.max(...xs) + reach, y0: Math.min(...ys) - reach, y1: Math.max(...ys) + reach };
+  return (buildings || [])
+    .filter((b) => !b.part && b.outer?.length >= 3 && b.outer.some((p) => p.x >= box.x0 && p.x <= box.x1 && p.y >= box.y0 && p.y <= box.y1))
+    .map((b) => ({ id: `osm-${b.id}`, name: b.name || "", points: b.outer.map((p) => fromCampus(p, pl)) }));
+}
+
 /** Distance from a point to a polygon (0 inside), and the closest point on it. */
 export function pointToPolygon(p, poly) {
   let inside = false;
@@ -104,4 +129,32 @@ export function pointToPolygon(p, poly) {
     if (d < best.d) best = { d, at: q };
   }
   return inside ? { d: 0, at: best.at } : best;
+}
+
+const centreOfPts = (pts) => ({ x: pts.reduce((t, p) => t + p.x, 0) / pts.length, y: pts.reduce((t, p) => t + p.y, 0) / pts.length });
+function insidePoly(p, poly) {
+  let r = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) r = !r;
+  }
+  return r;
+}
+const nearPoly = (p, poly, d) => insidePoly(p, poly) || poly.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < d);
+
+/**
+ * A lot plan with the real buildings around it ([{ id, name, points }] in
+ * plan units): their outlines replace hand-drawn ones in the same place, and
+ * named ones become places to walk to (unless a door of that name is there).
+ */
+export function withSurroundings(lot, surroundings) {
+  if (!surroundings?.length) return lot;
+  const real = surroundings.filter((b) => b.points.length >= 3);
+  const own = lot.footprints.filter((f) => !real.some((b) => insidePoly(centreOfPts(f.points), b.points) || insidePoly(centreOfPts(b.points), f.points)));
+  const unit = 1 / (lot.metersPerUnit || 1);
+  // Named map buildings become places to walk to (not where a door already is).
+  const named = real.filter((b) => b.name && !lot.buildings.some((d) => nearPoly(d, b.points, 8 * unit) && d.name.toLowerCase() === b.name.toLowerCase()));
+  const extra = named.filter((b) => !lot.buildings.some((d) => insidePoly(d, b.points)))
+    .map((b) => ({ id: b.id, name: b.name, ...centreOfPts(b.points) }));
+  return { ...lot, footprints: [...own, ...real.map((b) => ({ id: b.id, points: b.points }))], buildings: [...lot.buildings, ...extra] };
 }

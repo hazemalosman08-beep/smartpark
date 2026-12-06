@@ -14,7 +14,7 @@ const paintFor = (id) => {
  * a tracked car holds it) plus every tracked car that is not in a space,
  * gliding between tracker positions. Nothing moves unless the tracker says so.
  */
-export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], guidance, destinationId, theme = "dark", mode = "bird", onProgress }) {
+export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0 }) {
   const canvasRef = useRef(null);
   const engine = useRef(null);
   const progressRef = useRef(onProgress);
@@ -38,6 +38,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
   useEffect(() => { engine.current?.setLot({ lot, features, sceneImages, rect }); }, [lot, features, sceneImages, rect]);
   useEffect(() => { engine.current?.setStatuses(statuses); }, [statuses]);
   useEffect(() => { engine.current?.setMode(mode); }, [mode]);
+  useEffect(() => { if (resetKey) engine.current?.resetView(); }, [resetKey]);
 
   const driverId = guidance?.driver?.vehicle_id || null;
   useEffect(() => {
@@ -80,5 +81,8 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
     engine.current?.setEgo({ x: driver.ground.x, y: driver.ground.y, heading });
   }, [driver, route]);
 
-  return <canvas ref={canvasRef} className="block h-full w-full touch-none" aria-label="3D parking lot with your route" />;
+  // The 2D and free views take the fingers; the others let the page scroll.
+  const interactive = mode === "top" || mode === "free";
+  return <canvas ref={canvasRef} className="block h-full w-full" style={{ touchAction: interactive ? "none" : "pan-y" }}
+    aria-label={mode === "top" ? "Map of the parking lot with your route: drag to move, pinch or scroll to zoom, double-tap to see it all" : "3D parking lot with your route"} />;
 }
