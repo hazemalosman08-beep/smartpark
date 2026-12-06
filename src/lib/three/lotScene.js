@@ -401,8 +401,10 @@ export class LotScene {
       plane.rotation.x = -Math.PI / 2;
       plane.position.set(cx, 0, cz);
       g.add(plane);
-    } else {
-      // No picture: the mapped area as plain pavement.
+    } else if (!this.embedded) {
+      // No picture: the mapped area as plain pavement. (On the campus map
+      // the map's own lots are the pavement: a plan's whole area, empty
+      // ground round its buildings included, would cover the real map.)
       const lb = lot.bounds;
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(lb.w * this.m, lb.h * this.m), new THREE.MeshBasicMaterial({ color: new THREE.Color(t.ground).offsetHSL(0, 0, this.themeName === "dark" ? 0.04 : 0.06) }));
       plane.rotation.x = -Math.PI / 2;

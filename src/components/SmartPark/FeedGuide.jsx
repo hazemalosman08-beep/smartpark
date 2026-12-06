@@ -53,7 +53,7 @@ export default function FeedGuide({ engine, feed, lot, statuses, placement, targ
   const route = useMemo(() => (target && lot.entrance ? routeToStall(lot, graph, target) : []), [lot, graph, target]);
 
   useEffect(() => {
-    engine.current?.setLiveGuide(feed.id, { lotId: feed.lotId, lot, features, sceneImages, rect, statuses, cars, placement, route, target });
+    engine.current?.setLiveGuide(feed.id, { lotId: feed.lotId, keepLot: Boolean(feed.handBuilt), lot, features, sceneImages, rect, statuses, cars, placement, route, target });
   }, [engine, feed.id, lot, features, sceneImages, rect, statuses, cars, placement, route, target]);
   useEffect(() => () => engine.current?.setLiveGuide(feed.id, null), [engine, feed.id]);
   return null;

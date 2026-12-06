@@ -777,7 +777,8 @@ export class CampusScene {
       gd = { scene, holder, scaler, key: "" };
       this.guides.set(id, gd);
     }
-    if (gd.lotId !== g.lotId) { gd.lotId = g.lotId; this.hideLotsUnderGuides(); }
+    // Built by hand: drawn on the real lots, which stay visible under it.
+    if (gd.lotId !== g.lotId || gd.keepLot !== Boolean(g.keepLot)) { gd.lotId = g.lotId; gd.keepLot = Boolean(g.keepLot); this.hideLotsUnderGuides(); }
     const sc = gd.scene;
     const lotKey = [g.lot, g.features, g.sceneImages, g.rect];
     if (!gd.lotKey || lotKey.some((v, i) => v !== gd.lotKey[i])) { gd.lotKey = lotKey; sc.setLot({ lot: g.lot, features: g.features, sceneImages: g.sceneImages, rect: g.rect }); }
@@ -795,7 +796,7 @@ export class CampusScene {
 
   // A lot drawn by its live guide: the plain lot surface under it is hidden.
   hideLotsUnderGuides() {
-    const under = new Set([...this.guides.values()].map((gd) => gd.lotId));
+    const under = new Set([...this.guides.values()].filter((gd) => !gd.keepLot).map((gd) => gd.lotId));
     for (const [id, mesh] of this.lotMesh || []) if (!mesh.userData.cap) mesh.visible = !under.has(id);
   }
 
