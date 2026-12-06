@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { canEdit, fetchSharedLots } from "@/lib/sharedLots";
 import { demoFeed, feedOccupancy, feedStatuses, placeKey, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
-import { buildingsAround, placementFor, pointToPolygon, toCampus } from "@/lib/feedPlacement";
+import { autoPlaceHand, autoToPlacement, buildingsAround, handMetresPerUnit, placementFor, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
@@ -264,7 +264,7 @@ const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000));
 let visitOsm = null;
 
 export default function CampusView({ mode = "user", feeds = [], activeFeedId = null, onAddFeed, onOpenFeed, onRemoveFeed,
-  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onAerialDone, onSkipAerial, onBuildLot }) {
+  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onAerialDone, onSkipAerial, onBuildLot, onPlaceLoaded }) {
   const staff = mode === "staff";
   const [aerial, setAerial] = useState(null); // step 1 of a feed: { blob, calibration, geo }
   const canvasRef = useRef(null);
@@ -469,6 +469,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [clock, setClock] = useState(Date.now());
   useEffect(() => { const id = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(id); }, []);
   const key = osm ? placeKey(osm) : "";
+  // The place open on the map, for the Lot plan screen (to show a lot built there on this map).
+  useEffect(() => { if (osm) onPlaceLoaded?.(osm); }, [osm]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A lot plan belongs here when it was saved for this place or covers one of its map lots.
+  const mapLotIds = useMemo(() => (osm?.parking || []).map((p) => String(p.id)), [osm]);
+  const lotSet = useMemo(() => new Set(mapLotIds), [mapLotIds]);
+  const ofPlace = useCallback((f) => f.place === key || lotSet.has(String(f.lotId)) || (f.lotIds || []).some((id) => lotSet.has(String(id))), [key, lotSet]);
   // TEST FEED: a pretend camera on a random Wayne State lot (testing only).
   const [testFeed, setTestFeed] = useState(null);
   useEffect(() => { setTestFeed(makeTestFeed(osm)); }, [osm?.name, osm?.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -484,17 +490,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     setShared([]);
     if (!key) return undefined;
     let dead = false;
-    const load = () => fetchSharedLots(key).then((l) => { if (!dead) setShared(l); }).catch(() => {});
+    const load = () => fetchSharedLots(key, mapLotIds).then((l) => { if (!dead) setShared(l); }).catch(() => {});
     load();
     const id = setInterval(load, 120000);
     return () => { dead = true; clearInterval(id); };
-  }, [key]);
+  }, [key, mapLotIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   const allFeeds = useMemo(() => [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))], [feeds, shared]);
   // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
-  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && f.place === key).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
+  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
   useEffect(() => {
-    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && f.place === key);
+    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && ofPlace(f));
     // Lots already running keep their cars; new or rebuilt lots get new ones.
     setDemos((prev) => new Map(hand.map((f) => { const d = prev.get(f.id); return [f.id, d && d.statuses.size === (f.calibration?.stalls?.length || 0) ? d : demoFeed(f)]; })));
     if (!hand.length) return undefined;
@@ -502,7 +508,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return () => clearInterval(id);
   }, [handIds]); // eslint-disable-line react-hooks/exhaustive-deps
   // A demo keeps its cars; the lot's plan and placement come from the latest copy.
-  const placeFeeds = useMemo(() => [...allFeeds.filter((f) => f.place === key).map((f) => { const d = demos.get(f.id); return d ? { ...f, demo: true, statuses: d.statuses, reading: d.reading } : f; }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, testFeed, demos]);
+  const placeFeeds = useMemo(() => [...allFeeds.filter(ofPlace).map((f) => { const d = demos.get(f.id); return d ? { ...f, demo: true, statuses: d.statuses, reading: d.reading } : f; }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos]);
   const feedOcc = useMemo(() => {
     const m = feedOccupancy(placeFeeds, key, clock);
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
@@ -536,7 +542,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const out = [];
     for (const f of placeFeeds) {
       const lot = osm.parking.find((p) => p.id === f.lotId);
-      if (!lot || !f.calibration || !f.reading?.spaces?.length) continue;
+      const hand = f.handBuilt && handMetresPerUnit(f.calibration);
+      if ((!lot && !hand) || !f.calibration || !f.reading?.spaces?.length) continue;
       let plan = plans.current.get(f.id);
       if (!plan || plan.cal !== f.calibration) { plan = { cal: f.calibration, lot: deriveLot(normalizeCalibration(f.calibration)) }; plans.current.set(f.id, plan); }
       const stalls = plan.lot.stalls;
@@ -545,10 +552,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const fill = f.aerial ? (L.rectified ? { w: L.width, h: L.height } : { w: 100 * (normalizeCalibration(f.calibration).aspect || 1.5), h: 100 }) : null;
       // Fetched online: placed by its real corners on the map.
       const geoBox = f.geo ? toLocalBox(osm.bounds, f.geo) : null;
-      const pl = geoBox && fill
+      // Built by hand: at its real size where it fits the map (found once, then saved with the lot).
+      // (Lots saved before this: found here. auto null: it did not fit, so stretched over its lot.)
+      if (hand && f.auto === undefined && !plan.found) { const r = autoPlaceHand(L, hand, osm.parking, osm.buildings); plan.found = { r: r && r.fit >= 0.5 ? r : null }; }
+      const handPl = hand && (f.auto ? autoToPlacement(f.auto, osm.bounds, f.placement || {}) : plan.found?.r && autoToPlacement(placementToAuto(plan.found.r.placement, osm.bounds), osm.bounds, f.placement || {}));
+      if (!lot && !handPl) continue;
+      const pl = handPl || (geoBox && fill
         ? { pcx: fill.w / 2, pcy: fill.h / 2, cx: (geoBox.minX + geoBox.maxX) / 2 + (f.placement?.dx || 0), cy: (geoBox.minY + geoBox.maxY) / 2 + (f.placement?.dy || 0), angle: 0, flip: false,
           sx: (geoBox.maxX - geoBox.minX) / fill.w, sy: (geoBox.maxY - geoBox.minY) / fill.h, scale: Math.sqrt(((geoBox.maxX - geoBox.minX) / fill.w) * ((geoBox.maxY - geoBox.minY) / fill.h)) }
-        : placementFor(stalls, lot.outer, f.placement || {}, { fill });
+        : placementFor(stalls, lot.outer, f.placement || {}, { fill }));
       const stale = feedOcc.get(f.lotId)?.stale;
       const statuses = feedStatuses(f);
       out.push({

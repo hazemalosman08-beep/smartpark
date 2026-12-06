@@ -158,3 +158,166 @@ export function withSurroundings(lot, surroundings) {
     .map((b) => ({ id: b.id, name: b.name, ...centreOfPts(b.points) }));
   return { ...lot, footprints: [...own, ...real.map((b) => ({ id: b.id, points: b.points }))], buildings: [...lot.buildings, ...extra] };
 }
+
+// ---------------------------------------------------------------------------
+// A lot built by hand, placed on the real map by itself: at its real size
+// (the builder works in metres), turned and moved until its spaces sit on
+// the map's parking areas and its buildings on the map's buildings.
+
+const bboxOf = (poly) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of poly) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  return { x0, y0, x1, y1 };
+};
+const inBox = (p, b) => p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1;
+
+/**
+ * planLot: deriveLot() of the hand-built plan; mpu: metres per plan unit;
+ * parking / buildings: the map's (local metres, with outer).
+ * Returns { placement (rigid, real size), lotId, lotIds, fit (share of
+ * spaces on the map's parking), buildingFit (how well the drawn buildings
+ * match the map's, both ways, 0..1; null when none are drawn) } or null when nothing
+ * fits. A big lot elsewhere can hold any plan, so a place only counts as
+ * this lot's when the buildings agree too (see fitsPlace).
+ */
+export function autoPlaceHand(planLot, mpu, parking, buildings = []) {
+  const stalls = planLot?.stalls || [];
+  if (!stalls.length || !(mpu > 0) || !parking?.length) return null;
+  const pts = stalls.map((s) => centreOfPts(s.poly));
+  const pc = centreOfPts(pts);
+  const lots = parking.filter((p) => p.outer?.length >= 3).map((p) => ({ id: p.id, poly: p.outer, box: bboxOf(p.outer) }));
+  // Points over a building (a 6 x 6 grid inside it), to see how
+  // much of it lands on a real building of the map.
+  const grid = (poly, n = 6) => {
+    const b = bboxOf(poly), out = [];
+    for (let i = 0; i < n; i += 1) for (let j = 0; j < n; j += 1) {
+      const q = { x: b.x0 + ((i + 0.5) / n) * (b.x1 - b.x0), y: b.y0 + ((j + 0.5) / n) * (b.y1 - b.y0) };
+      if (insidePoly(q, poly)) out.push(q);
+    }
+    return out.length ? out : [centreOfPts(poly)];
+  };
+  const blds = (buildings || []).filter((b) => !b.part && b.outer?.length >= 3).map((b) => ({ poly: b.outer, box: bboxOf(b.outer), grid: grid(b.outer) }));
+  const footPolys = (planLot.footprints || []).map((f) => f.points);
+  const feet = footPolys.map((f) => grid(f));
+  const hit = (p, list) => list.find((l) => inBox(p, l.box) && insidePoly(p, l.poly));
+  const place = (t, p) => {
+    let x = (p.x - pc.x) * mpu;
+    const y = (p.y - pc.y) * mpu;
+    if (t.flip) x = -x;
+    const c = Math.cos(t.angle), s = Math.sin(t.angle);
+    return { x: t.cx + x * c - y * s, y: t.cy + x * s + y * c };
+  };
+  // How far inside its lot a space is (up to 8 m): among fits that are
+  // equally good, the one centred in the mapped lots wins.
+  const depth = (q, poly) => {
+    let d = Infinity;
+    for (let i = 0; i < poly.length; i += 1) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1;
+      const u = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / L));
+      d = Math.min(d, Math.hypot(q.x - a.x - u * dx, q.y - a.y - u * dy));
+    }
+    return Math.min(d, 8);
+  };
+  // Both ways: each drawn building over a real one, and that real one
+  // mostly under the drawn one (same size and shape, not just any roof).
+  const match = (t) => {
+    if (!feet.length) return null;
+    let sum = 0;
+    footPolys.forEach((poly, i) => {
+      const under = new Map();
+      for (const p of feet[i]) { const b = hit(place(t, p), blds); if (b) under.set(b, (under.get(b) || 0) + 1); }
+      const [b, n] = [...under.entries()].sort((x, y) => y[1] - x[1])[0] || [];
+      if (!b) return;
+      const onCampus = poly.map((p) => place(t, p));
+      const back = b.grid.filter((q) => insidePoly(q, onCampus)).length / b.grid.length;
+      sum += Math.min(n / feet[i].length, back);
+    });
+    return sum / feet.length;
+  };
+  // Share of the drawn buildings over the map's buildings (0..1; null when none drawn).
+  const cover = (t) => (feet.length ? feet.reduce((sum, g) => sum + g.filter((p) => hit(place(t, p), blds)).length / g.length, 0) / feet.length : 0);
+  const score = (t) => {
+    let on = 0, bad = 0, fb = 0, deep = 0;
+    for (const p of pts) {
+      const q = place(t, p), l = hit(q, lots);
+      if (l) { on += 1; deep += depth(q, l.poly); } else if (hit(q, blds)) bad += 1;
+    }
+    fb = cover(t);
+    return on / pts.length - (1.5 * bad) / pts.length + 0.5 * fb + (0.05 * deep) / (8 * pts.length);
+  };
+  // Starts: every map lot, its sides in each of the 4 directions, mirrored
+  // or not, with the plan's centre (or one of its quarters) on the lot.
+  const span = Math.max(...pts.map((p) => Math.hypot(p.x - pc.x, p.y - pc.y))) * mpu;
+  const quarters = [pc, ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => {
+    const q = pts.filter((p) => (p.x - pc.x) * a >= 0 && (p.y - pc.y) * b >= 0);
+    return q.length ? centreOfPts(q) : pc;
+  })];
+  const starts = [];
+  for (const L of lots.slice(0, 60)) {
+    const r = orientedRect(L.poly);
+    for (let k = 0; k < 4; k += 1) for (const flip of [false, true]) {
+      const angle = r.angle + (k * Math.PI) / 2;
+      for (const a of quarters) {
+        const off = place({ cx: 0, cy: 0, angle, flip }, a);
+        const t = { cx: r.cx - off.x, cy: r.cy - off.y, angle, flip };
+        starts.push({ t, s: score(t) });
+      }
+    }
+  }
+  starts.sort((a, b) => b.s - a.s);
+  let best = null;
+  for (const st of starts.slice(0, 8)) {
+    let { t, s } = st;
+    for (const step of [Math.max(4, span / 8), 4, 2, 1, 0.5]) {
+      for (let moved = true, n = 0; moved && n < 40; n += 1) {
+        moved = false;
+        const da = step / Math.max(20, span);
+        for (const [dx, dy, dr] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [1, 1, 0], [1, -1, 0], [-1, 1, 0], [-1, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+          const u = { ...t, cx: t.cx + dx * step, cy: t.cy + dy * step, angle: t.angle + dr * da };
+          const v = score(u);
+          if (v > s + 1e-7) { t = u; s = v; moved = true; }
+        }
+      }
+    }
+    const m = match(t);
+    if (!best || s + 0.5 * (m ?? 0) > best.s + 0.5 * (best.m ?? 0)) best = { t, s, m };
+  }
+  if (!best) return null;
+  const count = new Map();
+  let on = 0;
+  for (const p of pts) { const l = hit(place(best.t, p), lots); if (l) { on += 1; count.set(l.id, (count.get(l.id) || 0) + 1); } }
+  if (!on) return null;
+  const lotIds = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  return {
+    placement: { pcx: pc.x, pcy: pc.y, cx: best.t.cx, cy: best.t.cy, angle: best.t.angle, flip: best.t.flip, scale: mpu, sx: mpu, sy: mpu },
+    lotId: lotIds[0], lotIds, fit: on / pts.length, buildingFit: best.m,
+  };
+}
+
+/** Metres per plan unit of a hand-built plan (the builder works in metres). */
+export function handMetresPerUnit(calibration) {
+  const H = calibration?.handBuilt?.frame?.H;
+  return H > 0 ? H / 100 : null;
+}
+
+/** A saved automatic placement ({ lat, lon, angle, flip, mpu, pcx, pcy }) on a map loaded for `bounds`, with staff adjustments. */
+export function autoToPlacement(auto, bounds, adjust = {}) {
+  const lat0 = (bounds.minlat + bounds.maxlat) / 2, lon0 = (bounds.minlon + bounds.maxlon) / 2;
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180), ky = 110540;
+  const k = (adjust.size || 1) * auto.mpu;
+  return {
+    pcx: auto.pcx, pcy: auto.pcy, cx: (auto.lon - lon0) * kx + (adjust.dx || 0), cy: -(auto.lat - lat0) * ky + (adjust.dy || 0),
+    angle: auto.angle + ((adjust.rot || 0) * Math.PI) / 2, flip: Boolean(auto.flip) !== Boolean(adjust.flip), scale: k, sx: k, sy: k,
+  };
+}
+
+/** A placement found on a map loaded for `bounds` -> the form saved with the lot (latitude/longitude, so any later map of the place agrees). */
+export function placementToAuto(pl, bounds) {
+  const lat0 = (bounds.minlat + bounds.maxlat) / 2, lon0 = (bounds.minlon + bounds.maxlon) / 2;
+  const kx = 111320 * Math.cos((lat0 * Math.PI) / 180), ky = 110540;
+  return { lat: lat0 - pl.cy / ky, lon: lon0 + pl.cx / kx, angle: pl.angle, flip: pl.flip, mpu: pl.sx, pcx: pl.pcx, pcy: pl.pcy };
+}
+
+/** A found placement is this place's lot: its spaces on the parking and (when buildings were drawn) its buildings on the map's buildings. */
+export const fitsPlace = (r) => Boolean(r) && r.fit >= 0.5 && (r.buildingFit === null || r.buildingFit >= 0.5);

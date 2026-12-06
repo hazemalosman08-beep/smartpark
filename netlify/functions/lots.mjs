@@ -2,7 +2,10 @@
 // (drivers' phones load them from here). Netlify Blobs, included in Netlify's
 // plans; no other service.
 //
-//   GET    /.netlify/functions/lots?place=<place key>       -> { lots: [...] }
+//   GET    /.netlify/functions/lots?place=<place key>&lots=<map lot ids, comma separated>
+//                                                           -> { lots: [...] }
+//          (a lot is found by its place or by any map lot it covers, so a
+//          place searched a little differently still finds it)
 //   PUT    /.netlify/functions/lots   { lot, token }         -> { ok, lot }
 //   DELETE /.netlify/functions/lots?place=..&id=..  (header x-lot-token)
 //
@@ -14,7 +17,8 @@ const MAX_BYTES = 400_000; // one lot plan (thousands of spaces fit)
 const MAX_LOTS_PER_PLACE = 300;
 const ID = /^feed-[a-z0-9-]{4,40}$/;
 const TOKEN = /^[A-Za-z0-9_-]{24,100}$/;
-const FIELDS = ["id", "place", "placeName", "lotId", "lotName", "calibration", "placement", "handBuilt", "aerial", "geo", "updatedAt", "createdAt"];
+const FIELDS = ["id", "place", "placeName", "lotId", "lotName", "calibration", "placement", "handBuilt", "aerial", "geo", "auto", "lotIds", "updatedAt", "createdAt"];
+const MAX_LOT_IDS = 150;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -25,6 +29,9 @@ async function sha256(text) {
 }
 // One folder per place: the key is a hash, so any place name is a safe key.
 const placeDir = async (place) => `p-${(await sha256(String(place))).slice(0, 32)}`;
+// And an index per map lot: l-<hash of lot id>/<lot plan id> -> where it is kept.
+const lotDir = async (lotId) => `l-${(await sha256(String(lotId))).slice(0, 32)}`;
+const idsOf = (lot) => [...new Set([lot?.lotId, ...(Array.isArray(lot?.lotIds) ? lot.lotIds : [])].filter((x) => x !== undefined && x !== null && x !== "").map(String))];
 
 /** Only what the guide needs, checked. Returns [lot, error]. */
 export function cleanLot(raw) {
@@ -37,6 +44,15 @@ export function cleanLot(raw) {
   const stalls = lot.calibration?.stalls;
   if (!Array.isArray(stalls) || !stalls.length || stalls.length > 3000) return [null, "bad plan"];
   for (const k of ["placeName", "lotName"]) if (lot[k] !== undefined) lot[k] = String(lot[k]).slice(0, 120);
+  if (lot.lotIds !== undefined) {
+    if (!Array.isArray(lot.lotIds) || lot.lotIds.length > 20 || lot.lotIds.some((x) => String(x).length > 80)) return [null, "bad lotIds"];
+    lot.lotIds = lot.lotIds.map(String);
+  }
+  if (lot.auto !== undefined && lot.auto !== null) {
+    const a = lot.auto;
+    if (typeof a !== "object" || !["lat", "lon", "angle", "mpu", "pcx", "pcy"].every((k) => Number.isFinite(a[k]))) return [null, "bad auto"];
+    lot.auto = { lat: a.lat, lon: a.lon, angle: a.angle, flip: Boolean(a.flip), mpu: a.mpu, pcx: a.pcx, pcy: a.pcy };
+  }
   lot.handBuilt = true;
   if (JSON.stringify(lot).length > MAX_BYTES) return [null, "lot too big"];
   return [lot, null];
@@ -47,10 +63,15 @@ export async function handle(req, store) {
   try {
     if (req.method === "GET") {
       const place = url.searchParams.get("place");
-      if (!place) return json({ error: "place needed" }, 400);
-      const { blobs } = await store.list({ prefix: `${await placeDir(place)}/` });
-      const lots = (await Promise.all(blobs.slice(0, MAX_LOTS_PER_PLACE).map((b) => store.get(b.key, { type: "json" }))))
-        .filter(Boolean).map((r) => r.lot);
+      const lotIds = (url.searchParams.get("lots") || "").split(",").filter(Boolean).slice(0, MAX_LOT_IDS);
+      if (!place && !lotIds.length) return json({ error: "place needed" }, 400);
+      const keys = new Set();
+      if (place) for (const b of (await store.list({ prefix: `${await placeDir(place)}/` })).blobs.slice(0, MAX_LOTS_PER_PLACE)) keys.add(b.key);
+      const index = await Promise.all(lotIds.map(async (l) => (await store.list({ prefix: `${await lotDir(l)}/` })).blobs.slice(0, 20)));
+      for (const b of await Promise.all(index.flat().map((x) => store.get(x.key, { type: "json" })))) if (b?.key) keys.add(b.key);
+      const seen = new Set();
+      const lots = (await Promise.all([...keys].map((k) => store.get(k, { type: "json" }))))
+        .filter(Boolean).map((r) => r.lot).filter((l) => !seen.has(l.id) && seen.add(l.id));
       return json({ lots });
     }
     if (req.method === "PUT") {
@@ -64,25 +85,38 @@ export async function handle(req, store) {
       const dir = await placeDir(lot.place);
       const key = `${dir}/${lot.id}`;
       const hash = await sha256(body.token);
-      const old = await store.get(key, { type: "json" });
-      if (old && old.tokenHash !== hash) return json({ error: "this lot was saved by another device" }, 403);
-      if (!old) {
+      // Who owns a lot plan is kept by its id (o/<id>), whatever place it is
+      // under now; older saves only had it with the lot.
+      const owner = await store.get(`o/${lot.id}`, { type: "json" });
+      const oldKey = owner?.key || key;
+      const old = await store.get(oldKey, { type: "json" });
+      const ownerHash = owner?.tokenHash || old?.tokenHash;
+      if (ownerHash && ownerHash !== hash) return json({ error: "this lot was saved by another device" }, 403);
+      if (!old || oldKey !== key) {
         const { blobs } = await store.list({ prefix: `${dir}/` });
         if (blobs.length >= MAX_LOTS_PER_PLACE) return json({ error: "too many lots at this place" }, 429);
       }
       lot.updatedAt = new Date().toISOString();
       await store.setJSON(key, { lot, tokenHash: hash });
+      await store.setJSON(`o/${lot.id}`, { key, tokenHash: hash });
+      // Moved to other map lots or another place: the old entries go.
+      if (old && oldKey !== key) await store.delete(oldKey);
+      for (const l of idsOf(old?.lot)) if (!idsOf(lot).includes(l)) await store.delete(`${await lotDir(l)}/${lot.id}`);
+      for (const l of idsOf(lot)) await store.setJSON(`${await lotDir(l)}/${lot.id}`, { key });
       return json({ ok: true, lot });
     }
     if (req.method === "DELETE") {
       const place = url.searchParams.get("place"), id = url.searchParams.get("id");
       const token = req.headers.get("x-lot-token") || "";
-      if (!place || !ID.test(id || "") || !TOKEN.test(token)) return json({ error: "bad request" }, 400);
-      const key = `${await placeDir(place)}/${id}`;
-      const old = await store.get(key, { type: "json" });
-      if (!old) return json({ ok: true });
-      if (old.tokenHash !== (await sha256(token))) return json({ error: "this lot was saved by another device" }, 403);
-      await store.delete(key);
+      if (!ID.test(id || "") || !TOKEN.test(token)) return json({ error: "bad request" }, 400);
+      const owner = await store.get(`o/${id}`, { type: "json" });
+      const key = owner?.key || (place ? `${await placeDir(place)}/${id}` : null);
+      const old = key ? await store.get(key, { type: "json" }) : null;
+      if (!old && !owner) return json({ ok: true });
+      if ((owner?.tokenHash || old?.tokenHash) !== (await sha256(token))) return json({ error: "this lot was saved by another device" }, 403);
+      if (key) await store.delete(key);
+      await store.delete(`o/${id}`);
+      for (const l of idsOf(old?.lot)) await store.delete(`${await lotDir(l)}/${id}`);
       return json({ ok: true });
     }
     return json({ error: "method not allowed" }, 405);

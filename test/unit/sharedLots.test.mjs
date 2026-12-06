@@ -49,3 +49,24 @@ test("bad lots are refused", async () => {
   assert.equal((await put(s, { lot: lot(), token: "short" })).status, 400);
   assert.equal(s.m.size, 0);
 });
+
+test("a lot is found by the map lots it covers, even when the place is searched differently", async () => {
+  const s = memStore();
+  await put(s, { lot: lot({ lotId: "way/1", lotIds: ["way/1", "way/2"] }), token: TOK });
+  const byLots = async (place, ids) => (await (await handle(new Request(`${U}?place=${encodeURIComponent(place)}&lots=${ids.join(",")}`), s)).json()).lots;
+  assert.equal((await byLots("Mosque@42.101,-83.0", ["way/2", "way/7"])).length, 1);
+  assert.equal((await byLots("Mosque@42.101,-83.0", ["way/7"])).length, 0);
+  assert.equal((await byLots("Mosque@42.1,-83.0", ["way/2"])).length, 1); // no doubles
+  // moved to another place key and other lots: found there, not by the old lot
+  await put(s, { lot: lot({ place: "Mosque@42.2,-83.0", lotId: "way/3", lotIds: ["way/3"] }), token: TOK });
+  assert.equal((await byLots("Mosque@42.101,-83.0", ["way/2"])).length, 0);
+  assert.equal((await byLots("Mosque@42.101,-83.0", ["way/3"])).length, 1);
+  assert.equal((await get(s, "Mosque@42.1,-83.0").then((r) => r.json())).lots.length, 0);
+  // another device can't take it over under a different place
+  assert.equal((await put(s, { lot: lot({ place: "Elsewhere@1,1" }), token: OTHER })).status, 403);
+  // removed: gone everywhere
+  const del = await handle(new Request(`${U}?id=feed-abc123`, { method: "DELETE", headers: { "x-lot-token": TOK } }), s);
+  assert.equal(del.status, 200);
+  assert.equal((await byLots("x", ["way/3"])).length, 0);
+  assert.equal(s.m.size, 0);
+});

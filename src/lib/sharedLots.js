@@ -24,15 +24,24 @@ export const canEdit = (id) => Boolean(tokenFor(id, false));
 
 /** The fields the server keeps (no readings: those come from cameras). */
 export function shareable(feed) {
-  const { id, place, placeName, lotId, lotName, calibration, placement, aerial, geo, createdAt, updatedAt } = feed;
-  return { id, place, placeName, lotId, lotName, calibration, placement, handBuilt: true, aerial, geo, createdAt, updatedAt };
+  const { id, place, placeName, lotId, lotIds, lotName, calibration, placement, auto, aerial, geo, createdAt, updatedAt } = feed;
+  return { id, place, placeName, lotId, lotIds, lotName, calibration, placement, auto, handBuilt: true, aerial, geo, createdAt, updatedAt };
 }
 
-export async function fetchSharedLots(place, fetchImpl = fetch) {
-  const r = await fetchImpl(`${API}?place=${encodeURIComponent(place)}`, { cache: "no-store" });
-  if (!r.ok) throw new Error(`shared lots: ${r.status}`);
-  const { lots } = await r.json();
-  return Array.isArray(lots) ? lots.map((l) => ({ ...l, shared: true })) : [];
+/** Lots saved for a place, or for any of its map lots (lotIds), so a place searched a little differently still finds them. */
+export async function fetchSharedLots(place, lotIds = [], fetchImpl = fetch) {
+  const ids = [...new Set(lotIds.map(String))];
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+  const urls = (chunks.length ? chunks : [[]]).map((c, i) => `${API}?${i === 0 && place ? `place=${encodeURIComponent(place)}&` : ""}${c.length ? `lots=${encodeURIComponent(c.join(","))}` : ""}`);
+  const out = new Map();
+  for (const url of urls) {
+    const r = await fetchImpl(url, { cache: "no-store" });
+    if (!r.ok) throw new Error(`shared lots: ${r.status}`);
+    const { lots } = await r.json();
+    for (const l of Array.isArray(lots) ? lots : []) out.set(l.id, { ...l, shared: true });
+  }
+  return [...out.values()];
 }
 
 export async function publishLot(feed, fetchImpl = fetch) {

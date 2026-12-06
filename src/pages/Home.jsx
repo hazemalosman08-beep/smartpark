@@ -22,7 +22,8 @@ import { CameraLinkDialog, ComplexBar } from "@/components/SmartPark/SitePanel";
 import FeedMatch from "@/components/SmartPark/FeedMatch";
 import LotBuilder from "@/components/SmartPark/LotBuilder";
 import { publishLot, unpublishLot } from "@/lib/sharedLots";
-import { feedPictures, loadFeeds, mapToAerial, newFeed, readingFrom, saveFeeds } from "@/lib/campusFeeds";
+import { feedPictures, loadFeeds, mapToAerial, newFeed, placeKey, readingFrom, saveFeeds } from "@/lib/campusFeeds";
+import { autoPlaceHand, fitsPlace, handMetresPerUnit, placementToAuto } from "@/lib/feedPlacement";
 
 const EMPTY_MAP = new Map();
 const CampusView = lazy(() => import("@/components/SmartPark/CampusView"));
@@ -35,6 +36,23 @@ function CameraSlot({ host, active, className }) {
   useEffect(() => { if (active && ref.current && host.parentNode !== ref.current) ref.current.appendChild(host); }, [active, host]);
   return <div ref={ref} className={className} />;
 }
+
+// A hand-built plan remembers the map lot plan it is shown as.
+function withFeedId(cal, feedId) {
+  if (!cal?.handBuilt) return cal;
+  return { ...cal, handBuilt: { ...cal.handBuilt, feedId: feedId || undefined } };
+}
+// Where a hand-built plan sits on a place's map, at its real size: { fit
+// (share of its spaces on the map's parking), lotId, lotIds, lotName, auto } or null.
+function fitOnMap(osm, cal) {
+  const mpu = handMetresPerUnit(cal);
+  if (!osm?.parking?.length || !osm.bounds || !mpu) return null;
+  const r = autoPlaceHand(deriveLot(normalizeCalibration(cal)), mpu, osm.parking, osm.buildings);
+  if (!r) return null;
+  const lot = osm.parking.find((p) => p.id === r.lotId);
+  return { ...r, lotName: lot?.name || "", auto: placementToAuto(r.placement, osm.bounds) };
+}
+const here = (osm, f) => f.place === placeKey(osm) || osm.parking.some((p) => p.id === f.lotId);
 
 export default function Home() {
   const [tab, setTab] = useState("campus");
@@ -232,14 +250,49 @@ export default function Home() {
   }, [feedSetup, setFeeds]);
   // A lot of the campus map built by hand: its spaces become the lot's guide
   // for drivers and staff (made-up cars, shown as DEMO, until a camera is added).
+  // It is placed by itself at its real size where its spaces sit on the
+  // map's parking and its buildings on the map's buildings.
   const saveHandBuilt = useCallback(({ osm, lot, feed }, cal) => {
     const base = feed || newFeed(osm, lot);
-    const f = { ...base, calibration: cal, handBuilt: true, aerial: true, camera: null, reading: null, placement: feed ? base.placement : undefined, updatedAt: new Date().toISOString(), share: "saving" };
+    const found = fitOnMap(osm, cal);
+    const fit = found && found.fit >= 0.5 ? found : null; // else stretched over the lot picked, as before
+    const f = {
+      ...base, calibration: withFeedId(cal, base.id), handBuilt: true, aerial: true, camera: null, reading: null, updatedAt: new Date().toISOString(), share: "saving",
+      ...(fit ? { lotId: fit.lotId, lotIds: fit.lotIds, lotName: fit.lotName || base.lotName, auto: fit.auto, placement: undefined } : { auto: null, lotIds: undefined, placement: feed ? base.placement : undefined }),
+    };
     setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), f]);
     setBuilding(false);
     setShowInside({ id: f.id, nonce: Date.now() });
     shareLot(f);
+    return f;
   }, [setFeeds]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The place last open on the campus map, and a lot built on the Lot plan
+  // screen that fits it (offered to show on that map).
+  const placeRef = useRef(null);
+  const feedsRef = useRef(feeds);
+  feedsRef.current = feeds;
+  const calRef = useRef(calibration);
+  calRef.current = calibration;
+  const [handOffer, setHandOffer] = useState(null); // { osm, fit } | { none: placeName }
+  const planOnMap = (cal) => { const id = cal?.handBuilt?.feedId; return id ? feedsRef.current.find((f) => f.id === id) || null : null; };
+  const onPlaceLoaded = useCallback((osm) => {
+    placeRef.current = osm;
+    const cal = calRef.current;
+    if (!cal?.handBuilt || planOnMap(cal)) { setHandOffer(null); return; }
+    const fit = fitOnMap(osm, cal);
+    setHandOffer(fitsPlace(fit) ? { osm, fit } : null);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The Lot plan's hand-built lot onto the map of a place.
+  const putPlanOnMap = useCallback((osm, cal) => {
+    const fit = fitOnMap(osm, cal);
+    if (!fit) return null;
+    const old = planOnMap(cal);
+    const lot = osm.parking.find((x) => x.id === fit.lotId) || { id: fit.lotId, name: fit.lotName };
+    const f = saveHandBuilt({ osm, lot, feed: old }, cal);
+    setCalibrationState(normalizeCalibration(f.calibration));
+    setHandOffer(null);
+    return f;
+  }, [saveHandBuilt]); // eslint-disable-line react-hooks/exhaustive-deps
   // Saved on the server too, so every driver's phone sees it (kept here if that fails).
   const shareLot = useCallback((f) => {
     publishLot(f)
@@ -425,10 +478,26 @@ export default function Home() {
     <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
       <TopBar tab={tab} setTab={setTab} status={status} />
       {building && (
-        <LotBuilder onClose={() => setBuilding(false)} initial={building.feed?.calibration?.handBuilt || null} lotName={building.lot?.name || ""}
+        <LotBuilder onClose={() => setBuilding(false)} initial={building.feed?.calibration?.handBuilt || (building === true && calibration.handBuilt) || null} lotName={building.lot?.name || ""}
           onBuild={(cal) => {
             if (building.lot) { saveHandBuilt(building, cal); return; }
-            setCalibrationState(cal); setBuilding(false); setTab("driver");
+            // Built on the Lot plan screen: the Guide shows it, and the
+            // Drivers and Staff maps too (where it was shown before, or the
+            // place open on the map when it fits there).
+            const old = planOnMap(calibration);
+            const osm = placeRef.current;
+            const kept = withFeedId(cal, old?.id);
+            setCalibrationState(normalizeCalibration(kept)); setBuilding(false); setTab("driver");
+            if (old) {
+              const f = { ...old, calibration: kept, updatedAt: new Date().toISOString(), share: "saving" };
+              const fit = osm && (here(osm, old) ? fitOnMap(osm, kept) : null);
+              Object.assign(f, fit ? { lotId: fit.lotId, lotIds: fit.lotIds, auto: fit.auto, placement: undefined } : { auto: null });
+              setFeeds((prev) => prev.map((x) => (x.id === f.id ? f : x)));
+              shareLot(f);
+            } else if (osm) {
+              const fit = fitOnMap(osm, kept);
+              if (fitsPlace(fit)) putPlanOnMap(osm, kept);
+            }
           }} />
       )}
 
@@ -512,8 +581,17 @@ export default function Home() {
               feedSetup={feedSetup} setupSpaces={calibration.stalls.length} onSaveFeed={saveFeedSetup} onCancelFeed={() => setFeedSetup(null)}
               onAerialDone={aerialDone} onSkipAerial={skipAerial}
               cameraSlot={<CameraSlot host={camHost} active={Boolean(feedSetup) && tab === "staff"} className="flex min-h-[640px] flex-col" />}
-              showInside={showInside} onPlaceFeed={placeFeed} onBuildLot={(o, l, f) => setBuilding({ osm: o, lot: l, feed: f })} />
+              showInside={showInside} onPlaceFeed={placeFeed} onBuildLot={(o, l, f) => setBuilding({ osm: o, lot: l, feed: f })} onPlaceLoaded={onPlaceLoaded} />
           </Suspense>
+          {handOffer && (
+            <div className="fixed inset-x-3 bottom-20 z-40 mx-auto max-w-md rounded-xl border border-brand-400/40 bg-[#101826]/95 p-3 text-sm text-neutral-200 shadow-xl backdrop-blur">
+              <p>Your lot built by hand ({calibration.stalls.length} spaces) fits the parking at <b>{handOffer.osm.name || "this place"}</b>: {Math.round(handOffer.fit.fit * 100)}% of its spaces sit on the map&apos;s parking{handOffer.fit.buildingFit === null ? "" : ` and ${Math.round(handOffer.fit.buildingFit * 100)}% of its buildings on the map's buildings`}.</p>
+              <div className="mt-2 flex gap-2">
+                <button onClick={() => putPlanOnMap(handOffer.osm, calibration)} className="rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-400">Show it on this map</button>
+                <button onClick={() => setHandOffer(null)} className="rounded-md px-3 py-1.5 text-xs text-neutral-300 ring-1 ring-white/15 hover:bg-white/5">Not here</button>
+              </div>
+            </div>
+          )}
         </main>
       )}
 
@@ -546,7 +624,17 @@ export default function Home() {
               <span className="text-[11px] text-neutral-400">
                 {calibration.sample ? "sample lot" : calibration.handBuilt ? "built by hand" : lot.rectified ? "true-to-scale (calibrated)" : "as seen by the camera"}
               </span>
-              <button onClick={() => setBuilding(true)} className="rounded-md px-2 py-0.5 text-[11px] text-brand-200 ring-1 ring-brand-400/40 hover:bg-brand-500/10">Build by hand</button>
+              <button onClick={() => setBuilding(true)} className="rounded-md px-2 py-0.5 text-[11px] text-brand-200 ring-1 ring-brand-400/40 hover:bg-brand-500/10">{calibration.handBuilt ? "Edit by hand" : "Build by hand"}</button>
+              {calibration.handBuilt && (planOnMap(calibration)
+                ? <span className="text-[11px] text-green-300">On the campus map: {planOnMap(calibration).placeName || "saved"}{planOnMap(calibration).share === "shared" ? " · saved for every phone" : planOnMap(calibration).share === "local" ? " · this device only (server not reached)" : ""}</span>
+                : <button onClick={() => {
+                    const osm = placeRef.current;
+                    if (!osm) { window.alert("Open the place on the Campus map first (search for it there); then come back and press this again."); setTab("staff"); return; }
+                    const fit = fitOnMap(osm, calibration);
+                    if (!fit) { window.alert(`This lot doesn't fit any parking on the map of ${osm.name || "the place open"}. Open the right place on the Campus map first.`); return; }
+                    if (!fitsPlace(fit) && !window.confirm(`This lot doesn't match the map of ${osm.name || "the place open"} well: ${Math.round(fit.fit * 100)}% of its spaces sit on mapped parking${fit.buildingFit === null ? "" : ` and ${Math.round(fit.buildingFit * 100)}% of its buildings on mapped buildings`}. Put it there anyway? (You can turn and move it on the Staff map.)`)) return;
+                    putPlanOnMap(osm, calibration);
+                  }} className="rounded-md bg-brand-500 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-brand-400">Show on the campus map</button>)}
               <div className="ml-auto flex items-center gap-1 rounded-md border border-neutral-800 bg-neutral-900 p-0.5 text-[11px]">
                 <SourceBtn active={mode === "camera"} disabled={!live.streaming} onClick={() => setSource("camera")} title={live.streaming ? "Cars from the camera" : "Start a camera on the Camera tab"}>
                   <Radio className="h-3 w-3" /> Live camera
