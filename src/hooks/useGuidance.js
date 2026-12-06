@@ -20,7 +20,7 @@ function saveMyCar(value) {
  *                  when the driver chose it; without it there is no live
  *                  position and the route starts at the entrance.
  */
-export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks = [], features = null, destinationId = null, accessible = false, driverId = null }) {
+export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks = [], features = null, destinationId = null, accessible = false, driverId = null, targetId = null }) {
   const obstacle = features?.obstacle || null;
   // The walk from each space to the chosen building, along walkways and
   // crossings read from the picture; it ranks the spaces.
@@ -40,10 +40,12 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   const recent = lastSeen.current && lastSeen.current.track.vehicle_id === driverId && Date.now() - lastSeen.current.at < 15000;
   const driver = seen && seen.state !== "lost" ? seen : recent ? { ...lastSeen.current.track, stale: true, lastSeenAt: lastSeen.current.at } : null;
   const occupiedKey = lot.stalls.map((s) => ({ occupied: 1, unknown: 2 }[statuses?.get(s.id)?.status] || 0)).join("");
-  const best = useMemo(
-    () => recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible }),
-    [navLot, graph, fromEntrance, occupiedKey, accessible],
-  );
+  // The space picked on the campus map ("Take me there"), while it is free;
+  // else the guide's own best space.
+  const best = useMemo(() => {
+    const picked = targetId && !accessible ? lot.stalls.find((s) => s.id === targetId && statuses?.get(s.id)?.status !== "occupied") : null;
+    return picked || recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible });
+  }, [navLot, graph, fromEntrance, occupiedKey, accessible, targetId]);
 
   // While a driver is being guided, their space is kept (no flipping between
   // two equally good spaces); it changes only when someone else takes it.

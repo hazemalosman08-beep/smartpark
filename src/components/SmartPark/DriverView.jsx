@@ -26,7 +26,7 @@ const loadPref = (key, fallback) => { try { return localStorage.getItem(key) || 
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage blocked */ } };
 
 // The screen drivers see: a 3D guide (or the flat map) with the way to a space.
-export default function DriverView({ lot, graph, fromEntrance, statuses, tracks = [], source = "simulated", backdrop, scene, features, sceneRect, embedded = false }) {
+export default function DriverView({ lot, graph, fromEntrance, statuses, tracks = [], source = "simulated", backdrop, scene, features, sceneRect, embedded = false, targetId = null }) {
   const rootRef = useRef(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [clock, setClock] = useState(() => new Date());
@@ -44,7 +44,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   useEffect(() => savePref("smartpark.guide.view", view), [view]);
   useEffect(() => savePref("smartpark.guide.theme", theme), [theme]);
 
-  const g = useGuidance({ lot, graph, fromEntrance, statuses, tracks, features, destinationId, accessible, driverId });
+  const g = useGuidance({ lot, graph, fromEntrance, statuses, tracks, features, destinationId, accessible, driverId, targetId });
   const { total, open, unknown, percent: pct } = occupancyCounts(lot.stalls, statuses);
   const full = total > 0 && open === 0;
   const steps = useMemo(() => directionsFor(g.route, g.target, lot.metersPerUnit), [g.route, g.target, lot.metersPerUnit]);

@@ -444,7 +444,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (engine.current) engine.current.onViewChange = onView;
   }, []);
 
-  useEffect(() => { if (engine.current) engine.current.onPickTrip = (o) => setTrip((t) => (t ? { ...t, chosen: t.options.find((x) => x.lot.id === o.lot.id) || o, fly: false } : t)); }, []);
+  useEffect(() => { if (engine.current) engine.current.onPickTrip = (o) => setTrip((t) => (t ? { ...t, chosen: t.options.find((x) => x.lot.id === o.lot.id) || o, fly: false, manual: true } : t)); }, []);
   // Changing the permit switch re-ranks the current trip.
   useEffect(() => {
     try { localStorage.setItem("smartpark.permit", permit ? "1" : "0"); } catch { /* blocked */ }
@@ -585,24 +585,45 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return ll ? buildingsAround(osm?.buildings, ll.spaces, ll.placement) : null;
   }, [insideFeed?.id, liveLots, osm]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The trip into a live lot: the free space closest to the building, and
-  // the walk from that space.
+  // The trip down to one space: the free space closest to the building
+  // among every lot with live spaces the driver may use (not just the
+  // closest lot), and the walk from it. A lot the driver picked by hand:
+  // its own closest free space.
   const shownTrip = useMemo(() => {
     if (!trip?.chosen) return trip ? { ...trip, target: null } : trip;
-    const ll = liveLots.find((l) => l.lotId === trip.chosen.lot.id);
-    if (!ll) return { ...trip, target: null };
+    const optionOf = (id) => trip.options.find((o) => o.lot.id === id);
+    const usable = (o) => o && o.allowed !== false;
     let best = null;
-    for (const sp of ll.spaces) {
-      if (sp.status !== "free" || sp.kind === "accessible" || sp.kind === "reserved") continue;
-      const c = sp.poly.reduce((a, p) => ({ x: a.x + p.x / sp.poly.length, y: a.y + p.y / sp.poly.length }), { x: 0, y: 0 });
-      const g = pointToPolygon(c, trip.building.outer);
-      if (!best || g.d < best.d) best = { sp, c, ...g };
+    for (const ll of liveLots) {
+      const ids = [ll.lotId, ...(ll.feed?.lotIds || [])];
+      if (trip.manual ? !ids.includes(trip.chosen.lot.id) : !ids.some((id) => usable(optionOf(id)))) continue;
+      for (const sp of ll.spaces) {
+        if (sp.status !== "free" || sp.kind === "accessible" || sp.kind === "reserved") continue;
+        const c = sp.poly.reduce((a, p) => ({ x: a.x + p.x / sp.poly.length, y: a.y + p.y / sp.poly.length }), { x: 0, y: 0 });
+        // the map lot the space is in (a lot plan can cover several)
+        const inLot = ids.map(optionOf).find((o) => o && pointToPolygon(c, o.lot.outer).d < 3) || optionOf(ll.lotId) || null;
+        if (trip.manual ? inLot?.lot.id !== trip.chosen.lot.id && ids.length > 1 : !usable(inLot)) continue;
+        const g = pointToPolygon(c, trip.building.outer);
+        if (!best || g.d < best.d) best = { sp, c, ...g, ll, option: inLot || trip.chosen };
+      }
     }
-    if (!best) return { ...trip, target: null, full: true };
+    if (!best) {
+      const live = liveLots.some((l) => [l.lotId, ...(l.feed?.lotIds || [])].includes(trip.chosen.lot.id));
+      return { ...trip, target: null, full: live };
+    }
     const walkMeters = Math.round(best.d * 1.3);
-    const chosen = { ...trip.chosen, from: best.c, to: best.at, distance: Math.round(best.d), walkMeters, walkMinutes: Math.max(1, Math.round(walkMeters / 1.3 / 60)), space: best.sp.label };
-    return { ...trip, chosen, options: trip.options.map((o) => (o === trip.chosen ? chosen : o)), target: { spaceId: best.sp.id, label: best.sp.label } };
+    const chosen = { ...best.option, from: best.c, to: best.at, distance: Math.round(best.d), walkMeters, walkMinutes: Math.max(1, Math.round(walkMeters / 1.3 / 60)), space: best.sp.label };
+    return { ...trip, chosen, options: trip.options.map((o) => (o.lot.id === chosen.lot.id ? chosen : o)), target: { spaceId: best.sp.id, label: best.sp.label, feedId: best.ll.feedId, lotId: best.ll.lotId } };
   }, [trip, liveLots]);
+  // "Take me there": into the guide screen of that space's lot, routed to it.
+  const [insideTrip, setInsideTrip] = useState(null);
+  const takeMeThere = () => {
+    const t = shownTrip?.target;
+    if (!t) return false;
+    setInsideTrip({ targetId: t.spaceId, label: t.label, driveLink: driveLinkFor(shownTrip.chosen.lot) });
+    setInsideId(t.feedId);
+    return true;
+  };
   useEffect(() => { engine.current?.setTrip(shownTrip, { fly: shownTrip?.fly !== false }); }, [trip]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastTarget = useRef("");
   useEffect(() => {
@@ -909,10 +930,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return { kind: "lot", title: `Closest lot: ${lotTitle(first.lot)} · ${first.walkMinutes} min walk`, sub: "A long walk: street parking may be closer", onClick: () => openLot(first.lot) };
   };
   const peekLine = !useSheet || !osm || busy ? null
-    : trip?.chosen ? { kind: "lot", title: `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`,
+    : trip?.chosen ? { kind: "lot", title: shownTrip?.target ? `Space ${shownTrip.target.label} · ${lotTitle(shownTrip.chosen.lot)} · ${shownTrip.chosen.walkMinutes} min walk` : `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`,
       sub: closerPermit ? `A permit lot is closer (${closerPermit.walkMinutes} min)` : `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot),
       action: closerPermit ? pill("I have a permit", () => setPermit(true))
-        : <a {...driveLinkFor(trip.chosen.lot)} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me here</a> }
+        : shownTrip?.target
+          ? <button type="button" onClick={takeMeThere} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me there</button>
+          : <a {...driveLinkFor(trip.chosen.lot)} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me here</a> }
     : trip ? noLotLine()
     : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
       action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
@@ -1315,14 +1338,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 {filters.length > 0 && !trip.options.length && <p className="rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
                 {shownTrip?.target && (
                   <p className="rounded-lg bg-brand-500/15 px-2.5 py-2 text-sm text-brand-50 ring-1 ring-brand-400/40">
-                    Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {trip.chosen.lot.name || "this lot"}: the free space closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). The camera shows it free now.
+                    Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {shownTrip.chosen.lot.name || "this lot"}: the free space closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). {placeFeeds.find((f) => f.id === shownTrip.target.feedId)?.demo ? "Demo: made-up cars, no camera on this lot yet." : "The camera shows it free now."}
                   </p>
                 )}
                 {shownTrip?.full && <p className="rounded-lg bg-red-500/10 px-2.5 py-2 text-xs text-red-100 ring-1 ring-red-400/30">{trip.chosen.lot.name || "This lot"} is full right now (live camera). Pick another lot below.</p>}
                 {(shownTrip?.options || trip.options).map((o, i) => (
-                  <button key={o.lot.id} onClick={() => setTrip({ ...trip, chosen: trip.options.find((x) => x.lot.id === o.lot.id) || o, fly: true })}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ring-1 ${o.lot.id === trip.chosen?.lot.id ? "bg-green-500/15 text-white ring-green-400/50" : "text-neutral-200 ring-white/5 hover:bg-white/5"}`}>
-                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${o.lot.id === trip.chosen?.lot.id ? "bg-green-500 text-white" : "bg-white/10"}`}>{i + 1}</span>
+                  <button key={o.lot.id} onClick={() => setTrip({ ...trip, chosen: trip.options.find((x) => x.lot.id === o.lot.id) || o, fly: true, manual: true })}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm ring-1 ${o.lot.id === (shownTrip?.chosen || trip.chosen)?.lot.id ? "bg-green-500/15 text-white ring-green-400/50" : "text-neutral-200 ring-white/5 hover:bg-white/5"}`}>
+                    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${o.lot.id === (shownTrip?.chosen || trip.chosen)?.lot.id ? "bg-green-500 text-white" : "bg-white/10"}`}>{i + 1}</span>
                     <span className="min-w-0 flex-1">
                       <span className={`block truncate font-medium ${o.allowed === false ? "text-neutral-400" : ""}`}>{o.lot.name || (/multi/.test(o.lot.kind) ? "Parking structure" : "Unnamed lot")}</span>
                       <span className="block text-[11px] text-neutral-400">
@@ -1335,8 +1358,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 ))}
                 {trip.chosen && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    <a {...driveLinkFor(trip.chosen.lot)}
-                      className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Take me here</a>
+                    {shownTrip?.target
+                      ? <button type="button" onClick={takeMeThere} className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Take me to space {shownTrip.target.label}</button>
+                      : <a {...driveLinkFor(trip.chosen.lot)}
+                      className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Take me here</a>}
                     <button type="button" onClick={() => parkInLot(trip.chosen.lot)}
                       className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${parked?.lotId === trip.chosen.lot.id ? "bg-green-500/15 text-green-200 ring-1 ring-green-400/40" : "text-white ring-1 ring-white/20 hover:bg-white/5"}`}>
                       <Car className="h-4 w-4" /> {parked?.lotId === trip.chosen.lot.id ? "Parked here ✓" : "I parked here"}
@@ -1647,7 +1672,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <FeedGuide key={l.feedId} engine={engine} feed={l.feed} lot={l.plan} statuses={l.statuses} placement={l.placement}
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
-        {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings} onBack={() => setInsideId(null)} />}
+        {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings}
+          trip={insideTrip} onBack={() => { setInsideId(null); setInsideTrip(null); }} />}
         <p style={useSheet ? { bottom: `calc(${PEEK} + 6px)` } : undefined} className="absolute bottom-2 right-3 max-w-[90%] rounded bg-black/40 px-1.5 text-right text-[10px] sm:text-[11px] text-neutral-300 lg:bg-transparent lg:px-0 lg:text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
           <span className="ml-2 text-neutral-500" title="App version">v {(() => { const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"; return useSheet ? v.split(" ")[0] : v; })()}</span>
