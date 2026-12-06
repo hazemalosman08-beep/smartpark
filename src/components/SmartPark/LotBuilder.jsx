@@ -10,16 +10,20 @@ const field = "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5
  * the lot plan (Lot plan and Driver tabs, with the guided route).
  */
 export default function LotBuilder({ onBuild, onClose }) {
-  const [rows, setRows] = useState(["12", "12", "10"]);
+  // Lots side by side: each with its own rows; stretch spreads shorter rows over the full width.
+  const [sections, setSections] = useState([{ rows: ["12", "12", "10"], stretch: false }]);
   const [buildingSide, setBuildingSide] = useState("bottom");
   const [entranceSide, setEntranceSide] = useState("left");
   const [accessible, setAccessible] = useState("2");
   const [buildingName, setBuildingName] = useState("Main building");
-  const options = { counts: rows, buildingSide, entranceSide, accessible: Number(accessible) || 0, buildingName };
-  const cal = useMemo(() => buildLot(options), [JSON.stringify(options)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const setCount = (n) => setRows((r) => Array.from({ length: n }, (_, i) => r[i] ?? r[r.length - 1] ?? "10"));
+  const options = { sections: sections.map((sec) => ({ counts: sec.rows, stretch: sec.stretch })), buildingSide, entranceSide, accessible: Number(accessible) || 0, buildingName };
+  const cal = useMemo(() => buildLot(options), [JSON.stringify(options)]);
+  const editSection = (k, f) => setSections((all) => all.map((sec, j) => (j === k ? f(sec) : sec)));
+  const setCount = (k, n) => editSection(k, (sec) => ({ ...sec, rows: Array.from({ length: n }, (_, i) => sec.rows[i] ?? sec.rows[sec.rows.length - 1] ?? "10") }));
+  // Row letters run on across the lots (A, B, C in the first, D... in the next).
+  const firstRow = (k) => sections.slice(0, k).reduce((t, sec) => t + sec.rows.length, 0);
   const applyPreset = (p) => {
-    setRows(p.counts.map(String)); setBuildingSide(p.buildingSide); setEntranceSide(p.entranceSide);
+    setSections((p.sections || [{ counts: p.counts, stretch: false }]).map((sec) => ({ rows: sec.counts.map(String), stretch: Boolean(sec.stretch) }))); setBuildingSide(p.buildingSide); setEntranceSide(p.entranceSide);
     setAccessible(String(p.accessible)); setBuildingName(p.buildingName);
   };
   const total = cal ? cal.stalls.length : 0;
@@ -36,20 +40,31 @@ export default function LotBuilder({ onBuild, onClose }) {
         </div>
         <div className="mt-3 grid gap-4 md:grid-cols-[260px_minmax(0,1fr)]">
           <div className="flex flex-col gap-3 text-sm">
-            <button type="button" onClick={() => applyPreset(MOSQUE_PRESET)} className="self-start rounded-full px-3 py-1 text-xs font-medium text-brand-200 ring-1 ring-brand-400/40 hover:bg-brand-500/10">Use my mosque&apos;s lot (41 · 41 · 24)</button>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs text-neutral-400">Rows of spaces</span>
-              <input type="number" min={1} max={20} value={rows.length} onChange={(e) => setCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} className={field} />
-            </label>
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs text-neutral-400">Spaces in each row (farthest from the building first)</span>
-              {rows.map((v, i) => (
-                <label key={i} className="flex items-center gap-2">
-                  <span className="w-14 text-xs text-neutral-400">Row {String.fromCharCode(65 + i)}</span>
-                  <input type="number" min={0} max={200} value={v} onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? e.target.value : x)))} className={field} />
+            <button type="button" onClick={() => applyPreset(MOSQUE_PRESET)} className="self-start rounded-full px-3 py-1 text-xs font-medium text-brand-200 ring-1 ring-brand-400/40 hover:bg-brand-500/10">Use my mosque&apos;s lots (front lot + east lot)</button>
+            {sections.map((sec, k) => (
+              <fieldset key={k} className="flex flex-col gap-2 rounded-lg p-2.5 ring-1 ring-white/10">
+                <div className="flex items-center justify-between">
+                  <legend className="text-xs font-semibold text-neutral-200">{k === 0 ? "Lot by the building" : `Lot ${k + 1} (to the ${entranceSide === "left" ? "right" : "left"})`}</legend>
+                  {sections.length > 1 && <button type="button" onClick={() => setSections((all) => all.filter((_, j) => j !== k))} className="text-xs text-neutral-400 hover:text-red-300">Remove</button>}
+                </div>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-neutral-400">Rows of spaces</span>
+                  <input type="number" min={1} max={20} value={sec.rows.length} onChange={(e) => setCount(k, Math.max(1, Math.min(20, Number(e.target.value) || 1)))} className={field} aria-label={`Rows of spaces in lot ${k + 1}`} />
                 </label>
-              ))}
-            </div>
+                <span className="text-xs text-neutral-400">Spaces in each row (farthest from the building first)</span>
+                {sec.rows.map((v, i) => (
+                  <label key={i} className="flex items-center gap-2">
+                    <span className="w-14 text-xs text-neutral-400">Row {String.fromCharCode(65 + firstRow(k) + i)}</span>
+                    <input type="number" min={0} max={200} value={v} onChange={(e) => editSection(k, (s0) => ({ ...s0, rows: s0.rows.map((x, j) => (j === i ? e.target.value : x)) }))} className={field} />
+                  </label>
+                ))}
+                <label className="flex items-center gap-2 text-xs text-neutral-300">
+                  <input type="checkbox" checked={sec.stretch} onChange={(e) => editSection(k, (s0) => ({ ...s0, stretch: e.target.checked }))} />
+                  Shorter rows go all the way across
+                </label>
+              </fieldset>
+            ))}
+            <button type="button" onClick={() => setSections((all) => [...all, { rows: ["20", "20"], stretch: false }])} className="self-start rounded-lg px-3 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">+ Add another lot next to it</button>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-neutral-400">Building is</span>

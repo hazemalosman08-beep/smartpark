@@ -14,28 +14,15 @@ const MARGIN = 2;
 const BUILDING_GAP = 4; // walkway between the last row and the building
 const BUILDING_DEPTH = 10;
 
-const letter = (i) => String.fromCharCode(65 + i);
+const letter = (i) => (i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(64 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`);
+const cleanCounts = (counts) => (counts || []).map((n) => Math.max(0, Math.min(200, Math.round(Number(n) || 0)))).filter((n) => n > 0);
 
-/**
- * counts: spaces in each row, from the row farthest from the building to the
- * nearest (e.g. [41, 41, 24]). buildingSide: "bottom" | "top"; entranceSide:
- * "left" | "right". Returns a lot plan (calibration) for the Lot plan and
- * Driver tabs, or null when no row has a space.
- */
-export function buildLot({ counts = [], buildingSide = "bottom", entranceSide = "left", accessible = 2, buildingName = "Main building" } = {}) {
-  const rows = counts.map((n) => Math.max(0, Math.min(200, Math.round(Number(n) || 0)))).filter((n) => n > 0);
-  if (!rows.length) return null;
-  const rowLen = Math.max(...rows) * SW;
-  const sideX = MARGIN + LANE / 2; // side road (entrance side), centre line
-  const x0 = MARGIN + LANE; // rows start here
-  const farX = x0 + rowLen + LANE / 2; // loop at the far end, centre line
-  const W = x0 + rowLen + LANE + MARGIN;
-
-  // Top to bottom (building at the bottom, entrance on the left; flipped after).
-  const laneYs = [];
-  const placed = []; // { count, front, back }: front edge faces its lane
-  let y = MARGIN;
-  laneYs.push(y + LANE / 2);
+// One section's rows, top to bottom (building side down): rows back to back in
+// pairs, a lane above each pair and after it; a last single row faces the
+// lane above it. y = top of the section.
+function layoutSection(rows, y) {
+  const laneYs = [y + LANE / 2];
+  const placed = []; // { count, front, back }: the front edge faces its lane
   y += LANE;
   for (let i = 0; i < rows.length;) {
     if (i + 1 < rows.length) {
@@ -51,31 +38,69 @@ export function buildLot({ counts = [], buildingSide = "bottom", entranceSide = 
       i += 1;
     }
   }
-  const buildingTop = y + BUILDING_GAP;
-  const H = buildingTop + BUILDING_DEPTH + MARGIN;
-  const bx0 = x0 + rowLen * 0.3, bx1 = x0 + rowLen * 0.7;
+  return { laneYs, placed, bottom: y };
+}
+
+/**
+ * sections: lots side by side, the first by the building and the entrance:
+ * [{ counts: spaces per row (farthest from the building first), stretch:
+ * shorter rows are spread over the section's full width }]. (counts alone =
+ * one section.) buildingSide: "bottom" | "top"; entranceSide: "left" |
+ * "right". Returns a lot plan (calibration) for the Lot plan and Driver tabs,
+ * or null when no row has a space.
+ */
+export function buildLot({ sections = null, counts = [], stretch = false, buildingSide = "bottom", entranceSide = "left", accessible = 2, buildingName = "Main building" } = {}) {
+  const secs = (sections || [{ counts, stretch }]).map((sec) => ({ rows: cleanCounts(sec.counts), stretch: Boolean(sec.stretch) })).filter((sec) => sec.rows.length);
+  if (!secs.length) return null;
+  const sideX = MARGIN + LANE / 2; // side road from the entrance, centre line
+  // Left to right: each section's rows, then its loop lane (shared with the
+  // next section as the lane joining them).
+  let x = MARGIN + LANE;
+  const laid = secs.map((sec) => {
+    const rowLen = Math.max(...sec.rows) * SW;
+    const out = { ...sec, x0: x, rowLen, ...layoutSection(sec.rows, MARGIN) };
+    out.loopX = x + rowLen + LANE / 2;
+    x += rowLen + LANE;
+    return out;
+  });
+  const W = x + MARGIN;
+  const first = laid[0];
+  const buildingTop = first.bottom + BUILDING_GAP;
+  const H = Math.max(buildingTop + BUILDING_DEPTH, ...laid.map((l) => l.bottom)) + MARGIN;
+  const bx0 = first.x0 + first.rowLen * 0.3, bx1 = first.x0 + first.rowLen * 0.7;
 
   const flipX = entranceSide === "right", flipY = buildingSide === "top";
-  const P = (x, yy) => ({ x: ((flipX ? W - x : x) / W) * 100, y: ((flipY ? H - yy : yy) / H) * 100 });
+  const P = (px, py) => ({ x: ((flipX ? W - px : px) / W) * 100, y: ((flipY ? H - py : py) / H) * 100 });
 
-  const stalls = placed.flatMap((r, i) => {
-    const len = r.count * SW;
+  let rowIndex = 0;
+  const stalls = laid.flatMap((sec) => sec.placed.flatMap((r) => {
+    const len = sec.stretch ? sec.rowLen : r.count * SW;
     // Front-left, front-right, back-right, back-left (the front faces the lane).
-    return makeStallRow([P(x0, r.front), P(x0 + len, r.front), P(x0 + len, r.back), P(x0, r.back)], r.count, letter(i));
-  });
+    return makeStallRow([P(sec.x0, r.front), P(sec.x0 + len, r.front), P(sec.x0 + len, r.back), P(sec.x0, r.back)], r.count, letter(rowIndex++));
+  }));
   const door = P((bx0 + bx1) / 2, buildingTop);
   // Accessible: the spaces closest to the door.
-  const centre = (s) => ({ x: s.poly.reduce((t, p) => t + p.x, 0) / 4, y: s.poly.reduce((t, p) => t + p.y, 0) / 4 });
+  const centre = (st) => ({ x: st.poly.reduce((t, q) => t + q.x, 0) / 4, y: st.poly.reduce((t, q) => t + q.y, 0) / 4 });
   const near = [...stalls].sort((a, b) => Math.hypot(centre(a).x - door.x, centre(a).y - door.y) - Math.hypot(centre(b).x - door.x, centre(b).y - door.y));
-  near.slice(0, Math.max(0, Math.min(stalls.length, Math.round(accessible) || 0))).forEach((s) => { s.kind = "accessible"; });
+  near.slice(0, Math.max(0, Math.min(stalls.length, Math.round(accessible) || 0))).forEach((st) => { st.kind = "accessible"; });
 
-  const lastLane = laneYs[laneYs.length - 1];
+  const topY = first.laneYs[0]; // every section starts at the same top lane
+  const last = (l) => l.laneYs[l.laneYs.length - 1];
   const lanes = [
-    // Side road: from the entrance (lot edge on the building's side) past every lane.
-    { id: "lane-side", points: [P(sideX, H), P(sideX, laneYs[0])] },
-    ...laneYs.map((ly, i) => ({ id: `lane-${i + 1}`, points: [P(sideX, ly), P(farX, ly)] })),
-    ...(laneYs.length > 1 ? [{ id: "lane-loop", points: [P(farX, laneYs[0]), P(farX, lastLane)] }] : []),
+    // Side road: from the entrance (lot edge on the building's side) up to the top lane.
+    { id: "lane-side", points: [P(sideX, H), P(sideX, topY)] },
+    // The top lane runs through every section.
+    { id: "lane-top", points: [P(sideX, topY), P(laid[laid.length - 1].loopX, topY)] },
   ];
+  laid.forEach((sec, k) => {
+    const leftX = k === 0 ? sideX : laid[k - 1].loopX;
+    sec.laneYs.slice(1).forEach((ly, i) => lanes.push({ id: `lane-${k + 1}-${i + 1}`, points: [P(leftX, ly), P(sec.loopX, ly)] }));
+    // The section's loop at its far side, down to the lowest lane it meets.
+    const down = Math.max(last(sec), k + 1 < laid.length ? last(laid[k + 1]) : topY);
+    if (down > topY) lanes.push({ id: `lane-loop-${k + 1}`, points: [P(sec.loopX, topY), P(sec.loopX, down)] });
+  });
+  // The side road also reaches the first section's lower lanes.
+  if (last(first) > topY) lanes.push({ id: "lane-side-up", points: [P(sideX, topY), P(sideX, last(first))] });
   return normalizeCalibration({
     view: "overhead",
     aspect: W / H,
@@ -84,10 +109,14 @@ export function buildLot({ counts = [], buildingSide = "bottom", entranceSide = 
     entrance: P(sideX, H), // the end of the side road, so the route starts driving into the lot
     building: { ...door, name: buildingName || "Main building" },
     footprints: [{ id: "building", points: [P(bx0, buildingTop), P(bx1, buildingTop), P(bx1, buildingTop + BUILDING_DEPTH), P(bx0, buildingTop + BUILDING_DEPTH)] }],
-    handBuilt: { counts: rows, buildingSide, entranceSide, accessible, buildingName, widthM: Math.round(W), lengthM: Math.round(H) },
+    handBuilt: { sections: secs.map((sec) => ({ counts: sec.rows, stretch: sec.stretch })), buildingSide, entranceSide, accessible, buildingName, widthM: Math.round(W), lengthM: Math.round(H) },
   });
 }
 
-// Your mosque's main lot, counted from its aerial view: a double row (41 + 41)
-// and a row of 24 along the building, entrance road on the west side.
-export const MOSQUE_PRESET = { counts: [41, 41, 24], buildingSide: "bottom", entranceSide: "left", accessible: 4, buildingName: "Mosque" };
+// Your mosque, counted from its aerial view: the main lot (a double row of
+// 41 + 41, and about 25 along the mosque, spread over the whole row) and the
+// big lot to the east (about 91 x 66 m: three double rows of about 29).
+export const MOSQUE_PRESET = {
+  sections: [{ counts: [41, 41, 25], stretch: true }, { counts: [29, 29, 29, 29, 29, 29], stretch: false }],
+  buildingSide: "bottom", entranceSide: "left", accessible: 4, buildingName: "Mosque",
+};
