@@ -20,6 +20,7 @@ import { areaCounts, complexStatuses, complexCalibration, loadComplex, newCamera
 import { loadPhoto, savePhoto } from "@/lib/photoStore";
 import { CameraLinkDialog, ComplexBar } from "@/components/SmartPark/SitePanel";
 import FeedMatch from "@/components/SmartPark/FeedMatch";
+import LotBuilder from "@/components/SmartPark/LotBuilder";
 import { feedPictures, loadFeeds, mapToAerial, newFeed, readingFrom, saveFeeds } from "@/lib/campusFeeds";
 
 const EMPTY_MAP = new Map();
@@ -36,6 +37,7 @@ function CameraSlot({ host, active, className }) {
 
 export default function Home() {
   const [tab, setTab] = useState("campus");
+  const [building, setBuilding] = useState(false); // "Build a lot by hand" open
   const [calibration, setCalibrationState] = useState(() => loadLocalCalibration() || normalizeCalibration(EMPTY_CALIBRATION));
   const [remoteCode, setRemoteCode] = useState("");
   const [live, setLive] = useState({ tracks: [], statuses: EMPTY_MAP, streaming: false });
@@ -397,6 +399,10 @@ export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
       <TopBar tab={tab} setTab={setTab} status={status} />
+      {building && (
+        <LotBuilder onClose={() => setBuilding(false)}
+          onBuild={(cal) => { setCalibrationState(cal); setBuilding(false); setTab("driver"); }} />
+      )}
 
       {/* The camera keeps running while the plan is open, so the plan stays live. */}
       <main className={tab === "camera" ? "flex flex-1 flex-col gap-3 p-3 lg:p-4" : "hidden"}>
@@ -499,7 +505,7 @@ export default function Home() {
               sceneRect={sceneRect}
             />
           ) : (
-            <EmptyLot onSample={() => setCalibrationState(sampleCalibration())} onCamera={() => setTab("camera")} />
+            <EmptyLot onSample={() => setCalibrationState(sampleCalibration())} onCamera={() => setTab("camera")} onBuild={() => setBuilding(true)} />
           )}
         </main>
       )}
@@ -510,8 +516,9 @@ export default function Home() {
             <div className="flex flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2">
               <span className="text-[10px] font-semibold tracking-[0.2em] text-neutral-500">LOT PLAN</span>
               <span className="text-[11px] text-neutral-400">
-                {calibration.sample ? "sample lot" : lot.rectified ? "true-to-scale (calibrated)" : "as seen by the camera"}
+                {calibration.sample ? "sample lot" : calibration.handBuilt ? "built by hand" : lot.rectified ? "true-to-scale (calibrated)" : "as seen by the camera"}
               </span>
+              <button onClick={() => setBuilding(true)} className="rounded-md px-2 py-0.5 text-[11px] text-brand-200 ring-1 ring-brand-400/40 hover:bg-brand-500/10">Build by hand</button>
               <div className="ml-auto flex items-center gap-1 rounded-md border border-neutral-800 bg-neutral-900 p-0.5 text-[11px]">
                 <SourceBtn active={mode === "camera"} disabled={!live.streaming} onClick={() => setSource("camera")} title={live.streaming ? "Cars from the camera" : "Start a camera on the Camera tab"}>
                   <Radio className="h-3 w-3" /> Live camera
@@ -554,7 +561,7 @@ export default function Home() {
                   />
                 </div>
               ) : (
-                <EmptyLot onSample={() => setCalibrationState(sampleCalibration())} onCamera={() => setTab("camera")} />
+                <EmptyLot onSample={() => setCalibrationState(sampleCalibration())} onCamera={() => setTab("camera")} onBuild={() => setBuilding(true)} />
               )}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-neutral-800 px-3 py-2 text-[11px] text-neutral-400">

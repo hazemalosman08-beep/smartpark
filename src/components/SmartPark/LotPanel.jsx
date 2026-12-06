@@ -134,17 +134,19 @@ export function EventLog({ events }) {
   );
 }
 
-export function EmptyLot({ onSample, onCamera }) {
+export function EmptyLot({ onSample, onCamera, onBuild }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <MapPinned className="h-10 w-10 text-neutral-600" />
       <p className="text-sm text-neutral-200">The lot hasn't been mapped yet</p>
       <p className="max-w-md text-xs leading-relaxed text-neutral-500">
         Open the Camera tab and draw the stall rows, driving lanes and entrance on the picture. This plan is then built from
-        exactly that layout and shows every car where it really is. You can also explore a sample lot.
+        exactly that layout and shows every car where it really is. No picture yet? Build it by hand from how many rows and
+        spaces it has, or explore a sample lot.
       </p>
       <div className="flex gap-2">
         <button onClick={onCamera} className="rounded-md border border-brand-500 px-4 py-2 text-xs text-brand-300 hover:bg-brand-400/10">Map my lot</button>
+        {onBuild && <button onClick={onBuild} className="rounded-md bg-brand-500 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-400">Build a lot by hand</button>}
         <button onClick={onSample} className="rounded-md border border-neutral-600 px-4 py-2 text-xs text-neutral-300 hover:border-neutral-400">Load sample lot</button>
       </div>
     </div>
