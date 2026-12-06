@@ -253,7 +253,7 @@ export default function Home() {
   // It is placed by itself at its real size where its spaces sit on the
   // map's parking and its buildings on the map's buildings.
   const saveHandBuilt = useCallback(({ osm, lot, feed }, cal) => {
-    const base = feed || newFeed(osm, lot);
+    const { builtIn, demo, statuses, ...base } = feed || newFeed(osm, lot); // eslint-disable-line no-unused-vars
     const found = fitOnMap(osm, cal);
     const fit = found && found.fit >= 0.5 ? found : null; // else stretched over the lot picked, as before
     const f = {
@@ -302,7 +302,8 @@ export default function Home() {
   const shareTimer = useRef(null);
   // Staff line a live lot's spaces up with the lot on the campus map.
   const placeFeed = useCallback((feed, placement) => {
-    setFeeds((prev) => prev.map((f) => (f.id === feed.id ? { ...f, placement } : f)));
+    // A lot built into the app, lined up here: this device's copy (saved for everyone too).
+    setFeeds((prev) => (prev.some((f) => f.id === feed.id) ? prev.map((f) => (f.id === feed.id ? { ...f, placement } : f)) : [...prev, { ...feed, builtIn: undefined, demo: undefined, statuses: undefined, reading: null, placement }]));
     if (feed.handBuilt) { // lined up: save it for everyone once the buttons stop
       clearTimeout(shareTimer.current);
       shareTimer.current = setTimeout(() => shareLot({ ...feed, placement }), 1200);

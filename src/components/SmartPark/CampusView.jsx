@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { canEdit, fetchSharedLots } from "@/lib/sharedLots";
+import { builtInsFor } from "@/lib/builtInLots";
 import { demoFeed, feedOccupancy, feedStatuses, placeKey, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
@@ -141,7 +142,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
         </div>
       )}
       {staff && feed?.handBuilt && (
-        <p className="mt-1.5 text-[10px] text-brand-100/60">{!mine ? "Built on another device: only that device can change it." : feed.share === "shared" || feed.shared ? "Saved for every driver ✓" : feed.share === "saving" ? "Saving for every driver…" : feed.share === "local" ? `Saved on this device only (${feed.shareError || "server not reachable"})` : ""}</p>
+        <p className="mt-1.5 text-[10px] text-brand-100/60">{feed.builtIn ? "Built into the app: every phone shows it ✓" : !mine ? "Built on another device: only that device can change it." : feed.share === "shared" || feed.shared ? "Saved for every driver ✓" : feed.share === "saving" ? "Saving for every driver…" : feed.share === "local" ? `Saved on this device only (${feed.shareError || "server not reachable"})` : ""}</p>
       )}
       {staff && mine && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
@@ -176,7 +177,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
               <Video className="h-3.5 w-3.5" /> {active ? "Camera running" : "Open camera"}
             </button>
           )}
-          <button onClick={() => onRemove(feed)} className="rounded-lg px-2 py-1.5 text-xs text-red-200 ring-1 ring-red-400/40 hover:bg-red-500/10">Remove</button>
+          {!feed.builtIn && <button onClick={() => onRemove(feed)} className="rounded-lg px-2 py-1.5 text-xs text-red-200 ring-1 ring-red-400/40 hover:bg-red-500/10">Remove</button>}
         </div>
       )}
     </div>
@@ -495,7 +496,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setInterval(load, 120000);
     return () => { dead = true; clearInterval(id); };
   }, [key, mapLotIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const allFeeds = useMemo(() => [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))], [feeds, shared]);
+  const allFeeds = useMemo(() => {
+    const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))];
+    return [...saved, ...builtInsFor(saved)]; // lots built into the app (the mosque's), unless one is saved for the same lots
+  }, [feeds, shared]);
   // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
   const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
@@ -510,7 +514,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // A demo keeps its cars; the lot's plan and placement come from the latest copy.
   const placeFeeds = useMemo(() => [...allFeeds.filter(ofPlace).map((f) => { const d = demos.get(f.id); return d ? { ...f, demo: true, statuses: d.statuses, reading: d.reading } : f; }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos]);
   const feedOcc = useMemo(() => {
-    const m = feedOccupancy(placeFeeds, key, clock);
+    const m = feedOccupancy(placeFeeds.map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
     for (const f of placeFeeds) if (f.demo && m.has(f.lotId)) m.set(f.lotId, { ...m.get(f.lotId), demo: true });
     return m;
