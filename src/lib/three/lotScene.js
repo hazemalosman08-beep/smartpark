@@ -402,14 +402,35 @@ export class LotScene {
       plane.position.set(cx, 0, cz);
       g.add(plane);
     } else if (!this.embedded) {
-      // No picture: the mapped area as plain pavement. (On the campus map
-      // the map's own lots are the pavement: a plan's whole area, empty
-      // ground round its buildings included, would cover the real map.)
-      const lb = lot.bounds;
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(lb.w * this.m, lb.h * this.m), new THREE.MeshBasicMaterial({ color: new THREE.Color(t.ground).offsetHSL(0, 0, this.themeName === "dark" ? 0.04 : 0.06) }));
-      plane.rotation.x = -Math.PI / 2;
-      plane.position.set((lb.x + lb.w / 2) * this.m, 0, (lb.y + lb.h / 2) * this.m);
-      g.add(plane);
+      // No picture: asphalt where cars drive and park (the lanes and the
+      // spaces), as a real lot; the ground round it stays ground. (On the
+      // campus map the map's own lots are the pavement.)
+      const asphalt = new THREE.MeshBasicMaterial({ color: new THREE.Color(t.ground).offsetHSL(0, 0, this.themeName === "dark" ? 0.05 : -0.08), side: THREE.DoubleSide });
+      const quads = [];
+      for (const s of lot.stalls) {
+        const c = s.poly.reduce((a, p) => ({ x: a.x + p.x / 4, y: a.y + p.y / 4 }), { x: 0, y: 0 });
+        quads.push(s.poly.map((p) => this.W({ x: c.x + (p.x - c.x) * 1.08, y: c.y + (p.y - c.y) * 1.08 }, 0)));
+      }
+      const laneW = 7.5; // metres: a two-way aisle
+      const joints = [];
+      for (const ln of lot.lanes || []) {
+        const P = ln.points || [];
+        for (let i = 1; i < P.length; i += 1) quads.push(stripe(this.W(P[i - 1], 0), this.W(P[i], 0), laneW));
+        joints.push(...P);
+      }
+      if (lot.entrance) joints.push(lot.entrance);
+      if (quads.length) {
+        const pave = new THREE.Mesh(mergeQuads(quads), asphalt);
+        pave.position.y = -0.01;
+        g.add(pave);
+      }
+      for (const j of joints) {
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(laneW / 2, 20), asphalt);
+        disc.rotation.x = -Math.PI / 2;
+        const v = this.W(j, -0.01);
+        disc.position.set(v.x, -0.01, v.z);
+        g.add(disc);
+      }
     }
 
     // Painted lines: both sides and the back of every space.
@@ -434,6 +455,7 @@ export class LotScene {
       }
     }
 
+    this.buildingMeshes = [];
     // Buildings: footprints found in the picture or drawn by hand. Height is
     // not in a photo: a standard three-storey block.
     // In a campus map the real buildings are already there.
@@ -450,13 +472,16 @@ export class LotScene {
       if (!geo) continue;
       const isMain = !mainMarked && nearDoor(poly.outer);
       if (isMain) mainMarked = true;
-      g.add(new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: isMain ? t.mainRoof : t.roof }), new THREE.MeshLambertMaterial({ color: t.building })]));
+      const mesh = new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: isMain ? t.mainRoof : t.roof, transparent: true }), new THREE.MeshLambertMaterial({ color: t.building, transparent: true })]);
+      g.add(mesh);
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: t.buildingEdge, transparent: true, opacity: 0.6 }));
       g.add(edges);
+      this.buildingMeshes.push({ mesh, edges });
     }
 
-    // Trees where the picture shows canopy.
-    const trees = features?.trees || [];
+    // Trees where the picture shows canopy; a lot with no picture (built by
+    // hand) gets a row of trees round its edge, as most lots have.
+    const trees = features?.trees?.length ? features.trees : (!this.embedded && !url ? edgeTrees(lot, footprints, this.m) : []);
     if (trees.length) {
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 1, 6), new THREE.MeshLambertMaterial({ color: t.trunk }), trees.length);
       const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: t.canopy, flatShading: true }), trees.length);
@@ -672,6 +697,28 @@ export class LotScene {
     if (this.mode === "free") { this.controls.target.copy(v.look); this.camera.position.copy(v.pos); }
   }
 
+  // Buildings between the camera and what it looks at (the car, the lot)
+  // fade to a ghost, so the route is never hidden behind a wall.
+  fadeBlockers() {
+    const list = this.buildingMeshes || [];
+    if (!list.length) return;
+    const top = this.mode === "top";
+    const from = this.camera.position, to = this.cam?.look || this.controls.target;
+    const dir = to.clone().sub(from), dist = dir.length();
+    this.ray = this.ray || new THREE.Raycaster();
+    this.ray.set(from, dir.normalize());
+    this.ray.far = dist;
+    const hit = top ? new Set() : new Set(this.ray.intersectObjects(list.map((b) => b.mesh), false).map((h) => h.object));
+    for (const b of list) {
+      const want = hit.has(b.mesh) ? 0.15 : 1;
+      for (const mat of b.mesh.material) {
+        mat.opacity += (want - mat.opacity) * 0.25;
+        mat.depthWrite = mat.opacity > 0.9;
+      }
+      b.edges.material.opacity = 0.6 * b.mesh.material[0].opacity;
+    }
+  }
+
   driverView(ego, remaining) {
     const dir = new THREE.Vector3(Math.cos(ego.heading), 0, Math.sin(ego.heading));
     const near = remaining < 25;
@@ -779,6 +826,7 @@ export class LotScene {
       this.camera.position.copy(this.cam.pos);
       this.camera.lookAt(this.cam.look);
     }
+    this.fadeBlockers();
     this.declutter();
     // The 2D view looks from high up: no haze between it and the lot.
     const fog = this.scene.fog;
@@ -1016,4 +1064,34 @@ function segDist(p, a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L));
   return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
+}
+
+// Trees every ~12 m round a lot's edge (its spaces and lanes, 7 m out),
+// not on its lanes or in buildings. In lot units.
+function edgeTrees(lot, footprints, m) {
+  const pts = [...lot.stalls.flatMap((s) => s.poly), ...(lot.lanes || []).flatMap((l) => l.points || [])];
+  if (pts.length < 3) return [];
+  const P = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lo = [], up = [];
+  for (const q of P) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = P.length - 1; i >= 0; i -= 1) { const q = P[i]; while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  const hull = [...lo.slice(0, -1), ...up.slice(0, -1)];
+  const c = hull.reduce((a, p) => ({ x: a.x + p.x / hull.length, y: a.y + p.y / hull.length }), { x: 0, y: 0 });
+  const out = 7 / m, step = 12 / m;
+  const ring = hull.map((p) => { const d = Math.hypot(p.x - c.x, p.y - c.y) || 1; return { x: p.x + ((p.x - c.x) / d) * out, y: p.y + ((p.y - c.y) / d) * out }; });
+  const lanes = (lot.lanes || []).flatMap((l) => (l.points || []).slice(1).map((b, i) => [l.points[i], b]));
+  const trees = [];
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    const n = Math.max(1, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / step));
+    for (let k = 0; k < n; k += 1) {
+      const p = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n };
+      if (footprints.some((f) => inside(p, f.outer))) continue;
+      if (lanes.some(([u, v]) => segDist(p, u, v) < 9 / m)) continue;
+      if (lot.entrance && Math.hypot(p.x - lot.entrance.x, p.y - lot.entrance.y) < 14 / m) continue;
+      trees.push({ x: p.x, y: p.y, r: 3 / m });
+    }
+  }
+  return trees;
 }
