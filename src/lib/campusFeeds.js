@@ -115,3 +115,21 @@ export function mapToAerial(aerialCal, cameraCal, link, statuses) {
   }
   return out;
 }
+
+/**
+ * A lot built by hand with no camera yet: made-up occupancy, so its guide
+ * can be tried. Shown as DEMO everywhere; replaced by a camera's readings.
+ */
+export function demoFeed(feed, rand = Math.random) {
+  const statuses = new Map((feed.calibration?.stalls || []).map((s) => [s.id, { status: rand() < 0.55 ? "occupied" : "free" }]));
+  return { ...feed, demo: true, statuses, reading: readingFrom(feed.calibration, statuses) };
+}
+export function stepDemoFeed(feed, rand = Math.random) {
+  const statuses = new Map(feed.statuses);
+  const ids = [...statuses.keys()];
+  for (let i = 0; i < Math.min(3, ids.length); i += 1) {
+    const id = ids[Math.floor(rand() * ids.length)];
+    statuses.set(id, { status: statuses.get(id).status === "occupied" ? "free" : "occupied" });
+  }
+  return { ...feed, statuses, reading: readingFrom(feed.calibration, statuses) };
+}

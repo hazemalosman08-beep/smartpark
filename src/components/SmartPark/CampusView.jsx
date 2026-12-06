@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
-import { feedOccupancy, feedStatuses, placeKey } from "@/lib/campusFeeds";
+import { demoFeed, feedOccupancy, feedStatuses, placeKey, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
@@ -89,7 +89,7 @@ function rankParking(osm, building, permit, occ, filters = [], hintPermit = true
 
 // The card of a picked lot, pinned to the lot on the map (it follows the
 // view). Staff can add, open or remove the lot's live feed.
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   const ref = useRef(null);
@@ -119,7 +119,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
         <div className="mt-2 text-left">
           <p className="flex items-baseline justify-between"><FreeBadge o={o} className="text-sm" /><span className="text-[11px] text-brand-100/60">of {o.total}{o.estimated ? " (size estimate)" : ""}</span></p>
           {!o.stale && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.round(used * 100)}%`, background: LEVEL_COLOR[occupancyLevel(o)] }} /></div>}
-          <p className="mt-1 text-[10px] text-brand-100/60">{o.live ? `Camera reading ${ago(o.at)}` : `Simulated: ${o.trend > 0 ? "filling up" : o.trend < 0 ? "emptying" : "steady"}`}</p>
+          <p className="mt-1 text-[10px] text-brand-100/60">{o.demo ? "Demo: made-up cars, no camera on this lot yet" : o.live ? `Camera reading ${ago(o.at)}` : `Simulated: ${o.trend > 0 ? "filling up" : o.trend < 0 ? "emptying" : "steady"}`}</p>
         </div>
       )}
       {!o && !staff && <p className="mt-1 text-[11px] text-brand-100/60">No camera on this lot yet</p>}
@@ -156,11 +156,20 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onOpen, onRemove,
           <Plus className="h-4 w-4" /> Add live feed
         </button>
       )}
+      {staff && !feed && lot.id && onBuild && (
+        <button onClick={onBuild} className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-brand-100 ring-1 ring-white/10 hover:bg-white/5">
+          Build its spaces by hand
+        </button>
+      )}
       {staff && feed && (
         <div className="mt-2.5 flex gap-1.5">
-          <button onClick={() => onOpen(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">
-            <Video className="h-3.5 w-3.5" /> {active ? "Camera running" : "Open camera"}
-          </button>
+          {feed.handBuilt && !feed.camera ? (
+            <button onClick={() => onBuild?.(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>
+          ) : (
+            <button onClick={() => onOpen(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">
+              <Video className="h-3.5 w-3.5" /> {active ? "Camera running" : "Open camera"}
+            </button>
+          )}
           <button onClick={() => onRemove(feed)} className="rounded-lg px-2 py-1.5 text-xs text-red-200 ring-1 ring-red-400/40 hover:bg-red-500/10">Remove</button>
         </div>
       )}
@@ -237,7 +246,7 @@ function FreeBadge({ o, className = "" }) {
   if (!o) return null;
   const level = occupancyLevel(o);
   if (o.stale) return <span className={`font-semibold ${className}`} style={{ color: LEVEL_COLOR.unknown }}>No recent data</span>;
-  return <span className={`font-semibold tabular-nums ${className}`} style={{ color: LEVEL_COLOR[level] }}>{o.live && <span className={`mr-1 text-[0.8em] ${o.test ? "text-fuchsia-300" : "text-green-300"}`}>{o.test ? "● TEST" : "● LIVE"}</span>}{o.free ? `${o.free} free` : "Full"}</span>;
+  return <span className={`font-semibold tabular-nums ${className}`} style={{ color: LEVEL_COLOR[level] }}>{o.live && <span className={`mr-1 text-[0.8em] ${o.test || o.demo ? "text-fuchsia-300" : "text-green-300"}`}>{o.test ? "● TEST" : o.demo ? "● DEMO" : "● LIVE"}</span>}{o.free ? `${o.free} free` : "Full"}</span>;
 }
 
 const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`; };
@@ -249,7 +258,7 @@ const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000));
 let visitOsm = null;
 
 export default function CampusView({ mode = "user", feeds = [], activeFeedId = null, onAddFeed, onOpenFeed, onRemoveFeed,
-  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onAerialDone, onSkipAerial }) {
+  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onAerialDone, onSkipAerial, onBuildLot }) {
   const staff = mode === "staff";
   const [aerial, setAerial] = useState(null); // step 1 of a feed: { blob, calibration, geo }
   const canvasRef = useRef(null);
@@ -462,10 +471,21 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setInterval(() => setTestFeed((f) => (f ? stepTestFeed(f) : f)), 5000);
     return () => clearInterval(id);
   }, [Boolean(testFeed)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const placeFeeds = useMemo(() => [...feeds.filter((f) => f.place === key), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [feeds, key, testFeed]);
+  // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
+  const [demos, setDemos] = useState(() => new Map());
+  const handIds = feeds.filter((f) => f.handBuilt && !f.camera && f.place === key).map((f) => `${f.id}:${f.updatedAt}`).join(",");
+  useEffect(() => {
+    const hand = feeds.filter((f) => f.handBuilt && !f.camera && f.place === key);
+    setDemos(new Map(hand.map((f) => [f.id, demoFeed(f)])));
+    if (!hand.length) return undefined;
+    const id = setInterval(() => setDemos((m) => new Map([...m].map(([k, f]) => [k, stepDemoFeed(f)]))), 5000);
+    return () => clearInterval(id);
+  }, [handIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const placeFeeds = useMemo(() => [...feeds.filter((f) => f.place === key).map((f) => demos.get(f.id) || f), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [feeds, key, testFeed, demos]);
   const feedOcc = useMemo(() => {
     const m = feedOccupancy(placeFeeds, key, clock);
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
+    for (const f of placeFeeds) if (f.demo && m.has(f.lotId)) m.set(f.lotId, { ...m.get(f.lotId), demo: true });
     return m;
   }, [placeFeeds, key, clock]);
   const occ = useMemo(() => {
@@ -475,6 +495,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return m;
   }, [simOcc, feedOcc]);
   occRef.current = occ;
+  const realLive = [...feedOcc.values()].filter((v) => !v.test && !v.demo).length; // real cameras only
   const feedByLot = useMemo(() => new Map(placeFeeds.map((f) => [f.lotId, f])), [placeFeeds]);
   // Inside a live lot: its own 3D guide (by feed id, so it follows new readings).
   const [insideId, setInsideId] = useState(null);
@@ -1015,7 +1036,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
             onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={picked.outer?.length > 0 ? dirLink(lotCentre(picked), "driving") : null}
-            onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
+            onAdd={() => onAddFeed?.(osm, picked)} onBuild={onBuildLot ? (f) => onBuildLot(osm, picked, f?.id ? f : null) : null} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
           </div>
         )}
         {sheetBuilding && (
@@ -1355,7 +1376,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 <Stat icon={Building2} value={counts.complex} label={counts.hasOutline ? `buildings (${counts.named} named)` : "buildings in view"} />
                 <Stat icon={Car} value={counts.hasOutline ? summary.onSite : summary.lots} label={counts.hasOutline ? `lots on site · ${summary.lots - summary.onSite} nearby` : `lots${summary.garages ? ` (${summary.garages} garages)` : ""}`} />
                 {occTotals
-                  ? <Stat icon={Activity} value={occTotals.free.toLocaleString()} label={`free of ${occTotals.total.toLocaleString()} (${simOcc ? (occTotals.live ? `${occTotals.live} live, rest simulated` : "simulated") : `live, ${occTotals.live} lot${occTotals.live === 1 ? "" : "s"}`})`} />
+                  ? <Stat icon={Activity} value={occTotals.free.toLocaleString()} label={`free of ${occTotals.total.toLocaleString()} (${simOcc ? (occTotals.live ? `${occTotals.live} live, rest simulated` : "simulated") : realLive ? `live, ${occTotals.live} lot${occTotals.live === 1 ? "" : "s"}` : "test / demo, made-up cars"})`} />
                   : <Stat value={summary.capacity ? summary.capacity.toLocaleString() : "—"} label={summary.capacity ? `spaces in ${summary.withCapacity} lots` : "capacity unknown"} />}
               </div>
               <p className="mt-3 text-xs text-neutral-500">
@@ -1431,7 +1452,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <div style={{ top: overlayTop }} className={`pointer-events-none absolute ${barsFolded ? "left-[68px] max-w-[calc(100%-200px)]" : "left-3 max-w-[70%]"} rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
-              {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : testFeed && feedOcc.size === 1 ? "TEST camera · pretend data for testing" : `Live from ${feedOcc.size} camera${feedOcc.size === 1 ? "" : "s"}`}
+              {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : realLive === 0 ? "TEST / DEMO lots · made-up cars, no real camera yet" : `Live from ${realLive} camera${realLive === 1 ? "" : "s"}${realLive < feedOcc.size ? " (others TEST / DEMO)" : ""}`}
             </p>
             <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-neutral-300">
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: LEVEL_COLOR.plenty }} />Plenty</span>
@@ -1539,7 +1560,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
             onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={picked.outer?.length > 0 ? dirLink(lotCentre(picked), "driving") : null}
-            onAdd={() => onAddFeed?.(osm, picked)} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
+            onAdd={() => onAddFeed?.(osm, picked)} onBuild={onBuildLot ? (f) => onBuildLot(osm, picked, f?.id ? f : null) : null} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
         )}
         {staff && feedSetup && (
           <div className="absolute inset-0 z-30 flex flex-col overflow-auto bg-[#0b111b]">

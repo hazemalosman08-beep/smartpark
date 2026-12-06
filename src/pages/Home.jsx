@@ -37,7 +37,7 @@ function CameraSlot({ host, active, className }) {
 
 export default function Home() {
   const [tab, setTab] = useState("campus");
-  const [building, setBuilding] = useState(false); // "Build a lot by hand" open
+  const [building, setBuilding] = useState(false); // "Build a lot by hand" open: true, or { osm, lot, feed } for a lot of the campus map
   const [calibration, setCalibrationState] = useState(() => loadLocalCalibration() || normalizeCalibration(EMPTY_CALIBRATION));
   const [remoteCode, setRemoteCode] = useState("");
   const [live, setLive] = useState({ tracks: [], statuses: EMPTY_MAP, streaming: false });
@@ -229,6 +229,14 @@ export default function Home() {
     setFeedSetup(null);
     setShowInside({ id: f.id, nonce: Date.now() });
   }, [feedSetup, setFeeds]);
+  // A lot of the campus map built by hand: its spaces become the lot's guide
+  // for drivers and staff (made-up cars, shown as DEMO, until a camera is added).
+  const saveHandBuilt = useCallback(({ osm, lot, feed }, cal) => {
+    const f = feed || newFeed(osm, lot);
+    setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), { ...f, calibration: cal, handBuilt: true, aerial: true, camera: null, reading: null, placement: feed ? f.placement : undefined, updatedAt: new Date().toISOString() }]);
+    setBuilding(false);
+    setShowInside({ id: f.id, nonce: Date.now() });
+  }, [setFeeds]);
   // Staff line a live lot's spaces up with the lot on the campus map.
   const placeFeed = useCallback((feed, placement) => setFeeds((prev) => prev.map((f) => (f.id === feed.id ? { ...f, placement } : f))), [setFeeds]);
   const removeFeed = useCallback((feed) => {
@@ -400,8 +408,11 @@ export default function Home() {
     <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
       <TopBar tab={tab} setTab={setTab} status={status} />
       {building && (
-        <LotBuilder onClose={() => setBuilding(false)}
-          onBuild={(cal) => { setCalibrationState(cal); setBuilding(false); setTab("driver"); }} />
+        <LotBuilder onClose={() => setBuilding(false)} initial={building.feed?.calibration?.handBuilt || null} lotName={building.lot?.name || ""}
+          onBuild={(cal) => {
+            if (building.lot) { saveHandBuilt(building, cal); return; }
+            setCalibrationState(cal); setBuilding(false); setTab("driver");
+          }} />
       )}
 
       {/* The camera keeps running while the plan is open, so the plan stays live. */}
@@ -484,7 +495,7 @@ export default function Home() {
               feedSetup={feedSetup} setupSpaces={calibration.stalls.length} onSaveFeed={saveFeedSetup} onCancelFeed={() => setFeedSetup(null)}
               onAerialDone={aerialDone} onSkipAerial={skipAerial}
               cameraSlot={<CameraSlot host={camHost} active={Boolean(feedSetup) && tab === "staff"} className="flex min-h-[640px] flex-col" />}
-              showInside={showInside} onPlaceFeed={placeFeed} />
+              showInside={showInside} onPlaceFeed={placeFeed} onBuildLot={(o, l, f) => setBuilding({ osm: o, lot: l, feed: f })} />
           </Suspense>
         </main>
       )}

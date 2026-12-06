@@ -648,7 +648,7 @@ export class CampusScene {
         label = mapLabel(`${name}  no recent data`, { bg: LEVEL_COLOR.unknown, fg: "#fff", badge: "P", badgeFg: LEVEL_COLOR.unknown });
       } else if (o) {
         const level = occupancyLevel(o);
-        label = mapLabel(`${o.test ? "● TEST  " : o.live ? "● LIVE  " : ""}${name}  ${o.free ? `${o.free} free` : "Full"}${addHint}`, { bg: LEVEL_COLOR[level], fg: level === "filling" ? "#1c1917" : "#fff", badge: "P", badgeFg: LEVEL_COLOR[level] });
+        label = mapLabel(`${o.test ? "● TEST  " : o.demo ? "● DEMO  " : o.live ? "● LIVE  " : ""}${name}  ${o.free ? `${o.free} free` : "Full"}${addHint}`, { bg: LEVEL_COLOR[level], fg: level === "filling" ? "#1c1917" : "#fff", badge: "P", badgeFg: LEVEL_COLOR[level] });
       } else {
         label = mapLabel(`${name}${lot.capacity ? `  ${lot.capacity}` : ""}${addHint}`, { bg: addHint ? "#166534" : t.lotLabel, fg: "#fff", badge: "P", badgeFg: addHint ? "#166534" : "#1d70c2" });
       }

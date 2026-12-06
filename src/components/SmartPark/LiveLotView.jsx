@@ -50,11 +50,11 @@ export default function LiveLotView({ feed, lotName, onBack }) {
       <div className="flex items-center gap-2 border-b border-neutral-800 px-3 py-2 text-sm">
         <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-neutral-200 ring-1 ring-white/10 hover:bg-white/5"><ArrowLeft className="h-4 w-4" /> Campus map</button>
         <span className="font-semibold text-white">{lotName || feed.lotName || "Parking lot"}</span>
-        {r && <span className="text-xs text-green-300">● LIVE · {r.free} of {r.total} free</span>}
+        {r && <span className={`text-xs ${feed.demo || feed.test ? "text-fuchsia-300" : "text-green-300"}`}>{feed.demo ? "● DEMO" : feed.test ? "● TEST" : "● LIVE"} · {r.free} of {r.total} free</span>}
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {lot.stalls.length ? (
-          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source="live"
+          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : "live"}
             backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded />
         ) : (
           <p className="p-6 text-sm text-neutral-400">This lot&apos;s camera has no spaces mapped yet.</p>

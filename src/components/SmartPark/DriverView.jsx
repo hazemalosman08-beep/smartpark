@@ -18,6 +18,7 @@ const MANEUVER_ICON = { left: CornerUpLeft, right: CornerUpRight, "slight-left":
 const SOURCE = {
   live: { label: "Live camera", tone: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30", dot: "bg-emerald-400 animate-pulse" },
   photo: { label: "Photo snapshot", tone: "bg-sky-500/15 text-sky-200 ring-sky-400/30", dot: "bg-sky-400" },
+  demo: { label: "Demo: made-up cars", tone: "bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/30", dot: "bg-fuchsia-400" },
   simulated: { label: "Simulated data", tone: "bg-violet-500/15 text-violet-200 ring-violet-400/30", dot: "bg-violet-400" },
 };
 

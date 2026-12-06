@@ -9,13 +9,13 @@ const field = "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5
  * building and the entrance are. A preview updates as you type; Build makes it
  * the lot plan (Lot plan and Driver tabs, with the guided route).
  */
-export default function LotBuilder({ onBuild, onClose }) {
+export default function LotBuilder({ onBuild, onClose, initial = null, lotName = "" }) {
   // Lots side by side: each with its own rows; stretch spreads shorter rows over the full width.
-  const [sections, setSections] = useState([{ rows: ["12", "12", "10"], stretch: false }]);
-  const [buildingSide, setBuildingSide] = useState("bottom");
-  const [entranceSide, setEntranceSide] = useState("left");
-  const [accessible, setAccessible] = useState("2");
-  const [buildingName, setBuildingName] = useState("Main building");
+  const [sections, setSections] = useState(() => (initial?.sections || [{ counts: [12, 12, 10], stretch: false }]).map((sec) => ({ rows: sec.counts.map(String), stretch: Boolean(sec.stretch) })));
+  const [buildingSide, setBuildingSide] = useState(initial?.buildingSide || "bottom");
+  const [entranceSide, setEntranceSide] = useState(initial?.entranceSide || "left");
+  const [accessible, setAccessible] = useState(String(initial?.accessible ?? 2));
+  const [buildingName, setBuildingName] = useState(initial?.buildingName || "Main building");
   const options = { sections: sections.map((sec) => ({ counts: sec.rows, stretch: sec.stretch })), buildingSide, entranceSide, accessible: Number(accessible) || 0, buildingName };
   const cal = useMemo(() => buildLot(options), [JSON.stringify(options)]);
   const editSection = (k, f) => setSections((all) => all.map((sec, j) => (j === k ? f(sec) : sec)));
@@ -33,7 +33,7 @@ export default function LotBuilder({ onBuild, onClose }) {
       <div className="max-h-[92vh] w-full max-w-3xl overflow-auto rounded-t-2xl bg-[#0e1524] p-4 text-white shadow-2xl ring-1 ring-white/10 sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold">Build a lot by hand</h2>
+            <h2 className="text-lg font-semibold">Build a lot by hand{lotName ? <span className="font-normal text-neutral-400"> · {lotName}</span> : null}</h2>
             <p className="text-xs text-neutral-400">Count the rows of spaces and how many spaces each row has. Rows are paired back to back with a drive lane between pairs.</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button>
