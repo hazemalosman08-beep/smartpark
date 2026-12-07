@@ -175,13 +175,13 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           {nav && (
             <div className="absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-3 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur"
               style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)" }}>
+              {nav.test && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
               <div className="flex items-center gap-3">
                 <button onClick={nav.onExit} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X className="h-5 w-5" /></button>
                 <div className="min-w-0 flex-1 leading-tight">
                   <p className="truncate text-lg font-bold">{g.target ? <>Space <span className="text-emerald-300">{g.target.label}</span></> : "No free space right now"}{g.target ? <span className="text-sm font-normal text-slate-300"> · {Math.round(remaining)} m drive</span> : null}</p>
                   <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
                 </div>
-                {nav.driveLink && <a {...nav.driveLink} className="flex shrink-0 items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Drive</a>}
               </div>
             </div>
           )}

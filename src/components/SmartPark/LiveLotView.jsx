@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Navigation } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import DriverView from "@/components/SmartPark/DriverView";
 import useScene from "@/hooks/useScene";
 import { buildLaneGraph, deriveLot, distancesFrom, normalizeCalibration } from "@/lib/vision/lot";
@@ -56,7 +56,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return (
       <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : "live"}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={trip.targetId || null}
-        nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, driveLink: trip.driveLink }} />
+        nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, test: trip.test }} />
     );
   }
   return (
@@ -65,7 +65,6 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
         <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-neutral-200 ring-1 ring-white/10 hover:bg-white/5"><ArrowLeft className="h-4 w-4" /> Campus map</button>
         <span className="font-semibold text-white">{lotName || feed.lotName || "Parking lot"}</span>
         {trip?.label && <span className="rounded-md bg-green-500/20 px-2 py-0.5 text-xs font-semibold text-green-200 ring-1 ring-green-400/40">Your space: {trip.label}</span>}
-        {trip?.driveLink && <a {...trip.driveLink} className="ml-auto flex items-center gap-1 rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-400"><Navigation className="h-3.5 w-3.5" /> Drive there</a>}
         {r && <span className={`text-xs ${feed.demo || feed.test ? "text-fuchsia-300" : "text-green-300"}`}>{feed.demo ? "● DEMO" : feed.test ? "● TEST" : "● LIVE"} · {r.free} of {r.total} free</span>}
       </div>
       <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16">
