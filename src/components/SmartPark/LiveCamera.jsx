@@ -20,6 +20,7 @@ import { detectSpacesWithModel } from "@/lib/vision/spaceModel";
 import { estimateTilt, refineTilt } from "@/lib/vision/autoTilt";
 import { findStallsByRows, imagePixels, stallAppearance } from "@/lib/vision/stallFinder";
 import { pointInPolygon, projectOnSegment } from "@/lib/vision/geometry";
+import { createLedger, matchByOutline, pavementCheck, planCameraFor, readSpaces } from "@/lib/vision/parkedCars";
 
 const TOOLS = {
   fill: { label: "Fill missed row", icon: Wand2, points: 0, color: "#a3e635", hint: ["Click inside a row of spaces the app missed: the whole row is filled from its painted lines. Click again for another row."] },
@@ -109,6 +110,13 @@ export default function LiveCamera({
   const findSpacesRef = useRef(null);
   const appearanceRef = useRef(null);
   const appearanceAt = useRef(0);
+  // An angled camera linked to the plan by its ground rectangle: cars matched
+  // by their whole outline, free only where bare pavement is seen, and a
+  // ledger of cars seen parking and leaving (see parkedCars.js).
+  const planCamRef = useRef({ key: null, value: null });
+  const ledgerRef = useRef(createLedger());
+  const parkedInRef = useRef(new Map()); // track key -> stall id it parked in
+  const lookAt = useRef(0);
   const liveRef = useRef({ tracks: [], pending: [], statuses: new Map(), lastBoxes: [] });
   const cursorRef = useRef(null);
   const calRef = useRef(calibration);
@@ -365,6 +373,18 @@ export default function LiveCamera({
     const lotNow = lotRef.current;
     const view = cal.view || "angled";
     const now = Date.now();
+    // The camera's position from its ground rectangle (worked out again when the map changes).
+    let pc = null;
+    if (view === "angled" && cal.stalls.length) {
+      const key = JSON.stringify([cal.ground, cal.aspect, cal.stalls.map((st) => st.id), cal.lanes?.length]);
+      if (planCamRef.current.key !== key) {
+        let value = null;
+        try { value = planCameraFor(cal, lotNow); } catch { value = null; }
+        planCamRef.current = { key, value };
+        ledgerRef.current.reset(); parkedInRef.current.clear();
+      }
+      pc = planCamRef.current.value;
+    }
     const { tracks, events } = trackerRef.current.update(result.boxes, {
       now,
       still: isStill,
@@ -377,6 +397,12 @@ export default function LiveCamera({
       metersPerUnit: lotNow.metersPerUnit,
       hasStalls: cal.stalls.length > 0,
       locateAll: (list) => {
+        if (pc) {
+          const hit = matchByOutline(pc.outlines, list.map((v) => ({ ...pc.toSquare(v), ref: v })));
+          const out = new Map();
+          for (const [stallId, { vehicle }] of hit) out.set(vehicle.ref.key, cal.stalls.find((st) => st.id === stallId));
+          return out;
+        }
         const byStall = assignVehiclesToStalls(cal.stalls, list, view);
         const out = new Map();
         for (const [stallId, { vehicle }] of byStall) out.set(vehicle.key, cal.stalls.find((st) => st.id === stallId));
@@ -391,9 +417,10 @@ export default function LiveCamera({
       appearanceAt.current = now;
       try { appearanceRef.current = stallAppearance(imagePixels(el, 640), cal.stalls); } catch { appearanceRef.current = null; }
     }
-    const statuses = occupancyRef.current.update(cal.stalls, present, {
+    let statuses = occupancyRef.current.update(cal.stalls, present, {
       view, now, still: isStill, appearance: view === "overhead" ? appearanceRef.current : null,
     });
+    if (pc) statuses = readWithLedger(pc, cal, tracks, present, statuses, el, isStill, now);
     liveRef.current = { tracks, pending: trackerRef.current.pending(), statuses, lastBoxes: result.boxes };
     const c = occupancyCounts(cal.stalls, statuses);
     setCounts({ vehicles: tracks.filter((t) => t.state !== "lost").length, occupied: c.taken, free: c.open, ready: true });
@@ -419,6 +446,41 @@ export default function LiveCamera({
       freshPictureRef.current = false;
     }
   }, []);
+
+  // The plan-linked camera's reading: cars seen parking or leaving update the
+  // ledger; about every 2 s a look at the whole lot (cars by outline, bare
+  // pavement where no car is) does too. Without enough pavement in view to
+  // learn from, the usual reading is kept.
+  const readWithLedger = (pc, cal, tracks, present, statuses, el, isStill, now) => {
+    const ledger = ledgerRef.current, parkedIn = parkedInRef.current;
+    const byLabel = new Map(cal.stalls.map((st) => [st.label, st.id]));
+    for (const t of tracks) {
+      const id = t.motion === "parked" && t.spot_label ? byLabel.get(t.spot_label) : null;
+      if (id && parkedIn.get(t.key) !== id) { ledger.parked(id, now); parkedIn.set(t.key, id); }
+      else if (t.motion === "moving" && parkedIn.has(t.key)) { ledger.left(parkedIn.get(t.key), now); parkedIn.delete(t.key); }
+    }
+    if (!el || !(isStill || now - lookAt.current > 2000)) return pc.ready ? fromLedger(cal, statuses, now) : statuses;
+    lookAt.current = now;
+    let looksEmpty = null;
+    const boxes = present.filter((t) => t.motion !== "moving").map((t) => pc.toSquare(t));
+    try {
+      const pixels = imagePixels(el, 640);
+      looksEmpty = pavementCheck(pixels, { project: pc.cam.project, toPixel: pc.toPixel(pixels), aisle: pc.aisle, cars: tracks.map((t) => pc.toSquare(t)) });
+    } catch { looksEmpty = null; }
+    if (!looksEmpty) { pc.ready = false; return statuses; }
+    ledger.observe(readSpaces(pc.cam, pc.outlines, boxes, { looksEmpty }).verdicts, now);
+    pc.ready = true;
+    return fromLedger(cal, statuses, now);
+  };
+  const fromLedger = (cal, statuses, now) => {
+    const known = ledgerRef.current.statuses(cal.stalls.map((st) => st.id), now);
+    const out = new Map();
+    for (const st of cal.stalls) {
+      const k = known.get(st.id), prev = statuses.get(st.id);
+      out.set(st.id, { ...(prev || {}), status: k.status, since: k.since, changing: false, confidence: k.status === "unknown" ? 0 : prev?.confidence ?? 0.8, vehicle_id: k.status === "occupied" ? prev?.vehicle_id || "" : "" });
+    }
+    return out;
+  };
 
   useEffect(() => {
     if (source === SOURCES_IDLE) return undefined;
