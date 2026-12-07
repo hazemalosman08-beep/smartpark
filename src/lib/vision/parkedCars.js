@@ -277,6 +277,13 @@ export function pavementCheck(pixels, { project, toPixel, aisle, cars = [] }) {
  *  - a car lost from sight near some spaces: those free spaces become unknown;
  *  - never seen: unknown. The app never sends a driver to an unknown space.
  */
+/** Ids of the spaces whose centre is within r metres of space id's (geoms from planCameraFor). */
+export function neighbours(geoms, id, r = 3.5) {
+  const g = geoms.find((x) => x.id === id);
+  if (!g) return [];
+  return geoms.filter((x) => x.id !== id && Math.hypot(x.center.x - g.center.x, x.center.y - g.center.y) < r).map((x) => x.id);
+}
+
 export function createLedger({ freeMemoryMs = 15 * 60 * 1000, freeAfterSeen = 2 } = {}) {
   const state = new Map(); // id -> { status, since, checked, freeLooks }
   const set = (id, status, now) => {
@@ -295,10 +302,20 @@ export function createLedger({ freeMemoryMs = 15 * 60 * 1000, freeAfterSeen = 2 
           if (looks >= freeAfterSeen || !prev) set(id, "free", now);
           else state.set(id, { ...prev, freeLooks: looks });
         } else if (prev?.status === "occupied") state.set(id, { ...prev, freeLooks: 0 });
+        // free only while its empty ground is still seen: ground that went out of
+        // sight may have a car on it now that the camera put in the wrong space
+        else if (prev?.status === "free") set(id, "unknown", now);
       }
     },
-    parked(id, now) { set(id, "occupied", now); },
-    left(id, now) { set(id, "free", now); },
+    // A car seen parking: its space is taken. The camera can put it one space
+    // off, so the spaces right next to it (near) can no longer be promised free.
+    parked(id, now, near = []) {
+      set(id, "occupied", now);
+      for (const n of near) if (n !== id && state.get(n)?.status !== "occupied") set(n, "unknown", now);
+    },
+    // A car seen leaving: the space may be the wrong one, so it is not shown
+    // free until its empty ground is seen.
+    left(id, now) { set(id, "unknown", now); },
     lostNear(ids, now) { for (const id of ids) if (state.get(id)?.status !== "occupied") set(id, "unknown", now); },
     statuses(ids, now) {
       const out = new Map();

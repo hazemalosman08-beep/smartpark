@@ -20,7 +20,7 @@ import { detectSpacesWithModel } from "@/lib/vision/spaceModel";
 import { estimateTilt, refineTilt } from "@/lib/vision/autoTilt";
 import { findStallsByRows, imagePixels, stallAppearance } from "@/lib/vision/stallFinder";
 import { pointInPolygon, projectOnSegment } from "@/lib/vision/geometry";
-import { createLedger, matchByOutline, pavementCheck, planCameraFor, readSpaces } from "@/lib/vision/parkedCars";
+import { createLedger, matchByOutline, neighbours, pavementCheck, planCameraFor, readSpaces } from "@/lib/vision/parkedCars";
 
 const TOOLS = {
   fill: { label: "Fill missed row", icon: Wand2, points: 0, color: "#a3e635", hint: ["Click inside a row of spaces the app missed: the whole row is filled from its painted lines. Click again for another row."] },
@@ -456,7 +456,7 @@ export default function LiveCamera({
     const byLabel = new Map(cal.stalls.map((st) => [st.label, st.id]));
     for (const t of tracks) {
       const id = t.motion === "parked" && t.spot_label ? byLabel.get(t.spot_label) : null;
-      if (id && parkedIn.get(t.key) !== id) { ledger.parked(id, now); parkedIn.set(t.key, id); }
+      if (id && parkedIn.get(t.key) !== id) { ledger.parked(id, now, neighbours(pc.geoms, id)); parkedIn.set(t.key, id); }
       else if (t.motion === "moving" && parkedIn.has(t.key)) { ledger.left(parkedIn.get(t.key), now); parkedIn.delete(t.key); }
     }
     if (!el || !(isStill || now - lookAt.current > 2000)) return pc.ready ? fromLedger(cal, statuses, now) : statuses;

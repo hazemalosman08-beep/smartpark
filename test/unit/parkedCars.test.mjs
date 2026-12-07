@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cameraFromGround, combineReads, createLedger, groundSeen, matchByOutline, readSpaces, stallOutlines } from "../../src/lib/vision/parkedCars.js";
+import { cameraFromGround, combineReads, createLedger, groundSeen, neighbours, matchByOutline, readSpaces, stallOutlines } from "../../src/lib/vision/parkedCars.js";
 
 // A real pinhole camera: 9 m up at (0, -12), looking at (20, 15) on the ground, 4K, 90°.
 function trueCamera() {
@@ -79,8 +79,20 @@ test("ledger: a parked car keeps its space while hidden; leaving frees it; unsee
   assert.equal(L.statuses(["b"], 6000).get("b").status, "unknown");
   // a free space not looked at for too long is unknown
   assert.equal(L.statuses(["a"], 5000 + 61000).get("a").status, "unknown");
+  // leaving: not free until the empty ground is seen (the camera may have the wrong space)
   L.parked("c", 7000); L.left("c", 8000);
-  assert.equal(L.statuses(["c"], 8000).get("c").status, "free");
+  assert.equal(L.statuses(["c"], 8000).get("c").status, "unknown");
+  L.observe(new Map([["c", { verdict: "free" }]]), 9000);
+  assert.equal(L.statuses(["c"], 9000).get("c").status, "free");
+  // free ground that goes out of sight is no longer promised free
+  L.observe(new Map([["c", { verdict: "unseen" }]]), 9500);
+  assert.equal(L.statuses(["c"], 9500).get("c").status, "unknown");
+  // parking: the spaces right next to it are no longer promised free (it may be one off)
+  L.observe(new Map([["d", { verdict: "free" }], ["e", { verdict: "free" }]]), 10000);
+  L.parked("d", 11000, neighbours([{ id: "d", center: { x: 0, y: 0 } }, { id: "e", center: { x: 2.6, y: 0 } }, { id: "f", center: { x: 9, y: 0 } }], "d"));
+  const t = L.statuses(["d", "e"], 11000);
+  assert.equal(t.get("d").status, "occupied");
+  assert.equal(t.get("e").status, "unknown");
 });
 
 function norm(v) { const l = Math.hypot(...v); return v.map((x) => x / l); }
