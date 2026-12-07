@@ -103,7 +103,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const candidates = tracks.filter((t) => (t.state !== "lost" && t.motion === "moving") || t.vehicle_id === driverId).slice(0, 6);
   // A stopped camera means no live position any more.
   useEffect(() => { if (driverId && source === "simulated") setDriverId(null); }, [source, driverId]);
-  useEffect(() => { setProgress(0); }, [g.target?.id, g.route]);
+  useEffect(() => { setProgress(0); }, [g.target?.id]); // a re-planned route keeps the progress (the scene carries on)
 
   useEffect(() => {
     const t = setInterval(() => setClock(new Date()), 15000);

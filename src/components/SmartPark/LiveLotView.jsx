@@ -13,7 +13,9 @@ import { withSurroundings } from "@/lib/feedPlacement";
 // trip (from "Take me there"): { targetId, label, driveLink } — the guide
 // leads to that space, and the driver can start driving directions.
 export default function LiveLotView({ feed, lotName, surroundings = null, onBack, trip = null }) {
-  const calibration = useMemo(() => normalizeCalibration(feed.calibration), [feed.calibration]);
+  // By content: a copy of the same plan (reloaded from the server) must not rebuild the guide.
+  const calKey = JSON.stringify(feed.calibration);
+  const calibration = useMemo(() => normalizeCalibration(feed.calibration), [calKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The lot, with the real buildings around it from the map (their outlines
   // and names). A building drawn by hand where the map has a real one is
   // left out; the hand-drawn door (where people walk to) stays.

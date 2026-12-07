@@ -714,9 +714,16 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   } : {});
 
   // Inside a lot: the real buildings around it (from the map) in its guide.
+  // Kept the same while they are the same (new demo readings every few seconds
+  // must not rebuild the guide: that made the car jump and the screen stutter).
+  const lastInside = useRef({ key: "", value: null });
   const insideBuildings = useMemo(() => {
     const ll = insideFeed && liveLots.find((l) => l.feedId === insideFeed.id);
-    return ll ? buildingsAround(osm?.buildings, ll.spaces, ll.placement) : null;
+    const value = ll ? buildingsAround(osm?.buildings, ll.spaces, ll.placement) : null;
+    const key = JSON.stringify(value);
+    if (key === lastInside.current.key) return lastInside.current.value;
+    lastInside.current = { key, value };
+    return value;
   }, [insideFeed?.id, liveLots, osm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The trip down to one space: the free space closest to the building

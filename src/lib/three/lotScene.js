@@ -310,7 +310,10 @@ export class LotScene {
     this.routeKey = key;
     this.data.route = route;
     this.data.target = target;
-    if (newTarget || !live) this.ghost = { d: 0, pause: 0 };
+    // A new space: from the start. The same space, re-planned: the car carries on
+    // from where it is on the new route (no jump back to the entrance).
+    if (newTarget || !this.ghostPose) this.ghost = { d: 0, pause: 0 };
+    else if (!live) this.ghost = { d: nearestAlong(route, { x: this.ghostPose.x / this.m, y: this.ghostPose.z / this.m }), pause: 0 };
     this.buildRoute();
     this.buildMarker();
   }
@@ -797,9 +800,9 @@ export class LotScene {
       if (this.ghost.pause > 0) this.ghost.pause -= dt;
       else {
         this.ghost.d += (4 / this.m) * dt;
-        if (this.ghost.d >= lotLen) { this.ghost.d = lotLen; this.ghost.pause = 2.5; this.ghost.restart = true; }
+        // Arrived: the car stays in the space (it does not jump back to the entrance).
+        if (this.ghost.d >= lotLen) this.ghost.d = lotLen;
       }
-      if (this.ghost.pause <= 0 && this.ghost.restart) { this.ghost.d = 0; this.ghost.restart = false; }
       const p = pointAlong(route, this.ghost.d);
       const last = route.length >= 2 ? Math.atan2(route[route.length - 1].y - route[route.length - 2].y, route[route.length - 1].x - route[route.length - 2].x) : 0;
       egoPose = { x: p.x * this.m, z: p.y * this.m, heading: p.done ? last : p.heading };
@@ -1120,4 +1123,18 @@ function edgeTrees(lot, footprints, m) {
 // Every way into the lot (the first is the main entrance).
 function gatesOf(lot) {
   return lot.entrances?.length ? lot.entrances : lot.entrance ? [lot.entrance] : [];
+}
+
+// How far along a route (lot units) the point nearest to p is.
+function nearestAlong(route, p) {
+  let best = Infinity, at = 0, run = 0;
+  for (let i = 1; i < (route?.length || 0); i += 1) {
+    const a = route[i - 1], b = route[i];
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+    const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (len * len))) : 0;
+    const d = Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
+    if (d < best) { best = d; at = run + t * len; }
+    run += len;
+  }
+  return at;
 }
