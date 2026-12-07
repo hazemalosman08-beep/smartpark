@@ -27,8 +27,10 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
   // null: one building below the first lot, placed automatically.
   const [buildings, setBuildings] = useState(initial?.buildings || null);
   const [door, setDoor] = useState(initial?.door || null); // null: automatic
+  // Ways into the lot, in metres (null: one, at the end of the side road).
+  const [entrances, setEntrances] = useState(initial?.entrances || null);
   const [selected, setSelected] = useState(null);
-  const options = { sections: sections.map((sec) => ({ counts: sec.rows, stretch: sec.stretch })), buildingSide, entranceSide, accessible: Number(accessible) || 0, buildingName, buildings, door };
+  const options = { sections: sections.map((sec) => ({ counts: sec.rows, stretch: sec.stretch })), buildingSide, entranceSide, accessible: Number(accessible) || 0, buildingName, buildings, door, entrances };
   const cal = useMemo(() => buildLot(options), [JSON.stringify(options)]);
   const editSection = (k, f) => setSections((all) => all.map((sec, j) => (j === k ? f(sec) : sec)));
   const setCount = (k, n) => editSection(k, (sec) => ({ ...sec, rows: Array.from({ length: n }, (_, i) => sec.rows[i] ?? sec.rows[sec.rows.length - 1] ?? "10") }));
@@ -36,7 +38,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
   const firstRow = (k) => sections.slice(0, k).reduce((t, sec) => t + sec.rows.length, 0);
   const applyPreset = (p) => {
     setSections((p.sections || [{ counts: p.counts, stretch: false }]).map((sec) => ({ rows: sec.counts.map(String), stretch: Boolean(sec.stretch) }))); setBuildingSide(p.buildingSide); setEntranceSide(p.entranceSide);
-    setAccessible(String(p.accessible)); setBuildingName(p.buildingName); setBuildings(p.buildings || null); setDoor(null); setSelected(null);
+    setAccessible(String(p.accessible)); setBuildingName(p.buildingName); setBuildings(p.buildings || null); setDoor(null); setEntrances(p.entrances || null); setSelected(null);
   };
 
   const hb = cal?.handBuilt;
@@ -60,6 +62,17 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
     setBuildings((list) => list.map((b, j) => (j === i ? { ...b, name } : b)));
     if (i === 0) setBuildingName(name);
   };
+  // Entrances: the automatic one becomes an ordinary one the first time one is added or moved.
+  const gates = () => entrances || (hb?.entranceAt ? [hb.entranceAt] : []);
+  const addEntrance = () => {
+    if (!hb) return;
+    const g = gates();
+    // On the far side of the lot from the first one; then drag it where it belongs.
+    const a = g[0] || hb.entranceAt;
+    const far = { x: frame.minX + frame.W - (a.x - frame.minX), y: a.y };
+    setEntrances([...g, round(far)]);
+  };
+  const removeEntrance = (i) => { const g = gates().filter((_, j) => j !== i); setEntrances(g.length ? g : null); };
   const removeBuilding = (i) => { changeBuildings((list) => list.filter((_, j) => j !== i)); if (i === 0) setDoor(null); setSelected(null); };
   const makeMain = (i) => {
     changeBuildings((list) => [list[i], ...list.filter((_, j) => j !== i)]);
@@ -73,13 +86,16 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
   const drag = useRef(null);
   const pointer = (e) => {
     const r = svgRef.current.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * frame.W, y: ((e.clientY - r.top) / r.height) * frame.H };
+    // The preview has a margin (pad) round the plan, so dots on its edge can be grabbed.
+    const pd = Math.max(frame.W, frame.H) * 0.04;
+    return { x: ((e.clientX - r.left) / r.width) * (frame.W + 2 * pd) - pd, y: ((e.clientY - r.top) / r.height) * (frame.H + 2 * pd) - pd };
   };
   const startDrag = (e, kind, i = 0) => {
     if (!frame) return;
     e.stopPropagation();
     svgRef.current.setPointerCapture?.(e.pointerId);
     const list = explicit();
+    if (kind === "entrance") { drag.current = { kind, i, start: pointer(e), frame: { ...frame }, gates: gates() }; return; }
     if (kind !== "door") setSelected(list[i]?.id || null);
     drag.current = { kind, i, start: pointer(e), frame: { ...frame }, list, door: hb.doorAt };
     if (!buildings && kind !== "door") setBuildings(list);
@@ -90,6 +106,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
     const p = pointer(e);
     const f = d.frame;
     if (d.kind === "door") { setDoor(round(fromDisp(p, f))); return; }
+    if (d.kind === "entrance") { setEntrances(d.gates.map((g, j) => (j === d.i ? round(fromDisp(p, f)) : g))); return; }
     const b = d.list[d.i];
     if (!b) return;
     const disp = b.points.map((q) => toDisp(q, f));
@@ -119,6 +136,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
   const pt = (p) => `${(p.x / 100) * W},${(p.y / 100) * H}`;
   const at = (p) => ({ x: (p.x / 100) * W, y: (p.y / 100) * H });
   const dot = Math.max(W, H) * 0.012;
+  const pad = Math.max(W, H) * 0.04;
   const list = buildings || [{ id: "main", name: buildingName, auto: true }];
   const sel = drawn.findIndex((b) => b.id === selected);
   const selBox = sel >= 0 && frame ? (() => {
@@ -193,11 +211,26 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
                 {door && <button type="button" onClick={() => setDoor(null)} className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 ring-1 ring-white/15 hover:bg-white/5">Door: back to automatic</button>}
               </div>
             </fieldset>
+            <fieldset className="flex flex-col gap-2 rounded-lg p-2 ring-1 ring-white/10">
+              <legend className="text-xs font-semibold text-neutral-200">Entrances</legend>
+              <p className="text-[11px] text-neutral-400">Every way cars drive into the lot. Drag the numbered white dots on the preview. Drivers are guided from the entrance they arrive at.</p>
+              {gates().map((g, i) => (
+                <div key={`e${i}`} className="flex items-center gap-1.5 text-sm">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-[#0e1524]">{i + 1}</span>
+                  <span className="flex-1 text-neutral-200">Entrance {i + 1}{i === 0 ? <span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-neutral-300">Main</span> : null}</span>
+                  {gates().length > 1 && <button type="button" onClick={() => removeEntrance(i)} aria-label={`Remove entrance ${i + 1}`} className="shrink-0 rounded p-1 text-neutral-400 hover:text-red-300"><X className="h-3.5 w-3.5" /></button>}
+                </div>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={addEntrance} className="rounded-lg px-3 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">+ Add an entrance</button>
+                {entrances && <button type="button" onClick={() => setEntrances(null)} className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 ring-1 ring-white/15 hover:bg-white/5">Entrances: back to automatic</button>}
+              </div>
+            </fieldset>
           </div>
           <div className="flex flex-col gap-2">
             <div className="overflow-hidden rounded-xl bg-[#121a27] ring-1 ring-white/10">
               {cal ? (
-                <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} style={{ aspectRatio: String(cal.aspect) }} className="block w-full select-none" aria-label="Preview of the lot"
+                <svg ref={svgRef} viewBox={`${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}`} style={{ aspectRatio: String((W + 2 * pad) / (H + 2 * pad)) }} className="block w-full select-none" aria-label="Preview of the lot"
                   onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onPointerDown={() => setSelected(null)}>
                   {cal.lanes.map((l) => <polyline key={l.id} points={l.points.map(pt).join(" ")} fill="none" stroke="#2f76f6" strokeOpacity="0.5" strokeWidth="6" strokeLinecap="round" />)}
                   {cal.stalls.map((s) => <polygon key={s.id} points={s.poly.map(pt).join(" ")} fill={s.kind === "accessible" ? "rgba(59,130,246,0.55)" : "rgba(34,197,94,0.45)"} stroke="#fff" strokeOpacity="0.8" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />)}
@@ -218,7 +251,13 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
                       <circle cx={selBox.x1} cy={selBox.y1} r={dot * 1.1} fill="#fff" stroke="#0e1524" strokeWidth="1" vectorEffect="non-scaling-stroke" />
                     </g>
                   )}
-                  <circle cx={at(cal.entrance).x} cy={at(cal.entrance).y} r={dot} fill="#f8fafc" />
+                  {(cal.entrances?.length ? cal.entrances : [cal.entrance]).map((q, i) => (
+                    <g key={`gate-${i}`} style={{ cursor: "grab", touchAction: "none" }} onPointerDown={(e) => startDrag(e, "entrance", i)}>
+                      <circle cx={at(q).x} cy={at(q).y} r={dot * 3} fill="transparent" />
+                      <circle cx={at(q).x} cy={at(q).y} r={dot * 1.2} fill="#f8fafc" stroke="#0e1524" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                      <text x={at(q).x} y={at(q).y} fontSize={dot * 1.4} textAnchor="middle" dominantBaseline="central" fill="#0e1524" fontWeight="700" pointerEvents="none">{i + 1}</text>
+                    </g>
+                  ))}
                   {cal.building && (
                     <g style={{ cursor: "grab", touchAction: "none" }} onPointerDown={(e) => startDrag(e, "door")}>
                       <circle cx={at(cal.building).x} cy={at(cal.building).y} r={dot * 3} fill="transparent" />
@@ -229,7 +268,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
               ) : <p className="p-6 text-center text-sm text-neutral-400">Give at least one row a number of spaces.</p>}
             </div>
             <p className="text-xs text-neutral-400">
-              {cal ? <>{total} spaces · about {hb.widthM} × {hb.lengthM} m · <span className="text-white">white dot</span> = entrance, <span className="text-amber-300">orange dot</span> = {cal.building?.name || "building"} door (drag it), <span className="text-blue-300">blue</span> = accessible</> : null}
+              {cal ? <>{total} spaces · about {hb.widthM} × {hb.lengthM} m · <span className="text-white">white dots</span> = entrances (drag them), <span className="text-amber-300">orange dot</span> = {cal.building?.name || "building"} door (drag it), <span className="text-blue-300">blue</span> = accessible</> : null}
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Cancel</button>

@@ -31,6 +31,9 @@ export function normalizeCalibration(value) {
   c.lanes = Array.isArray(c.lanes) ? c.lanes.filter((l) => l?.points?.length >= 2) : [];
   c.footprints = Array.isArray(c.footprints) ? c.footprints.filter((f) => f?.points?.length >= 3) : [];
   c.buildings = Array.isArray(c.buildings) ? c.buildings.filter((b) => Number.isFinite(b?.x) && Number.isFinite(b?.y)) : [];
+  // Every way into the lot (staff can add more); the first is the main one (= entrance).
+  c.entrances = Array.isArray(c.entrances) ? c.entrances.filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)) : [];
+  if (c.entrances.length) c.entrance = c.entrances[0];
   if (!(c.aspect > 0)) c.aspect = 16 / 9;
   return c;
 }
@@ -204,6 +207,7 @@ export function deriveLot(calibration) {
   });
   const lanes = c.lanes.map((l) => ({ ...l, points: l.points.map(toLot) }));
   const entrance = c.entrance ? toLot(c.entrance) : null;
+  const entrances = c.entrances.length ? c.entrances.map(toLot) : entrance ? [entrance] : [];
   const building = c.building ? toLot(c.building) : null;
   const exit = c.exit ? toLot(c.exit) : null;
   // Every destination drivers can pick; the first is the main building.
@@ -227,7 +231,7 @@ export function deriveLot(calibration) {
   // Bounds: the ground rectangle (grown to include anything drawn outside it).
   // Without a ground calibration the plan is cropped to what was mapped, so sky
   // and buildings in the camera picture do not take up the plan.
-  const pts = [...stalls.flatMap((s) => s.poly), ...lanes.flatMap((l) => l.points), entrance, exit, ...buildings].filter(Boolean)
+  const pts = [...stalls.flatMap((s) => s.poly), ...lanes.flatMap((l) => l.points), ...entrances, exit, ...buildings].filter(Boolean)
     .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
   const rectified = Boolean(quad?.length === 4 && c.ground.width > 0);
   let minX = 0, minY = 0, maxX = width, maxY = height;
@@ -248,7 +252,7 @@ export function deriveLot(calibration) {
   return {
     calibration: c, H, toLot, toCamera, width, height, metersPerUnit,
     bounds: { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
-    stalls, lanes, entrance, exit, building, buildings, footprints, scaleSource,
+    stalls, lanes, entrance, entrances, exit, building, buildings, footprints, scaleSource,
     rectified,
   };
 }

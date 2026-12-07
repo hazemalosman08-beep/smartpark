@@ -8,7 +8,7 @@ import {
 import DriverMap from "@/components/SmartPark/DriverMap";
 import { webglAvailable } from "@/lib/three/webgl";
 import useGuidance from "@/hooks/useGuidance";
-import { directionsFor, occupancyCounts } from "@/lib/vision/lot";
+import { directionsFor, distancesFrom, occupancyCounts } from "@/lib/vision/lot";
 import { nextManeuver } from "@/lib/vision/navigation";
 
 const Guide3D = lazy(() => import("@/components/SmartPark/Guide3D"));
@@ -33,7 +33,8 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [clock, setClock] = useState(() => new Date());
   const can3d = useMemo(() => webglAvailable(), []);
   const [dim, setDim] = useState(() => (can3d ? loadPref("smartpark.guide.dim", "3d") : "2d"));
-  const [view, setView] = useState(() => loadPref("smartpark.guide.view", "driver"));
+  // "Take me there" always opens behind the car (the chase view), like a maps app.
+  const [view, setView] = useState(() => (nav ? "driver" : loadPref("smartpark.guide.view", "driver")));
   const [theme, setTheme] = useState(() => loadPref("smartpark.guide.theme", "dark"));
   const [photo, setPhoto] = useState(false);
   const [destinationId, setDestinationId] = useState(null);
@@ -45,7 +46,24 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   useEffect(() => savePref("smartpark.guide.view", view), [view]);
   useEffect(() => savePref("smartpark.guide.theme", theme), [theme]);
 
-  const g = useGuidance({ lot, graph, fromEntrance, statuses, tracks, features, destinationId, accessible, driverId, targetId });
+  // Lots with more than one way in: the route starts at the entrance the
+  // driver arrives at (picked on the trip, or here).
+  const entrances = lot.entrances?.length ? lot.entrances : lot.entrance ? [lot.entrance] : [];
+  const [startAt, setStartAt] = useState(() => Math.min(nav?.startAt || 0, Math.max(0, entrances.length - 1)));
+  const startLot = useMemo(() => (startAt > 0 && entrances[startAt] ? { ...lot, entrance: entrances[startAt] } : lot), [lot, startAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fromStart = useMemo(() => (startLot === lot ? fromEntrance : distancesFrom(graph, startLot.entrance)), [startLot, lot, graph, fromEntrance]);
+  const [showSteps, setShowSteps] = useState(true);
+  // The turn-by-turn card's height: the 3D view keeps the car above it.
+  const cardRef = useRef(null);
+  const [cardH, setCardH] = useState(0);
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setCardH(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [Boolean(nav)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const g = useGuidance({ lot: startLot, graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
   const { total, open, unknown, percent: pct } = occupancyCounts(lot.stalls, statuses);
   const full = total > 0 && open === 0;
   const steps = useMemo(() => directionsFor(g.route, g.target, lot.metersPerUnit), [g.route, g.target, lot.metersPerUnit]);
@@ -110,7 +128,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
               <Guide3D
                 lot={lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={setProgress} resetKey={resetKey}
+                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={setProgress} resetKey={resetKey} insetBottom={nav ? cardH : 0}
               />
             </Suspense>
           ) : (
@@ -173,7 +191,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
 
           {/* turn-by-turn: the bottom card (space, walk, drive there, exit), as a maps app */}
           {nav && (
-            <div className="absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-3 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur"
+            <div ref={cardRef} className="absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-3 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur"
               style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)" }}>
               {nav.test && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
               <div className="flex items-center gap-3">
@@ -182,7 +200,39 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   <p className="truncate text-lg font-bold">{g.target ? <>Space <span className="text-emerald-300">{g.target.label}</span></> : "No free space right now"}{g.target ? <span className="text-sm font-normal text-slate-300"> · {Math.round(remaining)} m drive</span> : null}</p>
                   <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
                 </div>
+                {g.target && <button onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps}
+                  className="shrink-0 rounded-full bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 lg:hidden">{showSteps ? "Hide steps" : "Steps"}</button>}
               </div>
+              {g.target && (
+                <div className="mt-2 flex items-center justify-around gap-2 rounded-2xl bg-white/5 px-3 py-1.5 text-center lg:hidden">
+                  <Stat value={remaining < 60 * 2.8 ? "< 1 min" : `${Math.round(remaining / 2.8 / 60)} min`} label="arrival est." />
+                  <Stat value={`${Math.round(remaining)} m`} label="to go" />
+                  {wk && <Stat value={`${wk.meters} m`} label="walk" />}
+                </div>
+              )}
+              {entrances.length > 1 && (
+                <div className="mt-2 flex items-center gap-1.5 overflow-x-auto text-xs">
+                  <span className="shrink-0 text-slate-400">Coming in at</span>
+                  {entrances.map((_, i) => (
+                    <button key={i} onClick={() => setStartAt(i)} aria-pressed={startAt === i}
+                      className={`shrink-0 rounded-full px-2.5 py-1 font-semibold ring-1 ${startAt === i ? "bg-white text-[#0d1318] ring-white" : "text-slate-200 ring-white/20 hover:bg-white/10"}`}>Entrance {i + 1}</button>
+                  ))}
+                </div>
+              )}
+              {g.target && showSteps && (
+                <ol className="mt-2 max-h-[15vh] space-y-1.5 overflow-y-auto pr-1 sm:max-h-[26vh] lg:hidden">
+                  {allSteps.map((step, i) => {
+                    const Icon = STEP_ICON[step.text.startsWith("Make a U-turn") ? "uturn" : step.kind] || ArrowUp;
+                    const last = step.kind === "park";
+                    return (
+                      <li key={i} className="flex items-center gap-2.5">
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${last ? "bg-emerald-400 text-emerald-950" : "bg-white/5 text-slate-200"}`}><Icon className="h-4 w-4" /></span>
+                        <span className={`text-sm ${last ? "font-semibold text-emerald-200" : "text-slate-200"}`}>{step.text}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
             </div>
           )}
           {/* trip summary */}
@@ -213,7 +263,8 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
         </section>
 
         {/* information */}
-        {!nav && <aside className="flex flex-col gap-3 lg:w-[340px] lg:shrink-0">
+        {/* the side panel: also on the drivers' full-screen guide on wide screens */}
+        {<aside className={nav ? "hidden min-h-0 w-[360px] shrink-0 flex-col gap-3 overflow-y-auto p-4 lg:order-first lg:flex" : "flex flex-col gap-3 lg:w-[340px] lg:shrink-0"}>
           <section className="rounded-2xl bg-white/[0.03] p-5 ring-1 ring-white/5">
             <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">Spaces available</p>
             <div className="mt-2 flex items-end gap-2">

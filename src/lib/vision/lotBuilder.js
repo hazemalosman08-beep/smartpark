@@ -73,7 +73,7 @@ const cleanBuildings = (list) => (Array.isArray(list) ? list : [])
  * when no row has a space. Its handBuilt.frame turns the plan's percentages
  * back into builder metres (for editing on the preview).
  */
-export function buildLot({ sections = null, counts = [], stretch = false, buildingSide = "bottom", entranceSide = "left", accessible = 2, buildingName = "Main building", buildings = null, door = null } = {}) {
+export function buildLot({ sections = null, counts = [], stretch = false, buildingSide = "bottom", entranceSide = "left", accessible = 2, buildingName = "Main building", buildings = null, door = null, entrances = null } = {}) {
   const secs = (sections || [{ counts, stretch }]).map((sec) => ({ rows: cleanCounts(sec.counts), stretch: Boolean(sec.stretch) })).filter((sec) => sec.rows.length);
   if (!secs.length) return null;
   const sideX = MARGIN + LANE / 2; // side road from the entrance, centre line
@@ -136,6 +136,7 @@ export function buildLot({ sections = null, counts = [], stretch = false, buildi
     order.slice(0, Math.max(0, Math.min(stalls.length, Math.round(accessible) || 0))).forEach(({ st }) => { st.kind = "accessible"; });
   }
 
+  const gates = (Array.isArray(entrances) ? entrances : []).filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map((p) => ({ x: p.x, y: p.y }));
   const topY = first.laneYs[0]; // every section starts at the same top lane
   const last = (l) => l.laneYs[l.laneYs.length - 1];
   const lanes = [
@@ -160,6 +161,8 @@ export function buildLot({ sections = null, counts = [], stretch = false, buildi
     stalls,
     lanes,
     entrance: P(sideX, lotH), // the end of the side road, so the route starts driving into the lot
+    // Ways in placed by staff (metres): the first is the main one.
+    ...(gates.length ? { entrances: gates.map(Pp) } : {}),
     building: doorP ? { ...doorP, name: mainName } : null,
     // The other named buildings: places drivers can pick to walk to.
     buildings: blds.slice(1).filter((b) => b.name.trim()).map((b) => ({ id: `bld-${b.id}`, name: b.name.trim(), ...Pp(centreOf(b.points)) })),
@@ -167,6 +170,7 @@ export function buildLot({ sections = null, counts = [], stretch = false, buildi
     handBuilt: {
       sections: secs.map((sec) => ({ counts: sec.rows, stretch: sec.stretch })), buildingSide, entranceSide, accessible, buildingName: mainName,
       buildings: auto ? null : blds, door: door && doorM ? doorM : null,
+      entrances: gates.length ? gates : null, entranceAt: { x: sideX, y: lotH },
       // Every building as drawn (also the automatic one), and the frame that
       // turns the plan's % back into builder metres.
       drawn: blds.map((b) => ({ ...b, auto: Boolean(b.auto) })), doorAt: doorM,

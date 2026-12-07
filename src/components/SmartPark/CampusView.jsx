@@ -542,14 +542,18 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = navigator.geolocation.watchPosition((p) => setMe({ lat: p.coords.latitude, lon: p.coords.longitude }), () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     return () => navigator.geolocation.clearWatch(id);
   }, [staff, Boolean(osm)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const meToLots = useMemo(() => {
-    if (!me || !osm?.parking?.length) return null;
+  const meAt = useMemo(() => {
+    if (!me || !osm) return null;
     const b = toLocalBox(osm.bounds, { minlat: me.lat, maxlat: me.lat, minlon: me.lon, maxlon: me.lon });
-    const at = { x: b.minX, y: b.minY };
+    return { x: b.minX, y: b.minY };
+  }, [me, osm]);
+  const meToLots = useMemo(() => {
+    if (!meAt || !osm?.parking?.length) return null;
+    const at = meAt;
     let d = Infinity;
     for (const l of osm.parking) if (l.outer?.length > 2) d = Math.min(d, insidePoly(at, l.outer) ? 0 : pointToPolygon(at, l.outer).d);
     return d;
-  }, [me, osm]);
+  }, [meAt, osm]);
   const reallyNear = meToLots !== null && meToLots <= NEAR_M;
   const near = staff || atEntrance || reallyNear;
   const occ = useMemo(() => {
@@ -666,7 +670,15 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const takeMeThere = () => {
     const t = shownTrip?.target;
     if (!t) return false;
-    setInsideTrip({ targetId: t.spaceId, label: t.label, test: !reallyNear });
+    // A lot with several ways in: the route starts at the one nearest the driver (GPS).
+    const ll = liveLots.find((l) => l.feedId === t.feedId);
+    const gates = ll?.plan.entrances || [];
+    let startAt = 0;
+    if (reallyNear && meAt && gates.length > 1) {
+      const d = gates.map((e) => { const c = toCampus(e, ll.placement); return Math.hypot(c.x - meAt.x, c.y - meAt.y); });
+      startAt = d.indexOf(Math.min(...d));
+    }
+    setInsideTrip({ targetId: t.spaceId, label: t.label, test: !reallyNear, startAt });
     setTrip((x) => (x ? { ...x, locked: { spaceId: t.spaceId, feedId: t.feedId }, fly: false } : x));
     setInsideId(t.feedId);
     return true;

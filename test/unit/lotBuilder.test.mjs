@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildLot, MOSQUE_PRESET, planToMetres } from "../../src/lib/vision/lotBuilder.js";
-import { buildLaneGraph, deriveLot, routeToStall } from "../../src/lib/vision/lot.js";
+import { buildLaneGraph, deriveLot, normalizeCalibration, pathLength, routeToStall } from "../../src/lib/vision/lot.js";
 
 test("a hand-built lot has every space, lanes, an entrance and the building", () => {
   const cal = buildLot(MOSQUE_PRESET);
@@ -61,4 +61,23 @@ test("a door moved by hand stays; accessible spaces follow it", () => {
   assert.deepEqual(cal.handBuilt.door, { x: 82.4, y: 70 });
   const acc = cal.stalls.filter((s) => s.kind === "accessible").map((s) => planToMetres(s.centroid || { x: s.poly.reduce((t, p) => t + p.x, 0) / 4, y: s.poly.reduce((t, p) => t + p.y, 0) / 4 }, cal.handBuilt.frame));
   for (const a of acc) assert.ok(a.x > 60, `accessible space at x ${a.x} is far from the moved door`);
+});
+
+test("staff can add entrances: each one routes into the lot", () => {
+  const one = buildLot({ counts: [10, 10] });
+  const at = one.handBuilt.entranceAt;
+  const far = { x: one.handBuilt.frame.minX + one.handBuilt.frame.W - 2, y: at.y };
+  const cal = buildLot({ counts: [10, 10], entrances: [at, far] });
+  assert.equal(cal.entrances.length, 2);
+  assert.deepEqual(cal.handBuilt.entrances, [at, far]);
+  const lot = deriveLot(normalizeCalibration(cal));
+  assert.equal(lot.entrances.length, 2);
+  assert.deepEqual(lot.entrance, lot.entrances[0]);
+  const graph = buildLaneGraph(lot.lanes);
+  const stall = lot.stalls[lot.stalls.length - 1];
+  const a = pathLength(routeToStall(lot, graph, stall, lot.entrances[0]));
+  const b = pathLength(routeToStall(lot, graph, stall, lot.entrances[1]));
+  assert.ok(a > 0 && b > 0 && Math.abs(a - b) > 1, `different routes (${a}, ${b})`);
+  // Without entrances: one, as before.
+  assert.equal(deriveLot(normalizeCalibration(one)).entrances.length, 1);
 });

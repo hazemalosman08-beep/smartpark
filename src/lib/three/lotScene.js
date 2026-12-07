@@ -228,9 +228,20 @@ export class LotScene {
 
   resize(w, h) {
     if (!w || !h) return;
+    this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    // A card over the bottom of the screen: the view is centred on what shows above it.
+    const inset = Math.min(this.insetBottom || 0, h * 0.6);
+    if (inset > 0) this.camera.setViewOffset(w, h, 0, inset * 0.7, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Pixels at the bottom covered by a card (the turn-by-turn card). */
+  setInset(px) {
+    this.insetBottom = Math.max(0, px || 0);
+    if (this.size) this.resize(this.size.w, this.size.h);
   }
 
   dispose() {
@@ -418,7 +429,7 @@ export class LotScene {
         for (let i = 1; i < P.length; i += 1) quads.push(stripe(this.W(P[i - 1], 0), this.W(P[i], 0), laneW));
         joints.push(...P);
       }
-      if (lot.entrance) joints.push(lot.entrance);
+      joints.push(...gatesOf(lot));
       if (quads.length) {
         const pave = new THREE.Mesh(mergeQuads(quads), asphalt);
         pave.position.y = -0.01;
@@ -519,7 +530,8 @@ export class LotScene {
     }
 
     // Entrance and buildings (destinations).
-    if (lot.entrance) this.addPin(lot.entrance, "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3, priority: 70 });
+    const gates = gatesOf(lot);
+    for (const [i, gate] of gates.entries()) this.addPin(gate, gates.length > 1 ? `ENTRANCE ${i + 1}` : "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3, priority: 70 });
     for (const bld of this.embedded ? [] : lot.buildings || []) {
       const dest = this.data.destinationId ? bld.id === this.data.destinationId : bld === lot.buildings[0];
       this.addPin(bld, bld.name.toUpperCase(), { bg: dest ? "#f59e0b" : "#78716c", fg: dest ? "#1c1917" : "#fff", height: footprints.some((f) => inside(bld, f.outer)) ? BUILDING_HEIGHT + 3 : 4, priority: dest ? 90 : 40 });
@@ -673,7 +685,7 @@ export class LotScene {
     // A whole complex: frame the whole satellite picture.
     if (lot.campus && rect) return { minX: rect.x * this.m, maxX: (rect.x + rect.w) * this.m, minZ: rect.y * this.m, maxZ: (rect.y + rect.h) * this.m };
     const pts = lot.stalls.length ? lot.stalls.flatMap((s) => s.poly) : [{ x: lot.bounds.x, y: lot.bounds.y }, { x: lot.bounds.x + lot.bounds.w, y: lot.bounds.y + lot.bounds.h }];
-    if (lot.entrance) pts.push(lot.entrance);
+    pts.push(...gatesOf(lot));
     // The lot's own buildings; the map's buildings around it (osm-…) are
     // there to zoom out to, not part of "the whole lot".
     if (withBuildings) for (const f of lot.footprints || []) if (!String(f.id || "").startsWith("osm-")) pts.push(...f.points);
@@ -709,8 +721,17 @@ export class LotScene {
     this.ray.set(from, dir.normalize());
     this.ray.far = dist;
     const hit = top ? new Set() : new Set(this.ray.intersectObjects(list.map((b) => b.mesh), false).map((h) => h.object));
+    // Behind the car: also the buildings right beside the camera and the road
+    // ahead (walls either side of a narrow drive would fill the screen).
+    if (this.mode === "driver") {
+      const mid = from.clone().lerp(to, 0.5);
+      for (const b of list) {
+        b.box = b.box || new THREE.Box3().setFromObject(b.mesh);
+        if (b.box.distanceToPoint(from) < 8 || b.box.distanceToPoint(mid) < 6 || b.box.distanceToPoint(to) < 4) hit.add(b.mesh);
+      }
+    }
     for (const b of list) {
-      const want = hit.has(b.mesh) ? 0.15 : 1;
+      const want = hit.has(b.mesh) ? 0.1 : 1;
       for (const mat of b.mesh.material) {
         mat.opacity += (want - mat.opacity) * 0.25;
         mat.depthWrite = mat.opacity > 0.9;
@@ -721,10 +742,10 @@ export class LotScene {
 
   driverView(ego, remaining) {
     const dir = new THREE.Vector3(Math.cos(ego.heading), 0, Math.sin(ego.heading));
-    const near = remaining < 25;
-    // A tall phone screen needs the camera further back to show the road ahead.
-    const k = this.camera.aspect < 1 ? 1.7 : 1;
-    const back = (near ? 10 : 15) * k, up = (near ? 7 : 9.5) * k, ahead = near ? 6 : 14;
+    const near = remaining < 12;
+    // Low, just behind the car, looking down the aisle (a tall phone screen: a little higher).
+    const k = this.camera.aspect < 1 ? 1.3 : 1;
+    const back = (near ? 11 : 15) * k, up = (near ? 8.5 : 8) * k, ahead = near ? 6 : 24;
     const p = new THREE.Vector3(ego.x, 0, ego.z);
     return { pos: p.clone().addScaledVector(dir, -back).setY(up), look: p.clone().addScaledVector(dir, ahead) };
   }
@@ -1089,9 +1110,14 @@ function edgeTrees(lot, footprints, m) {
       const p = { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n };
       if (footprints.some((f) => inside(p, f.outer))) continue;
       if (lanes.some(([u, v]) => segDist(p, u, v) < 9 / m)) continue;
-      if (lot.entrance && Math.hypot(p.x - lot.entrance.x, p.y - lot.entrance.y) < 14 / m) continue;
+      if (gatesOf(lot).some((e) => Math.hypot(p.x - e.x, p.y - e.y) < 14 / m)) continue;
       trees.push({ x: p.x, y: p.y, r: 3 / m });
     }
   }
   return trees;
+}
+
+// Every way into the lot (the first is the main entrance).
+function gatesOf(lot) {
+  return lot.entrances?.length ? lot.entrances : lot.entrance ? [lot.entrance] : [];
 }
