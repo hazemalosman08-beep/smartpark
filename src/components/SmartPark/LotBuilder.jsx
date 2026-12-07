@@ -64,13 +64,14 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
   };
   // Entrances: the automatic one becomes an ordinary one the first time one is added or moved.
   const gates = () => entrances || (hb?.entranceAt ? [hb.entranceAt] : []);
-  const addEntrance = () => {
-    if (!hb) return;
-    const g = gates();
-    // On the far side of the lot from the first one; then drag it where it belongs.
-    const a = g[0] || hb.entranceAt;
-    const far = { x: frame.minX + frame.W - (a.x - frame.minX), y: a.y };
-    setEntrances([...g, round(far)]);
+  // "+ Add an entrance", then a tap on the preview where cars drive in.
+  const [placingGate, setPlacingGate] = useState(false);
+  const addEntrance = () => { if (hb) setPlacingGate((v) => !v); };
+  const placeGate = (e) => {
+    if (!placingGate || !frame) return false;
+    setEntrances([...gates(), round(fromDisp(pointer(e), frame))]);
+    setPlacingGate(false);
+    return true;
   };
   const removeEntrance = (i) => { const g = gates().filter((_, j) => j !== i); setEntrances(g.length ? g : null); };
   const removeBuilding = (i) => { changeBuildings((list) => list.filter((_, j) => j !== i)); if (i === 0) setDoor(null); setSelected(null); };
@@ -93,6 +94,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
   const startDrag = (e, kind, i = 0) => {
     if (!frame) return;
     e.stopPropagation();
+    if (placeGate(e)) return; // placing an entrance: on a building too
     svgRef.current.setPointerCapture?.(e.pointerId);
     const list = explicit();
     if (kind === "entrance") { drag.current = { kind, i, start: pointer(e), frame: { ...frame }, gates: gates() }; return; }
@@ -222,7 +224,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
                 </div>
               ))}
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={addEntrance} className="rounded-lg px-3 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">+ Add an entrance</button>
+                <button type="button" onClick={addEntrance} className={`rounded-lg px-3 py-1.5 text-xs ring-1 ${placingGate ? "bg-amber-400/15 text-amber-100 ring-amber-300/50" : "text-neutral-200 ring-white/15 hover:bg-white/5"}`}>{placingGate ? "Tap the preview where cars drive in… (cancel)" : "+ Add an entrance"}</button>
                 {entrances && <button type="button" onClick={() => setEntrances(null)} className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 ring-1 ring-white/15 hover:bg-white/5">Entrances: back to automatic</button>}
               </div>
             </fieldset>
@@ -230,8 +232,9 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
           <div className="flex flex-col gap-2">
             <div className="overflow-hidden rounded-xl bg-[#121a27] ring-1 ring-white/10">
               {cal ? (
-                <svg ref={svgRef} viewBox={`${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}`} style={{ aspectRatio: String((W + 2 * pad) / (H + 2 * pad)) }} className="block w-full select-none" aria-label="Preview of the lot"
-                  onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onPointerDown={() => setSelected(null)}>
+                <svg ref={svgRef} viewBox={`${-pad} ${-pad} ${W + 2 * pad} ${H + 2 * pad}`} className="block w-full select-none" aria-label="Preview of the lot"
+                  onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onPointerDown={(e) => { if (!placeGate(e)) setSelected(null); }}
+                  style={{ aspectRatio: String((W + 2 * pad) / (H + 2 * pad)), cursor: placingGate ? "crosshair" : undefined }}>
                   {cal.lanes.map((l) => <polyline key={l.id} points={l.points.map(pt).join(" ")} fill="none" stroke="#2f76f6" strokeOpacity="0.5" strokeWidth="6" strokeLinecap="round" />)}
                   {cal.stalls.map((s) => <polygon key={s.id} points={s.poly.map(pt).join(" ")} fill={s.kind === "accessible" ? "rgba(59,130,246,0.55)" : "rgba(34,197,94,0.45)"} stroke="#fff" strokeOpacity="0.8" strokeWidth="0.8" vectorEffect="non-scaling-stroke" />)}
                   {cal.footprints.map((f, i) => {

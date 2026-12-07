@@ -309,6 +309,12 @@ export default function Home() {
       shareTimer.current = setTimeout(() => shareLot({ ...feed, placement }), 1200);
     }
   }, [setFeeds, shareLot]);
+  // A lot's plan changed on the map (staff added an entrance): saved here and for everyone.
+  const updateFeed = useCallback((feed, patch) => {
+    const next = { ...feed, builtIn: undefined, demo: undefined, statuses: undefined, reading: null, ...patch, updatedAt: new Date().toISOString() };
+    setFeeds((prev) => (prev.some((f) => f.id === feed.id) ? prev.map((f) => (f.id === feed.id ? { ...f, ...patch, updatedAt: next.updatedAt } : f)) : [...prev, next]));
+    if (feed.handBuilt) { clearTimeout(shareTimer.current); shareTimer.current = setTimeout(() => shareLot(next), 1200); }
+  }, [setFeeds, shareLot]);
   const removeFeed = useCallback((feed) => {
     if (!window.confirm(`Remove the live feed from ${feed.lotName || "this lot"}?`)) return;
     setFeeds((prev) => prev.filter((x) => x.id !== feed.id));
@@ -582,7 +588,7 @@ export default function Home() {
               feedSetup={feedSetup} setupSpaces={calibration.stalls.length} onSaveFeed={saveFeedSetup} onCancelFeed={() => setFeedSetup(null)}
               onAerialDone={aerialDone} onSkipAerial={skipAerial}
               cameraSlot={<CameraSlot host={camHost} active={Boolean(feedSetup) && tab === "staff"} className="flex min-h-[640px] flex-col" />}
-              showInside={showInside} onPlaceFeed={placeFeed} onBuildLot={(o, l, f) => setBuilding({ osm: o, lot: l, feed: f })} onPlaceLoaded={onPlaceLoaded} />
+              showInside={showInside} onPlaceFeed={placeFeed} onUpdateFeed={updateFeed} onBuildLot={(o, l, f) => setBuilding({ osm: o, lot: l, feed: f })} onPlaceLoaded={onPlaceLoaded} />
           </Suspense>
           {handOffer && (
             <div className="fixed inset-x-3 bottom-20 z-40 mx-auto max-w-md rounded-xl border border-brand-400/40 bg-[#101826]/95 p-3 text-sm text-neutral-200 shadow-xl backdrop-blur">

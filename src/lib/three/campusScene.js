@@ -933,6 +933,12 @@ export class CampusScene {
     const r = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
+    // Staff placing a point (a lot's entrance): the spot on the ground, nothing else.
+    if (this.onGround) {
+      const pt = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), pt)) this.onGround({ x: pt.x, y: pt.z });
+      return;
+    }
     const hit = this.raycaster.intersectObjects([...this.car.children, ...this.trip.children.filter((c) => c.isSprite), ...this.pickables, ...this.labels.children], false)[0];
     if (hit?.object?.userData?.car) { this.onPickCar?.(); return; }
     if (hit?.object?.userData?.trip) { this.onPickTrip?.(hit.object.userData.trip); return; }

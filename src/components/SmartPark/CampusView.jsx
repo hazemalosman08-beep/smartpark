@@ -6,7 +6,8 @@ import { demoFeed, feedOccupancy, feedStatuses, placeKey, readingFrom, stepDemoF
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
-import { autoPlaceHand, autoToPlacement, buildingsAround, handMetresPerUnit, placementFor, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
+import { autoPlaceHand, autoToPlacement, buildingsAround, fromCampus, handMetresPerUnit, placementFor, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
+import { planToMetres } from "@/lib/vision/lotBuilder";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
@@ -93,7 +94,7 @@ function rankParking(osm, building, permit, occ, filters = [], hintPermit = true
 // view). Staff can add, open or remove the lot's live feed.
 const NEAR_M = 400; // live free spaces show to drivers this close to a lot
 
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateUndo = null }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   // A lot built on another device: everyone sees it; only that device edits it.
@@ -155,6 +156,24 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
               <button key={t} onClick={() => place(patch)} className="rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">{t}</button>
             ))}
           </div>
+        </div>
+      )}
+      {staff && mine && feed?.handBuilt && onGate && (
+        <div className={`mt-2 rounded-lg p-2 text-[11px] ${placingGate ? "bg-amber-400/15 text-amber-100 ring-1 ring-amber-300/50" : "bg-black/25 text-brand-100/80"}`}>
+          {placingGate ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-left font-semibold">Tap the map where cars drive into this lot</span>
+              <button onClick={() => onGate(false)} className="shrink-0 rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">Cancel</button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span>Entrances: <b className="text-white">{gates}</b></span>
+              <span className="flex gap-1">
+                <button onClick={() => onGate(true)} className="rounded bg-brand-500 px-2 py-1 font-semibold text-white hover:bg-brand-400">+ Entrance</button>
+                {gates > 1 && <button onClick={onGateUndo} className="rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">Remove last</button>}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {feed?.reading?.spaces?.length > 0 && (
@@ -267,7 +286,7 @@ const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000));
 let visitOsm = null;
 
 export default function CampusView({ mode = "user", feeds = [], activeFeedId = null, onAddFeed, onOpenFeed, onRemoveFeed,
-  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onAerialDone, onSkipAerial, onBuildLot, onPlaceLoaded }) {
+  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onUpdateFeed, onAerialDone, onSkipAerial, onBuildLot, onPlaceLoaded }) {
   const staff = mode === "staff";
   const [aerial, setAerial] = useState(null); // step 1 of a feed: { blob, calibration, geo }
   const canvasRef = useRef(null);
@@ -616,6 +635,31 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     }
     return out;
   }, [osm, placeFeeds, feedOcc, near]);
+
+  // Staff: a lot's entrances, added by tapping the map where cars drive in.
+  const [gateFor, setGateFor] = useState(null); // feed id while placing one
+  const gatesOfFeed = (f) => { const c = normalizeCalibration(f?.calibration); return c.entrances.length ? c.entrances : c.entrance ? [c.entrance] : []; };
+  const setGates = (feed, list) => {
+    const cal = feed.calibration, frame = cal.handBuilt?.frame;
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const handBuilt = cal.handBuilt && frame ? { ...cal.handBuilt, entrances: list.map((q) => { const m = planToMetres(q, frame); return { x: r1(m.x), y: r1(m.y) }; }) } : cal.handBuilt;
+    onUpdateFeed?.(feed, { calibration: { ...cal, entrances: list, entrance: list[0] || cal.entrance, handBuilt } });
+  };
+  const gateRef = useRef(null);
+  gateRef.current = (pt) => {
+    const ll = liveLots.find((l) => l.feedId === gateFor);
+    setGateFor(null);
+    if (!ll) return;
+    const q = ll.plan.toCamera(fromCampus(pt, ll.placement));
+    if (!Number.isFinite(q?.x) || !Number.isFinite(q?.y)) return;
+    setGates(ll.feed, [...gatesOfFeed(ll.feed), { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 }]);
+  };
+  useEffect(() => { if (engine.current) engine.current.onGround = gateFor ? (pt) => gateRef.current?.(pt) : null; }, [gateFor]);
+  const gateProps = (f) => (f?.handBuilt && onUpdateFeed ? {
+    gates: gatesOfFeed(f).length, placingGate: gateFor === f.id,
+    onGate: (on) => setGateFor(on ? f.id : null),
+    onGateUndo: () => { const g = gatesOfFeed(f); if (g.length > 1) setGates(f, g.slice(0, -1)); },
+  } : {});
 
   // Inside a lot: the real buildings around it (from the map) in its guide.
   const insideBuildings = useMemo(() => {
@@ -1169,7 +1213,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         {sheetLot && (
           <div ref={dockRef} className="-mt-1 shrink-0">
             <LotCard docked lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
-            onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
+            onPlace={(f, patch) => onPlaceFeed?.(f, patch)} {...gateProps(feedByLot.get(picked.id))}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
             onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={null}
             onAdd={() => onAddFeed?.(osm, picked)} onBuild={onBuildLot ? (f) => onBuildLot(osm, picked, f?.id ? f : null) : null} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
@@ -1696,7 +1740,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         )}
         {picked && !picked.building && !useSheet && (
           <LotCard lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
-            onPlace={(f, patch) => onPlaceFeed?.(f, patch)}
+            onPlace={(f, patch) => onPlaceFeed?.(f, patch)} {...gateProps(feedByLot.get(picked.id))}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
             onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={null}
             onAdd={() => onAddFeed?.(osm, picked)} onBuild={onBuildLot ? (f) => onBuildLot(osm, picked, f?.id ? f : null) : null} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
