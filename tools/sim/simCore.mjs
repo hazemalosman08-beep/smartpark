@@ -144,7 +144,7 @@ export function coverage(cam, { minpx = 20 } = {}) {
 }
 
 /** Camera spots: poles every 10 m around each lot area, aimed at the half-rows. */
-export function candidateCameras(height, { fov = 90, minpx = 20 } = {}) {
+export function candidateCameras(height, { fov = 90, minpx = 20, interior = false, maxAim = Infinity } = {}) {
   const rows = {};
   for (const s of stalls) (rows[s.label.replace(/\d+/g, "")] ||= []).push(s);
   const targets = [];
@@ -167,10 +167,19 @@ export function candidateCameras(height, { fov = 90, minpx = 20 } = {}) {
     for (let x = X0; x <= X1 + 0.1; x += 10) { spots.push({ x, y: Y0 }); spots.push({ x, y: Y1 }); }
     for (let y = Y0 + 10; y < Y1; y += 10) { spots.push({ x: X0, y }); spots.push({ x: X1, y }); }
   }
+  if (interior) {
+    // poles on the line between back-to-back rows (where lots put light poles), every 10 m
+    const list = Object.values(rows).map((r) => ({ y: r.reduce((a, s) => a + s.c.y, 0) / r.length, x0: Math.min(...r.map((s) => s.c.x)), x1: Math.max(...r.map((s) => s.c.x)) }));
+    for (const a of list) for (const b of list) {
+      if (b.y <= a.y || b.y - a.y > 6.5 || Math.abs(a.x0 - b.x0) > 10) continue;
+      for (let x = Math.max(a.x0, b.x0); x <= Math.min(a.x1, b.x1) + 0.1; x += 10) spots.push({ x, y: (a.y + b.y) / 2, interior: true });
+    }
+  }
   const out = [];
   for (const s of spots) for (const t of targets) {
-    if (Math.hypot(t.x - s.x, t.y - s.y) < 8) continue;
+    if (Math.hypot(t.x - s.x, t.y - s.y) < 8 || Math.hypot(t.x - s.x, t.y - s.y) > maxAim) continue;
     const cam = camera(s.x, s.y, t.x, t.y, height, fov);
+    cam.interior = Boolean(s.interior);
     cam.cov = coverage(cam, { minpx });
     if (cam.cov.length) out.push(cam);
   }
@@ -181,15 +190,21 @@ export function candidateCameras(height, { fov = 90, minpx = 20 } = {}) {
  * Pick cameras one at a time: each new one adds the most spaces whose car it
  * sees clearly on a full day (97% taken). Returns the chosen cameras in order.
  */
-export function chooseCameras(candidates, max, { vis = 0.5, minpx = 20, seed = 7 } = {}) {
+export function chooseCameras(candidates, max, { vis = 0.5, minpx = 20, seed = 7, days = 1, minGain = 1, onPick = null } = {}) {
   const rand = makeRand(seed);
-  const full = scene(0.97, rand), fullStalls = new Set(full.map((c) => c.stall));
+  // a space is readable by a camera when, on every packed day tried, the car in it is detected
+  const fulls = Array.from({ length: days }, () => scene(0.97, rand));
   const goodOf = new Map();
   for (const cam of candidates) {
     const covered = new Set(cam.cov.map((c) => c.id));
-    const seen = new Set(look(cam, full, { vis, minpx }).map((b) => b.stall).filter((id) => covered.has(id)));
-    for (const id of covered) if (!fullStalls.has(id)) seen.add(id); // empty on this day: readable too
-    goodOf.set(cam, seen);
+    let good = null;
+    for (const full of fulls) {
+      const fullStalls = new Set(full.map((c) => c.stall));
+      const seen = new Set(look(cam, full, { vis, minpx }).map((b) => b.stall).filter((id) => covered.has(id)));
+      for (const id of covered) if (!fullStalls.has(id)) seen.add(id); // empty on this day: readable too
+      good = good ? new Set([...good].filter((id) => seen.has(id))) : seen;
+    }
+    goodOf.set(cam, good);
   }
   const chosen = [], good = new Set();
   for (let n = 1; n <= max; n++) {
@@ -199,8 +214,9 @@ export function chooseCameras(candidates, max, { vis = 0.5, minpx = 20, seed = 7
       let g = 0; for (const id of goodOf.get(cam)) if (!good.has(id)) g += 1;
       if (g > gain) { gain = g; pick = cam; }
     }
-    if (!pick) break;
+    if (!pick || gain < minGain) break;
     chosen.push(pick); for (const id of goodOf.get(pick)) good.add(id);
+    onPick?.(pick, gain, good.size);
   }
   return chosen;
 }

@@ -15,10 +15,10 @@
 // in two looks is known to be the same car). Real misses come on top.
 //
 //   node tools/sim/mcm-timeline.mjs [--height 12] [--cams 6] [--vis 0.5] [--minpx 20] [--seed 3]
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { assignVehiclesToStalls } from "../../src/lib/vision/lot.js";
 import { cameraFromGround, combineReads, createLedger, matchByOutline, readSpaces, stallOutlines } from "../../src/lib/vision/parkedCars.js";
-import { W, H, hits, candidateCameras, chooseCameras, coverage, look, makeRand, parkedCar, pathTo, pickType, project, stallById, stalls } from "./simCore.mjs";
+import { W, H, hits, camera, candidateCameras, chooseCameras, coverage, look, makeRand, parkedCar, pathTo, pickType, project, stallById, stalls } from "./simCore.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? Number(process.argv[i + 1]) : d; };
 const PAVEMENT = !process.argv.includes("--no-pavement");
@@ -28,7 +28,10 @@ const T = 2400, SNAP = 120, CHECK = [1200, 2400];
 const rand = makeRand(SEED);
 
 // ---- cameras, and each one's position as the app works it out from 4 clicked points ----
-const cams = chooseCameras(candidateCameras(HEIGHT, { minpx: MINPX }), NCAMS, { vis: VIS, minpx: MINPX });
+const LAYOUT = (() => { const i = process.argv.indexOf("--layout"); return i > 0 ? process.argv[i + 1] : null; })();
+const cams = LAYOUT
+  ? JSON.parse(readFileSync(LAYOUT, "utf8")).slice(0, NCAMS).map((l) => { const c = camera(l.x, l.y, l.aim.x, l.aim.y, l.h); c.cov = coverage(c, { minpx: MINPX }); c.interior = l.interior; return c; })
+  : chooseCameras(candidateCameras(HEIGHT, { minpx: MINPX }), NCAMS, { vis: VIS, minpx: MINPX });
 for (const cam of cams) {
   const cov = cam.cov.map((c) => c.stall);
   // 4 spaces spread over the picture (its corners), as staff would click
@@ -43,7 +46,7 @@ for (const cam of cams) {
   const pairs = four.map((s) => { const q = project(cam, [s.c.x, s.c.y, 0]); return { ground: s.c, image: { x: q.x + (rand() - 0.5) * 6, y: q.y + (rand() - 0.5) * 6 } }; });
   cam.est = cameraFromGround(pairs, { width: W, height: H });
   cam.outlines = cam.est ? stallOutlines(cam.est, cov.map((s) => ({ id: s.id, center: s.c, angle: s.angle }))) : [];
-  cam.heightErr = cam.est ? cam.est.centre[2] - HEIGHT : NaN;
+  cam.heightErr = cam.est ? cam.est.centre[2] - cam.p[2] : NaN;
 }
 
 // ---- the day ----
@@ -180,7 +183,7 @@ function oldWay(cars, still) {
 }
 
 // ---- report ----
-console.log(`Jumu'ah at the Muslim Community Mosque lot (${stalls.length} spaces): ${cams.length} cameras ${HEIGHT} m up, 4K, 90° lens`);
+console.log(`Jumu'ah at the Muslim Community Mosque lot (${stalls.length} spaces): ${cams.length} cameras ${LAYOUT ? `from ${LAYOUT} (${cams.map((c) => `${c.p[2]} m${c.interior ? " between rows" : ""}`).join(", ")})` : `${HEIGHT} m up`}, 4K, 90° lens`);
 console.log(PAVEMENT ? "Free needs the picture at the space's ground to look like bare pavement (assumed to tell pavement from car perfectly)" : "No pavement check: free = ground not behind a car the camera found");
 console.log(`Detection rule: ≥${Math.round(VIS * 100)}% of a car in view and ≥${MINPX} px tall. Camera height worked out from the 4 clicked points: off by ${cams.map((c) => c.heightErr.toFixed(2)).join(", ")} m`);
 console.log(`Cars arriving: ${stats.arrived} (seen parking ${stats.parkSeen}, ${stats.parkWrong} of them put in the wrong space; lost from sight near their space ${stats.lostNear}; never seen parking ${stats.parkUnseen}); leaving: ${stats.left} (seen leaving ${stats.leaveSeen}, wrong space ${stats.leaveWrong})\n`);
@@ -210,7 +213,7 @@ function dump(cars, still, c) {
     const found = new Set(boxes.map((b) => b.car));
     const shapes = cars.map((car) => ({ d: Math.hypot(car.cx - cam.p[0], car.cy - cam.p[1]), pts: box3(car).map((q) => project(cam, q)), found: found.has(car), Hh: car.Hh })).filter((x) => x.pts.every(Boolean)).sort((a, b) => b.d - a.d);
     const lines = stalls.map((s) => s.poly.map((q) => project(cam, [q.x, q.y, 0]))).filter((p) => p.every(Boolean));
-    return { p: cam.p, aim: cam.aim, cov: cam.cov.length, shapes, boxes: boxes.map(({ x, y, w, h }) => ({ x, y, w, h })), lines };
+    return { p: cam.p, aim: cam.aim, interior: cam.interior, cov: cam.cov.length, shapes, boxes: boxes.map(({ x, y, w, h }) => ({ x, y, w, h })), lines };
   });
   writeFileSync(DUMP, JSON.stringify({ W, H, height: HEIGHT, stalls: stalls.map((s) => ({ id: s.id, label: s.label, poly: s.poly })), truth: [...c.truth], methods: Object.fromEntries(Object.entries(c.methods).map(([k, m]) => [k, [...m]])), views }));
 }
