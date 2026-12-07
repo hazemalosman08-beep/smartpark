@@ -14,6 +14,7 @@ import { builtInLots } from "../../src/lib/builtInLots.js";
 import { assignVehiclesToStalls, deriveLot, normalizeCalibration } from "../../src/lib/vision/lot.js";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? Number(process.argv[i + 1]) : d; };
+const MATCH = process.argv.includes("--expected") ? "expected" : "footprint";
 const HEIGHT = arg("height", 6), MAX = arg("max", 8), FOV = arg("fov", 90), VIS = arg("vis", 0.5), MINPX = arg("minpx", 20), SCENES = arg("scenes", 10);
 const W = 3840, H = 2160, FX = (W / 2) / Math.tan((FOV * Math.PI) / 360); // 4K camera
 
@@ -133,7 +134,14 @@ function coverage(cam) {
     const top = project(cam, [s.c.x, s.c.y, 1.45]), bottom = project(cam, [s.c.x, s.c.y, 0]);
     if (!top || !bottom || Math.abs(bottom.y - top.y) < MINPX) continue;
     const area = Math.abs(poly.reduce((a, p, i) => { const q = poly[(i + 1) % 4]; return a + p.x * q.y - q.x * p.y; }, 0)) / 2;
-    out.push({ id: s.id, poly, area });
+    // where a typical parked car in this space shows in the picture (its whole outline)
+    const ca = Math.cos(s.angle), sa = Math.sin(s.angle), xs = [], ys = [];
+    for (const lx of [-2.35, 2.35]) for (const ly of [-0.93, 0.93]) for (const z of [0, 1.6]) {
+      const q = project(cam, [s.c.x + lx * ca - ly * sa, s.c.y + lx * sa + ly * ca, z]);
+      if (q) { xs.push(q.x); ys.push(q.y); }
+    }
+    const expect = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+    out.push({ id: s.id, poly, area, expect });
   }
   return out;
 }
@@ -146,7 +154,7 @@ function read(cams, cars) {
     const cov = cam.cov;
     if (!cov.length) continue;
     const boxes = look(cam, cars);
-    const hit = assignVehiclesToStalls(cov.map((c) => ({ id: c.id, poly: c.poly })), boxes, "angled");
+    const hit = MATCH === "expected" ? matchExpected(cov, boxes) : assignVehiclesToStalls(cov.map((c) => ({ id: c.id, poly: c.poly })), boxes, "angled");
     for (const c of cov) {
       const prev = best.get(c.id);
       if (!prev || c.area > prev.area) best.set(c.id, { area: c.area, taken: hit.has(c.id) });
@@ -247,3 +255,27 @@ for (const c of chosen) console.log(`  pole at (${c.p[0].toFixed(0)}, ${c.p[1].t
 function norm(v) { const l = Math.hypot(...v); return v.map((x) => x / l); }
 function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// Match by where a parked car's whole outline would be: a partly hidden car
+// still shows its roof, so its box's top edge and centre line up with the
+// space it is in, even when its bottom (the wheels) is hidden.
+function matchExpected(cov, boxes) {
+  const pairs = [];
+  for (const c of cov) {
+    const e = c.expect, ew = e.x1 - e.x0, eh = e.y1 - e.y0;
+    for (const b of boxes) {
+      const dx = Math.abs(b.x + b.w / 2 - (e.x0 + e.x1) / 2) / ew;
+      const dTop = Math.abs(b.y - e.y0) / eh;
+      const below = Math.max(0, b.y + b.h - e.y1) / eh; // a box reaching past the space's bottom is a car in front
+      const cost = dx + dTop + 2 * below;
+      if (cost < 0.6) pairs.push({ c, b, cost });
+    }
+  }
+  pairs.sort((a, b) => a.cost - b.cost);
+  const used = new Set(), out = new Map();
+  for (const p of pairs) {
+    if (out.has(p.c.id) || used.has(p.b)) continue;
+    used.add(p.b); out.set(p.c.id, { vehicle: p.b, score: 1 - p.cost });
+  }
+  return out;
+}
