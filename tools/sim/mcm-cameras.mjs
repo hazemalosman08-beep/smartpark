@@ -141,7 +141,7 @@ function coverage(cam) {
       if (q) { xs.push(q.x); ys.push(q.y); }
     }
     const expect = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-    out.push({ id: s.id, poly, area, expect });
+    out.push({ id: s.id, poly, area, expect, stall: s });
   }
   return out;
 }
@@ -155,23 +155,48 @@ function read(cams, cars) {
     if (!cov.length) continue;
     const boxes = look(cam, cars);
     const hit = MATCH === "expected" ? matchExpected(cov, boxes) : assignVehiclesToStalls(cov.map((c) => ({ id: c.id, poly: c.poly })), boxes, "angled");
+    if (MATCH !== "expected") {
+      for (const c of cov) {
+        const prev = best.get(c.id);
+        if (!prev || c.area > prev.area) best.set(c.id, { area: c.area, taken: hit.has(c.id) });
+      }
+      continue;
+    }
+    // Free only where the camera sees the space's empty ground; ground hidden
+    // behind a car it found (a typical SUV standing in that car's space) is unknown.
+    const blockers = [...hit.keys()].map((id) => { const s = stalls.find((x) => x.id === id); return { cx: s.c.x, cy: s.c.y, a: s.angle, L: 4.8, Wd: 1.95, Hh: 1.75 }; });
     for (const c of cov) {
-      const prev = best.get(c.id);
-      if (!prev || c.area > prev.area) best.set(c.id, { area: c.area, taken: hit.has(c.id) });
+      const prev = best.get(c.id) || { taken: false, freeSeen: false, any: false };
+      prev.any = true;
+      if (hit.has(c.id)) prev.taken = true;
+      else if (groundSeen(cam, c.stall, blockers) >= 0.6) prev.freeSeen = true;
+      best.set(c.id, prev);
     }
   }
+  if (MATCH === "expected") for (const v of best.values()) v.unknown = !v.taken && !v.freeSeen;
   return best;
+}
+function groundSeen(cam, s, blockers) {
+  const ca = Math.cos(s.angle), sa = Math.sin(s.angle);
+  const near = blockers.filter((b) => Math.hypot(b.cx - s.c.x, b.cy - s.c.y) > 0.5);
+  let seen = 0, n = 0;
+  for (const lx of [-1.8, -0.9, 0, 0.9, 1.8]) for (const ly of [-0.7, 0, 0.7]) {
+    const q = [s.c.x + lx * ca - ly * sa, s.c.y + lx * sa + ly * ca, 0.02];
+    n += 1;
+    if (!near.some((b) => hits(b, q, cam.p))) seen += 1;
+  }
+  return seen / n;
 }
 function score(cams, occupancy, scenes = SCENES) {
   const t = { spaces: 0, covered: 0, takenShownFree: 0, freeShownTaken: 0, shownFree: 0, reallyFree: 0 };
   for (let i = 0; i < scenes; i++) {
     const cars = scene(occupancy), taken = new Set(cars.map((c) => c.stall));
     const r = read(cams, cars);
-    t.spaces += stalls.length; t.covered += r.size;
+    t.spaces += stalls.length; t.covered += [...r.values()].filter((v) => !v.unknown).length;
     for (const s of stalls) {
       const v = r.get(s.id);
       if (!taken.has(s.id)) t.reallyFree += 1;
-      if (!v) continue;
+      if (!v || v.unknown) continue;
       if (!v.taken) t.shownFree += 1;
       if (!v.taken && taken.has(s.id)) t.takenShownFree += 1;
       if (v.taken && !taken.has(s.id)) t.freeShownTaken += 1;
