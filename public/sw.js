@@ -58,3 +58,14 @@ self.addEventListener("fetch", (event) => {
     })());
   }
 });
+
+// "Park here": the driver taps the "you're here" notification: back into
+// SmartPark (already showing the guide to their space), or open it.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (all[0]) return all[0].focus();
+    return self.clients.openWindow(event.notification.data?.url || "/");
+  })());
+});

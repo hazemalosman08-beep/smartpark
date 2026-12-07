@@ -789,13 +789,48 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Far from the lot (or testing): the car is put at the lot's entrance, then
   // guided to the closest free space.
   const [pendingTake, setPendingTake] = useState(false);
-  const arriveAndGo = () => { setAtEntrance(true); setPendingTake(true); };
   useEffect(() => {
     if (!pendingTake || !near || !shownTrip) return;
     setPendingTake(false);
     if (shownTrip.target) takeMeThere();
   }, [pendingTake, near, shownTrip]); // eslint-disable-line react-hooks/exhaustive-deps
   const planned = (lot) => Boolean(lot) && liveLots.some((l) => [l.lotId, ...(l.feed?.lotIds || [])].includes(lot.id));
+
+  // "Park here" (pressed before leaving home). Already in range: straight to a
+  // free space. Not yet: SmartPark waits, notifies the phone the moment the
+  // driver is in range and opens the guide to a space. Kept on this phone, so
+  // reopening SmartPark keeps waiting.
+  const ARMED_KEY = "smartpark.parkHere";
+  const [armed, setArmedState] = useState(() => { try { return JSON.parse(localStorage.getItem(ARMED_KEY) || "null"); } catch { return null; } });
+  const setArmed = (v) => { setArmedState(v); try { if (v) localStorage.setItem(ARMED_KEY, JSON.stringify(v)); else localStorage.removeItem(ARMED_KEY); } catch { /* blocked */ } };
+  // Reopened while waiting: the same trip again.
+  useEffect(() => {
+    if (!armed || trip || !osm || armed.place !== key) return;
+    const b = buildingsList.find((x) => x.name === armed.name);
+    if (b) goTo(b);
+  }, [armed, osm, key, Boolean(trip)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startParkHere = async () => {
+    if (shownTrip?.target) { takeMeThere(); return; } // in range: straight there
+    if (typeof Notification !== "undefined" && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* old browsers */ } }
+    setArmed({ place: key, name: trip?.building?.name || "", lot: lotTitle(trip?.chosen?.lot), at: Date.now() });
+  };
+  const notifyArrived = async (text) => {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const opts = { body: text, tag: "smartpark-arrived", renotify: true, icon: "/icons/icon-192.png", data: { url: "/" } };
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      if (reg) await reg.showNotification("You're here: SmartPark is guiding you", opts);
+      else new Notification("You're here: SmartPark is guiding you", opts);
+    } catch { /* not allowed */ }
+  };
+  // In range while waiting (or the test "I'm here"): notify, then into the guide.
+  useEffect(() => {
+    if (!armed || !(reallyNear || atEntrance) || !trip) return;
+    const name = armed.lot || "the lot";
+    setArmed(null);
+    notifyArrived(`Tap to open: SmartPark found you a free space in ${name}.`);
+    setPendingTake(true);
+  }, [armed, reallyNear, atEntrance, Boolean(trip)]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { engine.current?.setTrip(shownTrip, { fly: shownTrip?.fly !== false }); }, [trip]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastTarget = useRef("");
   useEffect(() => {
@@ -1102,12 +1137,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
   const peekLine = !useSheet || !osm || busy ? null
     : trip?.chosen ? { kind: "lot", title: shownTrip?.target ? `Space ${shownTrip.target.label} · ${lotTitle(shownTrip.chosen.lot)} · ${shownTrip.chosen.walkMinutes} min walk` : `${lotTitle(trip.chosen.lot)} · ${(shownTrip?.chosen || trip.chosen).walkMinutes} min walk`,
-      sub: closerPermit ? `A permit lot is closer (${closerPermit.walkMinutes} min)` : shownTrip?.far && planned(trip.chosen.lot) ? `Live free spaces show within ${NEAR_M} m of the lot` : `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot),
+      sub: closerPermit ? `A permit lot is closer (${closerPermit.walkMinutes} min)` : shownTrip?.far && planned(trip.chosen.lot) ? (armed ? "We'll notify you when you're close" : "Press Park here before you leave") : `To ${trip.building.name}`, o: occ?.get(trip.chosen.lot.id), onClick: () => openLot(trip.chosen.lot),
       action: closerPermit ? pill("I have a permit", () => setPermit(true))
         : shownTrip?.target
-          ? <button type="button" onClick={takeMeThere} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me there</button>
+          ? <button type="button" onClick={startParkHere} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Park here</button>
           : planned(trip.chosen.lot)
-            ? <button type="button" onClick={arriveAndGo} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Navigation className="h-3.5 w-3.5" /> Take me there</button>
+            ? <button type="button" onClick={startParkHere} disabled={Boolean(armed)} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"><Navigation className="h-3.5 w-3.5" /> {armed ? "Waiting…" : "Park here"}</button>
             : null }
     : trip ? noLotLine()
     : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
@@ -1533,9 +1568,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 {trip.chosen && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {shownTrip?.target
-                      ? <button type="button" onClick={takeMeThere} className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Take me to space {shownTrip.target.label}</button>
+                      ? <button type="button" onClick={startParkHere} className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Park here (space {shownTrip.target.label})</button>
                       : planned(trip.chosen.lot) && !near
-                        ? <button type="button" onClick={arriveAndGo} className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400"><Navigation className="h-4 w-4" /> Take me there</button>
+                        ? <button type="button" onClick={startParkHere} disabled={Boolean(armed)} className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-400 disabled:opacity-60"><Navigation className="h-4 w-4" /> {armed ? "Waiting until you're close…" : "Park here"}</button>
                         : null}
                     <button type="button" onClick={() => parkInLot(trip.chosen.lot)}
                       className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold ${parked?.lotId === trip.chosen.lot.id ? "bg-green-500/15 text-green-200 ring-1 ring-green-400/40" : "text-white ring-1 ring-white/20 hover:bg-white/5"}`}>
@@ -1668,6 +1703,20 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </>
         )}
       </aside>
+      {armed && !staff && !insideTrip && (
+        <div className="fixed inset-x-3 z-[60] mx-auto max-w-md rounded-2xl bg-brand-500 px-4 py-3 text-sm text-white shadow-2xl"
+          style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="status">
+          <p className="font-semibold">Park here is on{armed.name ? ` · ${armed.name}` : ""}</p>
+          <p className="mt-0.5 text-xs text-white/85">
+            {meToLots == null ? "Turn on location so SmartPark knows when you arrive. " : `You're ${meToLots >= 1000 ? `${(meToLots / 1000).toFixed(1)} km` : `${Math.round(meToLots)} m`} away. `}
+            Within {NEAR_M} m your phone gets a notification and the guide takes you straight to a free space. Keep SmartPark open on the way.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={() => setAtEntrance(true)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">Test: I'm here</button>
+            <button type="button" onClick={() => setArmed(null)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">Cancel</button>
+          </div>
+        </div>
+      )}
       {(gateFor || gateDone) && (
         <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950 shadow-2xl"
           style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="status">
