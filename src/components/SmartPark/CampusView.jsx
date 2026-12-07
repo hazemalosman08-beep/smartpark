@@ -92,9 +92,27 @@ function rankParking(osm, building, permit, occ, filters = [], hintPermit = true
 
 // The card of a picked lot, pinned to the lot on the map (it follows the
 // view). Staff can add, open or remove the lot's live feed.
+// Staff: a lot's entrances, each with its own remove button (the first is the main one).
+function GateList({ count, onRemove, dark = true }) {
+  if (count < 1) return null;
+  return (
+    <ul className="mt-1.5 flex flex-wrap gap-1">
+      {Array.from({ length: count }, (_, i) => (
+        <li key={i} className={`flex items-center gap-1 rounded-full py-0.5 pl-2 pr-0.5 text-[11px] font-semibold ${dark ? "bg-white/10 text-white" : "bg-amber-950/10 text-amber-950"}`}>
+          Entrance {i + 1}{i === 0 && count > 1 ? " (main)" : ""}
+          {count > 1 && (
+            <button type="button" onClick={() => onRemove(i)} aria-label={`Remove entrance ${i + 1}`}
+              className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-red-500/80 hover:text-white"><X className="h-3 w-3" /></button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const NEAR_M = 400; // live free spaces show to drivers this close to a lot
 
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateUndo = null }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   // A lot built on another device: everyone sees it; only that device edits it.
@@ -166,12 +184,12 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
               <button onClick={() => onGate(false)} className="shrink-0 rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">Cancel</button>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-2">
-              <span>Entrances: <b className="text-white">{gates}</b></span>
-              <span className="flex gap-1">
+            <div className="text-left">
+              <div className="flex items-center justify-between gap-2">
+                <span>Entrances: <b className="text-white">{gates}</b></span>
                 <button onClick={() => onGate(true)} className="rounded bg-brand-500 px-2 py-1 font-semibold text-white hover:bg-brand-400">+ Entrance</button>
-                {gates > 1 && <button onClick={onGateUndo} className="rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">Remove last</button>}
-              </span>
+              </div>
+              <GateList count={gates} onRemove={onGateRemove} />
             </div>
           )}
         </div>
@@ -665,6 +683,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
   useEffect(() => { if (engine.current) engine.current.onGround = gateFor ? (pt) => gateRef.current?.(pt) : null; }, [gateFor]);
   const [gateDone, setGateDone] = useState("");
+  // Any entrance can go (not the only one): removing the main one makes the next the main one.
+  const removeGate = (f, i) => {
+    const g = gatesOfFeed(f);
+    if (g.length < 2 || !g[i]) return;
+    setGates(f, g.filter((_, j) => j !== i));
+    setGateDone(`Entrance ${i + 1} removed from ${f.lotName || "the lot"} ✓${i === 0 ? " The next one is now the main entrance." : ""}`);
+  };
   useEffect(() => { if (!gateDone) return undefined; const t = setTimeout(() => setGateDone(""), 4000); return () => clearTimeout(t); }, [gateDone]);
   // Staff: the lots built by hand here, each with "Add entrance" (on a building's card, the staff list).
   const gateLots = staff && onUpdateFeed ? placeFeeds.filter((f) => f.handBuilt && (!f.shared || canEdit(f.id))) : [];
@@ -674,15 +699,18 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (lot) engine.current?.flyToLot(lot);
   };
   const gateButtons = (cls = "") => gateLots.map((f) => (
-    <button key={f.id} type="button" onClick={() => startGate(f)}
-      className={`flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-300 ${cls}`}>
-      <Plus className="h-4 w-4" /> Add entrance to {f.lotName || "this lot"} ({gatesOfFeed(f).length} now)
-    </button>
+    <div key={f.id}>
+      <button type="button" onClick={() => startGate(f)}
+        className={`flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-300 ${cls}`}>
+        <Plus className="h-4 w-4" /> Add entrance to {f.lotName || "this lot"} ({gatesOfFeed(f).length} now)
+      </button>
+      <GateList count={gatesOfFeed(f).length} onRemove={(i) => removeGate(f, i)} />
+    </div>
   ));
   const gateProps = (f) => (f?.handBuilt && onUpdateFeed ? {
     gates: gatesOfFeed(f).length, placingGate: gateFor === f.id,
     onGate: (on) => setGateFor(on ? f.id : null),
-    onGateUndo: () => { const g = gatesOfFeed(f); if (g.length > 1) setGates(f, g.slice(0, -1)); },
+    onGateRemove: (i) => removeGate(f, i),
   } : {});
 
   // Inside a lot: the real buildings around it (from the map) in its guide.
@@ -1557,6 +1585,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                           <Plus className="h-3.5 w-3.5" /> Add entrance ({gatesOfFeed(f).length} now)
                         </button>
                       )}
+                      {gateLots.some((g) => g.id === f.id) && <GateList count={gatesOfFeed(f).length} onRemove={(i) => removeGate(f, i)} />}
                     </li>
                   );
                 })}
