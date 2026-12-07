@@ -735,7 +735,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (!near) return { ...trip, target: null, far: true };
     const optionOf = (id) => trip.options.find((o) => o.lot.id === id);
     const usable = (o) => o && o.allowed !== false;
-    let best = null;
+    let best = null, guess = null; // guess: closest space with no live reading
     const centreOf = (sp) => sp.poly.reduce((a, p) => ({ x: a.x + p.x / sp.poly.length, y: a.y + p.y / sp.poly.length }), { x: 0, y: 0 });
     // On the way to a space ("Take me there"): it stays the space while it is free.
     if (trip.locked) {
@@ -751,22 +751,27 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const ids = [ll.lotId, ...(ll.feed?.lotIds || [])];
       if (trip.manual ? !ids.includes(trip.chosen.lot.id) : !ids.some((id) => usable(optionOf(id)))) continue;
       for (const sp of ll.spaces) {
-        if (sp.status !== "free" || sp.kind === "accessible" || sp.kind === "reserved") continue;
+        if ((sp.status !== "free" && sp.status !== "unknown") || sp.kind === "accessible" || sp.kind === "reserved") continue;
         const c = centreOf(sp);
         // the map lot the space is in (a lot plan can cover several)
         const inLot = ids.map(optionOf).find((o) => o && pointToPolygon(c, o.lot.outer).d < 3) || optionOf(ll.lotId) || null;
         if (trip.manual ? inLot?.lot.id !== trip.chosen.lot.id && ids.length > 1 : !usable(inLot)) continue;
         const g = pointToPolygon(c, trip.building.outer);
-        if (!best || g.d < best.d) best = { sp, c, ...g, ll, option: inLot || trip.chosen };
+        const cand = { sp, c, ...g, ll, option: inLot || trip.chosen };
+        if (sp.status === "free") { if (!best || g.d < best.d) best = cand; }
+        else if (!guess || g.d < guess.d) guess = cand;
       }
     }
+    // No camera reading right now: still take the driver to the closest space.
+    const unconfirmed = !best && Boolean(guess);
+    if (unconfirmed) best = guess;
     if (!best) {
       const live = liveLots.some((l) => [l.lotId, ...(l.feed?.lotIds || [])].includes(trip.chosen.lot.id));
       return { ...trip, target: null, full: live };
     }
     const walkMeters = Math.round(best.d * 1.3);
     const chosen = { ...best.option, from: best.c, to: best.at, distance: Math.round(best.d), walkMeters, walkMinutes: Math.max(1, Math.round(walkMeters / 1.3 / 60)), space: best.sp.label };
-    return { ...trip, chosen, options: trip.options.map((o) => (o.lot.id === chosen.lot.id ? chosen : o)), target: { spaceId: best.sp.id, label: best.sp.label, feedId: best.ll.feedId, lotId: best.ll.lotId } };
+    return { ...trip, chosen, options: trip.options.map((o) => (o.lot.id === chosen.lot.id ? chosen : o)), target: { spaceId: best.sp.id, label: best.sp.label, feedId: best.ll.feedId, lotId: best.ll.lotId, unconfirmed } };
   }, [trip, liveLots, near]);
   // "Take me there": into the guide screen of that space's lot, routed to it.
   const [insideTrip, setInsideTrip] = useState(null);
@@ -781,7 +786,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const d = gates.map((e) => { const c = toCampus(e, ll.placement); return Math.hypot(c.x - meAt.x, c.y - meAt.y); });
       startAt = d.indexOf(Math.min(...d));
     }
-    setInsideTrip({ targetId: t.spaceId, label: t.label, test: !reallyNear, startAt });
+    setInsideTrip({ targetId: t.spaceId, label: t.label, test: !reallyNear, startAt, unconfirmed: Boolean(t.unconfirmed) });
     setTrip((x) => (x ? { ...x, locked: { spaceId: t.spaceId, feedId: t.feedId }, fly: false } : x));
     setInsideId(t.feedId);
     return true;
@@ -789,6 +794,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Far from the lot (or testing): the car is put at the lot's entrance, then
   // guided to the closest free space.
   const [pendingTake, setPendingTake] = useState(false);
+  const [noGuide, setNoGuide] = useState(null);
   useEffect(() => {
     if (!pendingTake || !near || !shownTrip) return;
     setPendingTake(false);
@@ -816,6 +822,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
   const notifyArrived = async (text) => {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    if (typeof document !== "undefined" && document.visibilityState === "visible") return; // already looking at SmartPark
     const opts = { body: text, tag: "smartpark-arrived", renotify: true, icon: "/icons/icon-192.png", data: { url: "/" } };
     try {
       const reg = await navigator.serviceWorker?.getRegistration?.();
@@ -826,11 +833,20 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // In range while waiting (or the test "I'm here"): notify, then into the guide.
   useEffect(() => {
     if (!armed || !(reallyNear || atEntrance) || !trip) return;
-    const name = armed.lot || "the lot";
+    const t = shownTrip?.target;
+    if (!t) {
+      // The lot's map may still be loading: give it a moment before saying so.
+      const id = setTimeout(() => {
+        setArmed(null);
+        setNoGuide(shownTrip?.full ? `${armed.lot || "The lot"} is full right now.` : `${armed.lot || "This lot"} has no space map yet, so SmartPark can't guide you to a space.`);
+      }, 6000);
+      return () => clearTimeout(id);
+    }
     setArmed(null);
-    notifyArrived(`Tap to open: SmartPark found you a free space in ${name}.`);
-    setPendingTake(true);
-  }, [armed, reallyNear, atEntrance, Boolean(trip)]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!takeMeThere()) return undefined;
+    notifyArrived(t.unconfirmed ? `Tap to open: directions to space ${t.label}.` : `Tap to open: space ${t.label} is free.`);
+    return undefined;
+  }, [armed, reallyNear, atEntrance, Boolean(trip), shownTrip?.target?.spaceId, shownTrip?.full]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { engine.current?.setTrip(shownTrip, { fly: shownTrip?.fly !== false }); }, [trip]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastTarget = useRef("");
   useEffect(() => {
@@ -1715,6 +1731,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <button type="button" onClick={() => setAtEntrance(true)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">Test: I'm here</button>
             <button type="button" onClick={() => setArmed(null)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold hover:bg-white/25">Cancel</button>
           </div>
+        </div>
+      )}
+      {noGuide && !insideTrip && (
+        <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950 shadow-2xl"
+          style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="alert">
+          <span className="flex-1">{noGuide}</span>
+          <button type="button" onClick={() => setNoGuide(null)} className="shrink-0 rounded-full bg-amber-950/15 px-3 py-1.5 text-xs font-bold">OK</button>
         </div>
       )}
       {(gateFor || gateDone) && (

@@ -221,6 +221,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                 className="-mx-4 flex cursor-grab justify-center pb-2 pt-1.5" style={{ touchAction: "none" }}>
                 <span className="h-1.5 w-10 rounded-full bg-white/30" />
               </div>
+              {nav.unconfirmed && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/30">No live camera reading · closest space, may be taken</p>}
               {nav.test && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
               <div className="flex items-center gap-3">
                 <button onClick={nav.onExit} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X className="h-5 w-5" /></button>
