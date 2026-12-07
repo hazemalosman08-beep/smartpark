@@ -53,6 +53,28 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const startLot = useMemo(() => (startAt > 0 && entrances[startAt] ? { ...lot, entrance: entrances[startAt] } : lot), [lot, startAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const fromStart = useMemo(() => (startLot === lot ? fromEntrance : distancesFrom(graph, startLot.entrance)), [startLot, lot, graph, fromEntrance]);
   const [showSteps, setShowSteps] = useState(true);
+  // The bottom card slides down to just the space (drag or tap its handle), and back up.
+  const [sheetOpen, setSheetOpen] = useState(true);
+  const [sheetDrag, setSheetDrag] = useState(0);
+  const sheetStart = useRef(null);
+  const sheetDown = (e) => { sheetStart.current = { y: e.clientY, moved: false }; e.currentTarget.setPointerCapture?.(e.pointerId); };
+  const sheetMove = (e) => {
+    const st = sheetStart.current;
+    if (!st) return;
+    const dy = e.clientY - st.y;
+    if (Math.abs(dy) > 4) st.moved = true;
+    setSheetDrag(sheetOpen ? Math.max(0, dy) : Math.min(0, dy));
+  };
+  const sheetUp = (e) => {
+    const st = sheetStart.current;
+    sheetStart.current = null;
+    setSheetDrag(0);
+    if (!st) return;
+    const dy = e.clientY - st.y;
+    if (!st.moved) setSheetOpen((v) => !v); // a tap
+    else if (dy > 40) setSheetOpen(false);
+    else if (dy < -40) setSheetOpen(true);
+  };
   // The turn-by-turn card's height: the 3D view keeps the car above it.
   const cardRef = useRef(null);
   const [cardH, setCardH] = useState(0);
@@ -191,18 +213,25 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
 
           {/* turn-by-turn: the bottom card (space, walk, drive there, exit), as a maps app */}
           {nav && (
-            <div ref={cardRef} className="absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-3 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur"
-              style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)" }}>
-              {nav.test && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
+            <div ref={cardRef} className={`absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-1 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur ${sheetDrag ? "" : "transition-transform duration-200"}`}
+              style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)", transform: sheetDrag ? `translateY(${sheetDrag}px)` : undefined }}>
+              <div role="button" tabIndex={0} aria-label={sheetOpen ? "Slide the card down" : "Slide the card up"} aria-expanded={sheetOpen}
+                onPointerDown={sheetDown} onPointerMove={sheetMove} onPointerUp={sheetUp} onPointerCancel={() => { sheetStart.current = null; setSheetDrag(0); }}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSheetOpen((v) => !v); } }}
+                className="-mx-4 flex cursor-grab justify-center pb-2 pt-1.5" style={{ touchAction: "none" }}>
+                <span className="h-1.5 w-10 rounded-full bg-white/30" />
+              </div>
+              {nav.test && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
               <div className="flex items-center gap-3">
                 <button onClick={nav.onExit} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X className="h-5 w-5" /></button>
                 <div className="min-w-0 flex-1 leading-tight">
                   <p className="truncate text-lg font-bold">{g.target ? <>Space <span className="text-emerald-300">{g.target.label}</span></> : "No free space right now"}{g.target ? <span className="text-sm font-normal text-slate-300"> · {Math.round(remaining)} m drive</span> : null}</p>
                   <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
                 </div>
-                {g.target && <button onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps}
+                {g.target && sheetOpen && <button onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps}
                   className="shrink-0 rounded-full bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 lg:hidden">{showSteps ? "Hide steps" : "Steps"}</button>}
               </div>
+              {sheetOpen && <>
               {g.target && (
                 <div className="mt-2 flex items-center justify-around gap-2 rounded-2xl bg-white/5 px-3 py-1.5 text-center lg:hidden">
                   <Stat value={remaining < 60 * 2.8 ? "< 1 min" : `${Math.round(remaining / 2.8 / 60)} min`} label="arrival est." />
@@ -233,6 +262,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   })}
                 </ol>
               )}
+              </>}
             </div>
           )}
           {/* trip summary */}
