@@ -15,12 +15,14 @@
 // in two looks is known to be the same car). Real misses come on top.
 //
 //   node tools/sim/mcm-timeline.mjs [--height 12] [--cams 6] [--vis 0.5] [--minpx 20] [--seed 3]
+import { writeFileSync } from "node:fs";
 import { assignVehiclesToStalls } from "../../src/lib/vision/lot.js";
 import { cameraFromGround, combineReads, createLedger, matchByOutline, readSpaces, stallOutlines } from "../../src/lib/vision/parkedCars.js";
 import { W, H, hits, candidateCameras, chooseCameras, coverage, look, makeRand, parkedCar, pathTo, pickType, project, stallById, stalls } from "./simCore.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? Number(process.argv[i + 1]) : d; };
 const PAVEMENT = !process.argv.includes("--no-pavement");
+const DUMP = (() => { const i = process.argv.indexOf("--dump"); return i > 0 ? process.argv[i + 1] : null; })();
 const HEIGHT = arg("height", 12), NCAMS = arg("cams", 6), VIS = arg("vis", 0.5), MINPX = arg("minpx", 20), SEED = arg("seed", 3);
 const T = 2400, SNAP = 120, CHECK = [1200, 2400];
 const rand = makeRand(SEED);
@@ -160,6 +162,7 @@ for (let t = 0; t <= T; t++) {
       const snapshot = new Map(ids.map((id) => { const v = combined.get(id)?.verdict; return [id, v === "taken" ? "occupied" : v === "free" ? "free" : "unknown"]; }));
       const ledgerNow = new Map([...ledger.statuses(ids, t * 1000)].map(([id, v]) => [id, v.status]));
       checkpoints.push({ t, truth, methods: { old: oldWay(cars, still), snapshot, ledger: ledgerNow } });
+      if (t === T && DUMP) dump(cars, still, checkpoints[checkpoints.length - 1]);
     }
   }
 }
@@ -196,4 +199,18 @@ for (const c of checkpoints) {
     console.log(`  ${name.padEnd(9)} | ${String(shownFree).padStart(10)} | ${String(bad).padStart(20)} | ${String(found).padStart(29)} | ${String(unknown).padStart(7)} | ${String(falseTaken).padStart(20)}`);
   }
   console.log("");
+}
+
+// Everything the pictures need, at the peak: the lot, cameras, each method's
+// reading, and one camera's view (every car's outline, what it detected).
+function dump(cars, still, c) {
+  const box3 = (car) => { const ca = Math.cos(car.a), sa = Math.sin(car.a), out = []; for (const lx of [-car.L / 2, car.L / 2]) for (const ly of [-car.Wd / 2, car.Wd / 2]) for (const z of [0, car.Hh]) out.push([car.cx + lx * ca - ly * sa, car.cy + lx * sa + ly * ca, z]); return out; };
+  const views = cams.map((cam) => {
+    const boxes = look(cam, cars, { vis: VIS, minpx: MINPX, targets: still });
+    const found = new Set(boxes.map((b) => b.car));
+    const shapes = cars.map((car) => ({ d: Math.hypot(car.cx - cam.p[0], car.cy - cam.p[1]), pts: box3(car).map((q) => project(cam, q)), found: found.has(car), Hh: car.Hh })).filter((x) => x.pts.every(Boolean)).sort((a, b) => b.d - a.d);
+    const lines = stalls.map((s) => s.poly.map((q) => project(cam, [q.x, q.y, 0]))).filter((p) => p.every(Boolean));
+    return { p: cam.p, aim: cam.aim, cov: cam.cov.length, shapes, boxes: boxes.map(({ x, y, w, h }) => ({ x, y, w, h })), lines };
+  });
+  writeFileSync(DUMP, JSON.stringify({ W, H, height: HEIGHT, stalls: stalls.map((s) => ({ id: s.id, label: s.label, poly: s.poly })), truth: [...c.truth], methods: Object.fromEntries(Object.entries(c.methods).map(([k, m]) => [k, [...m]])), views }));
 }
