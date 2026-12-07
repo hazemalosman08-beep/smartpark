@@ -21,7 +21,7 @@ import { loadPhoto, savePhoto } from "@/lib/photoStore";
 import { CameraLinkDialog, ComplexBar } from "@/components/SmartPark/SitePanel";
 import FeedMatch from "@/components/SmartPark/FeedMatch";
 import LotBuilder from "@/components/SmartPark/LotBuilder";
-import { publishLot, unpublishLot } from "@/lib/sharedLots";
+import { acceptEditLink, publishLot, unpublishLot } from "@/lib/sharedLots";
 import { feedPictures, loadFeeds, mapToAerial, newFeed, placeKey, readingFrom, saveFeeds } from "@/lib/campusFeeds";
 import { autoPlaceHand, fitsPlace, handMetresPerUnit, placementToAuto } from "@/lib/feedPlacement";
 
@@ -56,6 +56,13 @@ const here = (osm, f) => f.place === placeKey(osm) || osm.parking.some((p) => p.
 
 export default function Home() {
   const [tab, setTab] = useState("campus");
+  // Opened with a lot's edit link (from the staff's other device): this device may edit that lot too.
+  const [editGranted, setEditGranted] = useState(() => {
+    const id = acceptEditLink();
+    if (id) { try { window.history.replaceState(null, "", window.location.pathname); } catch { /* ignore */ } }
+    return id;
+  });
+  useEffect(() => { if (!editGranted) return undefined; const t = setTimeout(() => setEditGranted(null), 8000); return () => clearTimeout(t); }, [editGranted]);
   const [building, setBuilding] = useState(false); // "Build a lot by hand" open: true, or { osm, lot, feed } for a lot of the campus map
   const [calibration, setCalibrationState] = useState(() => loadLocalCalibration() || normalizeCalibration(EMPTY_CALIBRATION));
   const [remoteCode, setRemoteCode] = useState("");
@@ -483,6 +490,11 @@ export default function Home() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
+      {editGranted && (
+        <div role="status" className="fixed inset-x-3 top-3 z-[2000] mx-auto max-w-md rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-emerald-950 shadow-2xl">
+          This device can now edit that lot (Staff → Campus map). <button onClick={() => setEditGranted(null)} className="ml-2 underline">OK</button>
+        </div>
+      )}
       <TopBar tab={tab} setTab={setTab} status={status} />
       {building && (
         <LotBuilder onClose={() => setBuilding(false)} initial={building.feed?.calibration?.handBuilt || (building === true && calibration.handBuilt) || null} lotName={building.lot?.name || ""}

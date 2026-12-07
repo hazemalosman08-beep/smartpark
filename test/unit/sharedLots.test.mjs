@@ -70,3 +70,19 @@ test("a lot is found by the map lots it covers, even when the place is searched 
   assert.equal((await byLots("x", ["way/3"])).length, 0);
   assert.equal(s.m.size, 0);
 });
+
+test("an edit link lets the staff's other device edit the same lot", async () => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const { canEdit, editLink, acceptEditLink } = await import("../../src/lib/sharedLots.js");
+  const id = "feed-mosque-builtin";
+  store.set("smartpark-lot-tokens-v1", JSON.stringify({ [id]: "a".repeat(48) }));
+  const link = editLink(id, "https://x.test");
+  assert.ok(link.startsWith("https://x.test/?editlot="));
+  store.clear(); // the other device
+  assert.equal(canEdit(id), false);
+  assert.equal(acceptEditLink(new URL(link).search), id);
+  assert.equal(canEdit(id), true);
+  assert.equal(acceptEditLink("?editlot=bad"), null);
+  delete globalThis.localStorage;
+});

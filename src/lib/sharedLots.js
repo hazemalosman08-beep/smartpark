@@ -22,6 +22,26 @@ function tokenFor(id, create = true) {
 /** True when this device saved the lot (and so may edit it). */
 export const canEdit = (id) => Boolean(tokenFor(id, false));
 
+/**
+ * A link that lets another device of the same staff (their phone and their
+ * computer) edit this lot too: it carries the lot's edit token. Only the
+ * device that can edit the lot can make one.
+ */
+export function editLink(id, origin = typeof location !== "undefined" ? location.origin : "") {
+  const t = tokenFor(id, false);
+  return t ? `${origin}/?editlot=${encodeURIComponent(`${id}~${t}`)}` : null;
+}
+/** Opened with an edit link: keep its token (this device may edit the lot now). Returns the lot id, or null. */
+export function acceptEditLink(search = typeof location !== "undefined" ? location.search : "") {
+  const v = new URLSearchParams(search).get("editlot") || "";
+  const m = /^(feed-[a-z0-9-]{4,40})~([A-Za-z0-9_-]{24,100})$/.exec(v);
+  if (!m) return null;
+  const all = tokens();
+  all[m[1]] = m[2];
+  try { localStorage.setItem(TOKENS, JSON.stringify(all)); } catch { return null; }
+  return m[1];
+}
+
 /** The fields the server keeps (no readings: those come from cameras). */
 export function shareable(feed) {
   const { id, place, placeName, lotId, lotIds, lotName, calibration, placement, auto, aerial, geo, createdAt, updatedAt } = feed;

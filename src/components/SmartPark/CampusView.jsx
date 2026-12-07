@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
-import { canEdit, fetchSharedLots } from "@/lib/sharedLots";
+import { canEdit, editLink, fetchSharedLots } from "@/lib/sharedLots";
 import { builtInsFor } from "@/lib/builtInLots";
 import { demoFeed, feedOccupancy, feedStatuses, placeKey, readingFrom, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
@@ -145,7 +145,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
         </div>
       )}
       {staff && feed?.handBuilt && (
-        <p className="mt-1.5 text-[10px] text-brand-100/60">{feed.builtIn ? "Built into the app: every phone shows it ✓" : !mine ? "Built on another device: only that device can change it." : feed.share === "shared" || feed.shared ? "Saved for every driver ✓" : feed.share === "saving" ? "Saving for every driver…" : feed.share === "local" ? `Saved on this device only (${feed.shareError || "server not reachable"})` : ""}</p>
+        <p className="mt-1.5 text-[10px] text-brand-100/60">{feed.builtIn ? "Built into the app: every phone shows it ✓" : !mine ? "Built on another device. To change it here, open its edit link (Copy edit link on that device)." : feed.share === "shared" || feed.shared ? "Saved for every driver ✓" : feed.share === "saving" ? "Saving for every driver…" : feed.share === "local" ? `Saved on this device only (${feed.shareError || "server not reachable"})` : ""}</p>
       )}
       {staff && mine && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
@@ -175,6 +175,13 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
             </div>
           )}
         </div>
+      )}
+      {staff && mine && feed?.handBuilt && !feed.builtIn && editLink(feed.id) && (
+        <button onClick={async () => {
+          const link = editLink(feed.id);
+          try { await navigator.clipboard.writeText(link); window.alert("Edit link copied. Open it on your other phone or computer to edit this lot there too. Keep it private: anyone with it can change the lot."); }
+          catch { window.prompt("Open this link on your other device to edit this lot there too (keep it private):", link); }
+        }} className="mt-2 w-full rounded-lg px-3 py-1.5 text-[11px] text-brand-100 ring-1 ring-white/10 hover:bg-white/5">Copy edit link (for my other devices)</button>
       )}
       {feed?.reading?.spaces?.length > 0 && (
         <button onClick={() => onInside(feed)} className="mt-2 w-full text-center text-[11px] text-brand-200/80 underline hover:text-white">Open the full-screen guide</button>
@@ -652,9 +659,26 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (!ll) return;
     const q = ll.plan.toCamera(fromCampus(pt, ll.placement));
     if (!Number.isFinite(q?.x) || !Number.isFinite(q?.y)) return;
-    setGates(ll.feed, [...gatesOfFeed(ll.feed), { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 }]);
+    const list = [...gatesOfFeed(ll.feed), { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 }];
+    setGates(ll.feed, list);
+    setGateDone(`Entrance ${list.length} added to ${ll.feed.lotName || "the lot"} ✓ Drivers are guided from it.`);
   };
   useEffect(() => { if (engine.current) engine.current.onGround = gateFor ? (pt) => gateRef.current?.(pt) : null; }, [gateFor]);
+  const [gateDone, setGateDone] = useState("");
+  useEffect(() => { if (!gateDone) return undefined; const t = setTimeout(() => setGateDone(""), 4000); return () => clearTimeout(t); }, [gateDone]);
+  // Staff: the lots built by hand here, each with "Add entrance" (on a building's card, the staff list).
+  const gateLots = staff && onUpdateFeed ? placeFeeds.filter((f) => f.handBuilt && (!f.shared || canEdit(f.id))) : [];
+  const startGate = (f) => {
+    setPicked(null); setGateFor(f.id);
+    const lot = osm?.parking.find((p) => p.id === f.lotId);
+    if (lot) engine.current?.flyToLot(lot);
+  };
+  const gateButtons = (cls = "") => gateLots.map((f) => (
+    <button key={f.id} type="button" onClick={() => startGate(f)}
+      className={`flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-300 ${cls}`}>
+      <Plus className="h-4 w-4" /> Add entrance to {f.lotName || "this lot"} ({gatesOfFeed(f).length} now)
+    </button>
+  ));
   const gateProps = (f) => (f?.handBuilt && onUpdateFeed ? {
     gates: gatesOfFeed(f).length, placingGate: gateFor === f.id,
     onGate: (on) => setGateFor(on ? f.id : null),
@@ -1200,7 +1224,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         className={hero
         ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
         : useSheet
-          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 ${sheet === "full" ? "overflow-y-auto" : "overflow-hidden"} overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${staff && feedSetup ? "hidden" : ""}`
+          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 ${sheet === "full" ? "overflow-y-auto" : "overflow-hidden"} overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${(staff && feedSetup) || gateFor ? "hidden" : ""}`
           : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
         {useSheet && (
           <button type="button" aria-label={sheet === "full" ? "Show more map" : "Show more"}
@@ -1220,7 +1244,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </div>
         )}
         {sheetBuilding && (
-          <div className="-mt-1 flex h-[96px] shrink-0 flex-col justify-center gap-2 border-b border-white/[0.06] pb-1">
+          <div className="-mt-1 flex min-h-[96px] shrink-0 flex-col justify-center gap-2 border-b border-white/[0.06] pb-1">
             <div className="flex items-start gap-2.5">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-400/15 text-amber-300"><Building2 className="h-4.5 w-4.5" /></span>
               <div className="min-w-0 flex-1">
@@ -1231,6 +1255,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             </div>
             <button type="button" onClick={() => goTo({ ...sheetBuilding, name: buildingTitle(sheetBuilding) })}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white hover:bg-brand-400"><Car className="h-4 w-4" /> Park closest to here</button>
+            {gateButtons()}
           </div>
         )}
         {peekLine && (
@@ -1527,6 +1552,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                         <span className="min-w-0 flex-1 truncate">{f.lotName || "Unnamed lot"}</span>
                         {o ? <FreeBadge o={o} /> : <span className="text-neutral-500">no reading yet</span>}
                       </button>
+                      {gateLots.some((g) => g.id === f.id) && (
+                        <button onClick={() => startGate(f)} className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-md bg-amber-400 px-2 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-300">
+                          <Plus className="h-3.5 w-3.5" /> Add entrance ({gatesOfFeed(f).length} now)
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -1602,6 +1632,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </>
         )}
       </aside>
+      {(gateFor || gateDone) && (
+        <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950 shadow-2xl"
+          style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="status">
+          <span className="flex-1">{gateFor ? `Tap the map where cars drive into ${placeFeeds.find((f) => f.id === gateFor)?.lotName || "the lot"}` : gateDone}</span>
+          {gateFor && <button type="button" onClick={() => setGateFor(null)} className="shrink-0 rounded-full bg-amber-950/15 px-3 py-1.5 text-xs font-bold hover:bg-amber-950/25">Cancel</button>}
+        </div>
+      )}
 
       <section style={useSheet ? { top: headerBottom } : { height: "max(420px, calc(100vh - 90px))" }}
         className={`${hero ? "hidden" : useSheet ? "fixed inset-x-0 bottom-0" : `relative ${osm || busy ? "order-first" : ""} min-h-0 w-full flex-1 rounded-xl border border-white/[0.06] lg:order-none`} overflow-hidden bg-[radial-gradient(ellipse_at_center,#111a2b_0%,#0b111b_70%)]`}>
@@ -1736,6 +1773,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <p className="text-xs text-neutral-300">{buildingSub(picked.building)}</p>
             <button onClick={() => goTo({ ...picked.building, name: buildingTitle(picked.building) })}
               className="mt-2 flex items-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-500"><Car className="h-3.5 w-3.5" /> Park closest to here</button>
+            {gateLots.length > 0 && <div className="mt-2 flex flex-col gap-1.5">{gateButtons("py-1.5 text-xs")}</div>}
           </div>
         )}
         {picked && !picked.building && !useSheet && (
