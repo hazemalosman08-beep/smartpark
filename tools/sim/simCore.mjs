@@ -190,12 +190,34 @@ export function candidateCameras(height, { fov = 90, minpx = 20, interior = fals
  * Pick cameras one at a time: each new one adds the most spaces whose car it
  * sees clearly on a full day (97% taken). Returns the chosen cameras in order.
  */
-export function chooseCameras(candidates, max, { vis = 0.5, minpx = 20, seed = 7, days = 1, minGain = 1, onPick = null } = {}) {
+/**
+ * How much of a space's ground the camera sees with every other space taken
+ * (the space itself empty): can it confirm this space is free on a packed day?
+ */
+export function emptyGroundSeen(cam, s, cars) {
+  const ca = Math.cos(s.angle), sa = Math.sin(s.angle);
+  const dCam = Math.hypot(s.c.x - cam.p[0], s.c.y - cam.p[1]);
+  const near = cars.filter((o) => o.stall !== s.id && Math.hypot(o.cx - cam.p[0], o.cy - cam.p[1]) < dCam + 3);
+  let seen = 0, n = 0;
+  for (const lx of [-1.95, -1, 0, 1, 1.95]) for (const ly of [-0.7, 0, 0.7]) {
+    const q = [s.c.x + lx * ca - ly * sa, s.c.y + lx * sa + ly * ca, 0.02];
+    n += 1;
+    if (!near.some((o) => hits(o, q, cam.p))) seen += 1;
+  }
+  return seen / n;
+}
+
+export function chooseCameras(candidates, max, { vis = 0.5, minpx = 20, seed = 7, days = 1, minGain = 1, onPick = null, objective = "cars" } = {}) {
   const rand = makeRand(seed);
   // a space is readable by a camera when, on every packed day tried, the car in it is detected
+  // (objective "cars") or its empty ground would be seen past the other cars (objective "ground")
   const fulls = Array.from({ length: days }, () => scene(0.97, rand));
   const goodOf = new Map();
-  for (const cam of candidates) {
+  if (objective === "ground") {
+    const packed = stalls.map((s) => parkedCar(s, rand));
+    for (const cam of candidates) goodOf.set(cam, new Set(cam.cov.filter((c) => emptyGroundSeen(cam, c.stall, packed) >= 0.6).map((c) => c.id)));
+  }
+  for (const cam of objective === "ground" ? [] : candidates) {
     const covered = new Set(cam.cov.map((c) => c.id));
     let good = null;
     for (const full of fulls) {
