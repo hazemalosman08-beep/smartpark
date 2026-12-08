@@ -52,3 +52,4 @@ test/e2e/lot_sim_phone.png
 __pycache__/
 *.pyc
 runs/
+tools/sim/viewer/dist

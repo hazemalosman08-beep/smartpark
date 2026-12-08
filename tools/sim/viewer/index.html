@@ -1,0 +1,375 @@
+<title>MCM Lot Simulation</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a control-room monitor of one parking lot
+   IDEA the lot as the cameras and the app see it, checked against the truth, minute by minute
+   PICTURE the lot from above: every space coloured by what the app says, every car moving, the 5 cameras and their view
+   COLOUR white / near-black ground, asphalt map, mint for "free and right", red for "sent to a taken space"
+   TYPE Space Grotesk 700 for figures + Inter
+   LAYOUT laptop: map left (2/3), live accuracy right; phone: title, map, controls, accuracy */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0f11);--ink:light-dark(#0e0f11,#f2f3f5);--soft:light-dark(#5d636d,#a3a9b3);--line:light-dark(#e3e5e8,#24272c);--panel:light-dark(#f5f6f7,#16181b);--mint:#3ddc97;--mintbg:light-dark(#b8f5d0,#123d2a);--red:#ff4d4d;--amber:#f5b942}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg);color:var(--ink)}
+body{font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding:20px max(3vw,16px,env(safe-area-inset-right,0px)) 40px max(3vw,16px,env(safe-area-inset-left,0px))}
+h1{font:700 clamp(26px,3.4vw,40px)/1.05 "Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;margin:0}
+.top{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:10px 24px;margin-bottom:14px}
+.sub{color:var(--soft);margin:6px 0 0;max-width:62ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+@media(min-width:980px){.grid{grid-template-columns:minmax(0,1fr) 340px}}
+.mapbox{position:relative;height:min(64vh,620px);min-height:360px;border-radius:12px;overflow:hidden;background:#24282e}
+#map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#map.drag{cursor:grabbing}
+.zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+.zoom button{width:40px;height:40px;border-radius:8px;border:0;background:rgba(14,15,17,.75);color:#fff;font:600 18px Inter,sans-serif;cursor:pointer}
+.clock{position:absolute;left:12px;top:10px;color:#fff;font:700 22px "Space Grotesk",sans-serif;text-shadow:0 1px 3px #000}
+.clock small{display:block;font:500 12px Inter,sans-serif;opacity:.8}
+.hint{position:absolute;left:12px;bottom:10px;color:#d9dde3;font-size:12px;text-shadow:0 1px 2px #000}
+.bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:10px}
+button.b,select{font:500 14px Inter,sans-serif;height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.b.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.b:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{height:38px;border:0;background:var(--panel);color:var(--soft);padding:0 12px;font:500 14px Inter,sans-serif;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#scrub{flex:1 1 220px;accent-color:var(--mint);height:40px}
+.prog{font-size:13px;color:var(--soft);white-space:nowrap}
+.side{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border-radius:12px;padding:16px}
+.card h2{font:600 14px Inter,sans-serif;margin:0 0 8px;color:var(--soft)}
+.big{font:700 56px/1 "Space Grotesk",sans-serif;letter-spacing:-.02em}
+.big small{font-size:20px}
+.rows{display:grid;gap:6px;margin-top:12px}
+.row{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding-top:6px}
+.row b{font:700 17px "Space Grotesk",sans-serif;white-space:nowrap}
+.dot{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:7px;vertical-align:-1px}
+.chart{position:relative;height:150px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--soft);margin-top:10px}
+.camview{position:relative;aspect-ratio:16/9;background:#3f4652;border-radius:10px;overflow:hidden}
+.camview canvas{position:absolute;inset:0;width:100%;height:100%}
+.note{font-size:13px;color:var(--soft);margin:8px 0 0}
+#summary td,#summary th{padding:5px 8px;text-align:right;white-space:nowrap}
+#summary th:first-child,#summary td:first-child{text-align:left;white-space:normal;padding-left:0}
+#summary{border-collapse:collapse;width:100%;font-size:14px}
+#summary tr+tr td{border-top:1px solid var(--line)}
+.scroll{overflow-x:auto}
+</style>
+
+<div class="top">
+  <div>
+    <h1>Muslim Community Mosque lot, simulated Jumu'ah</h1>
+    <p class="sub">A random 40-minute Friday rush with the 5 best cameras. SmartPark's own code reads the cameras; the page checks every space against the truth.</p>
+  </div>
+  <div class="bar" style="margin:0">
+    <select id="layout" aria-label="Camera poles"><option value="20 m">5 cameras on 20 m poles (best)</option><option value="15 m">5 cameras on 15 m poles</option><option value="12 m">5 cameras on 12 m poles</option></select>
+    <button class="b main" id="newday">New random day</button>
+  </div>
+</div>
+
+<div class="grid">
+  <div>
+    <div class="mapbox">
+      <canvas id="map" aria-label="Map of the lot: drag to move, scroll or pinch to zoom, tap a camera to see its picture"></canvas>
+      <div class="clock" id="clock">0:00<small>simulating…</small></div>
+      <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit the lot" style="font-size:13px">fit</button></div>
+      <div class="hint">Drag to move · scroll or pinch to zoom · tap a camera</div>
+    </div>
+    <div class="bar">
+      <button class="b main" id="play" style="min-width:84px">Pause</button>
+      <input type="range" id="scrub" min="0" max="2400" step="5" value="0" aria-label="Time">
+      <div class="seg" role="group" aria-label="Speed"><button data-s="10">10×</button><button data-s="30" aria-pressed="true">30×</button><button data-s="90">90×</button></div>
+      <div class="seg" role="group" aria-label="Reading"><button data-r="ledger" aria-pressed="true">App now</button><button data-r="old">App before</button></div>
+      <span class="prog" id="prog"></span>
+    </div>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--mint)"></i>Shown free, really free</span>
+      <span><i class="dot" style="background:#4a515c"></i>Shown taken, really taken</span>
+      <span><i class="dot" style="background:var(--red)"></i>Shown free but TAKEN (driver sent to a taken space)</span>
+      <span><i class="dot" style="background:var(--amber)"></i>Shown taken but free (missed)</span>
+      <span><i class="dot" style="background:repeating-linear-gradient(45deg,#5b6370 0 2px,#8a93a1 2px 4px)"></i>Unknown (never recommended)</span>
+    </div>
+    <div class="card" id="camcard" style="margin-top:14px" hidden>
+      <h2 id="camtitle">Camera</h2>
+      <div class="camview"><canvas id="cam"></canvas></div>
+      <p class="note"><b style="color:#60a5fa">Blue</b> cars the camera detects · <b style="color:#f87171">red</b> cars in its picture but mostly hidden or too small · <b style="color:#facc15">yellow</b> the box a detector would draw · white lines are the spaces.</p>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="card">
+      <h2>Spaces labelled right, now</h2>
+      <div class="big" id="acc">–<small>%</small></div>
+      <div class="rows">
+        <div class="row"><span><i class="dot" style="background:var(--red)"></i>Drivers sent to a taken space</span><b id="bad">–</b></div>
+        <div class="row"><span><i class="dot" style="background:var(--mint)"></i>Free spaces found</span><b id="found">–</b></div>
+        <div class="row"><span><i class="dot" style="background:var(--amber)"></i>Free but shown taken</span><b id="missed">–</b></div>
+        <div class="row"><span><i class="dot" style="background:#8a93a1"></i>Unknown</span><b id="unk">–</b></div>
+        <div class="row"><span>Cars parked / really free</span><b id="truth">–</b></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Through the day</h2>
+      <div class="chart" id="chart"></div>
+      <div class="legend"><span><i class="dot" style="background:var(--mint)"></i>App now: labelled right</span><span><i class="dot" style="background:var(--soft)"></i>App before</span><span><i class="dot" style="background:var(--red)"></i>Sent to taken (app before)</span></div>
+    </div>
+    <div class="card">
+      <h2>This day so far</h2>
+      <div class="scroll"><table id="summary"><tr><th></th><th>App now</th><th>Before</th></tr></table></div>
+      <p class="note" id="daynote"></p>
+    </div>
+  </div>
+</div>
+<p class="note" style="max-width:90ch">Simulated, not measured: the car detector, the bare-pavement check and the car tracking are assumed to work perfectly, so real accuracy will be lower. Cars arrive along the lot's real driving routes; each camera is linked to the plan from 4 points clicked with a few pixels of error, as staff would do.</p>
+
+<script src="sim.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+let P = null, frames = [], cams = [], worker = null, workerUrl = null, seed = 0, done = false;
+let t = 0, playing = true, speed = 30, reading = "ledger", selCam = null, lastTs = 0;
+const view = { k: 1, x: 0, y: 0 };
+const map = $("map"), ctx = map.getContext("2d");
+
+// ---- data and the simulation worker ----
+P = window.SmartParkSim;
+if (!P) $("prog").textContent = "Could not load the simulation.";
+else {
+  fit(); newDay();
+  // the day runs in a background worker when the browser allows one
+  fetch("sim.js").then((r) => r.text()).then((src) => { workerUrl = URL.createObjectURL(new Blob([src + "\n;self.onmessage=" + workerMain.toString().replace("BYINDEX", byIndex.toString())], { type: "text/javascript" })); newDay(); }).catch(() => {});
+}
+
+// space ids are made fresh each time the plan loads, so frames refer to spaces by their order
+function byIndex(P, f) {
+  const at = new Map(P.spaces.map((s, i) => [s.id, i]));
+  const arr = (o) => o && P.spaces.map((s) => o[s.id] || "unknown");
+  return { ...f, ledger: arr(f.ledger), old: arr(f.old), parked: f.parked.map((id) => at.get(id)), cars: f.cars.map((c) => ({ ...c, stall: at.get(c.stall) })) };
+}
+function workerMain(e) {
+  const P = SmartParkSim, g = P.runDay({ layoutViews: P.layouts[e.data.layout], seed: e.data.seed, ncams: 5, frameEvery: 5, oldEvery: 120, checks: [] });
+  const byIndex = BYINDEX;
+  let batch = [], last = Date.now();
+  for (;;) {
+    const r = g.next();
+    if (r.done) { self.postMessage({ frames: batch, done: true, stats: r.value.stats }); break; }
+    batch.push(byIndex(P, r.value));
+    if (Date.now() - last > 250) { self.postMessage({ frames: batch }); batch = []; last = Date.now(); }
+  }
+}
+
+function newDay() {
+  if (worker) worker.terminate();
+  seed = 1 + Math.floor(Math.random() * 999999); frames = []; done = false; t = 0;
+  const layout = $("layout").value;
+  cams = P.linkCameras(P.layouts[layout], { ncams: 5, rand: Math.random });
+  const my = seed;
+  const here = () => { // no worker: run on this page in small slices
+    if (worker) { worker.terminate(); worker = null; }
+    frames = []; done = false; t = 0;
+    const g = P.runDay({ layoutViews: P.layouts[layout], seed, ncams: 5, frameEvery: 5, oldEvery: 120, checks: [] });
+    const step = () => { if (my !== seed) return; const end = performance.now() + 14; while (performance.now() < end) { const r = g.next(); if (r.done) { done = true; return; } frames.push(prep(byIndex(P, r.value))); } setTimeout(step, 0); };
+    step();
+  };
+  if (!workerUrl) return here();
+  try {
+    worker = new Worker(workerUrl);
+    worker.onmessage = (e) => { if (my === seed) { frames.push(...e.data.frames.map(prep)); if (e.data.done) done = true; } };
+    worker.onerror = () => { if (my === seed) here(); };
+    worker.postMessage({ seed, layout });
+    setTimeout(() => { if (my === seed && !frames.length) here(); }, 4000);
+  } catch { here(); }
+  selCam = null; $("camcard").hidden = true; playing = true; $("play").textContent = "Pause";
+}
+
+// each frame's accuracy, for the app now (ledger) and before (old)
+function prep(f) {
+  const parked = new Set(f.parked);
+  const score = (st) => {
+    if (!st) return null;
+    let right = 0, bad = 0, found = 0, missed = 0, unk = 0;
+    for (let i = 0; i < P.spaces.length; i++) {
+      const v = st[i] || "unknown", taken = parked.has(i);
+      if (v === "unknown") unk++;
+      else if (v === "free") { if (taken) bad++; else { found++; right++; } }
+      else if (taken) right++; else missed++;
+    }
+    return { right, bad, found, missed, unk, free: P.spaces.length - parked.size, n: P.spaces.length };
+  };
+  f.parkedSet = parked; f.now = score(f.ledger); f.before = score(f.old);
+  return f;
+}
+const frameAt = (tt) => frames[Math.min(frames.length - 1, Math.floor(tt / 5))];
+
+// ---- the map ----
+const C = { asphalt: "#2b3037", lane: "#3a4049", line: "#151619", taken: "#4a515c", free: "#3ddc97", bad: "#ff4d4d", missed: "#f5b942", car: "#e8ebef", moving: "#7dd3fc", bld: "#171a1e", cam: "#38bdf8" };
+let hatch = null;
+function bounds() {
+  const pts = P.spaces.flatMap((s) => s.poly).concat(P.footprints.flat());
+  return { x0: Math.min(...pts.map((p) => p.x)) - 6, x1: Math.max(...pts.map((p) => p.x)) + 6, y0: Math.min(...pts.map((p) => p.y)) - 6, y1: Math.max(...pts.map((p) => p.y)) + 6 };
+}
+function fit() {
+  if (!P) return;
+  const b = bounds(), w = map.clientWidth, h = map.clientHeight;
+  view.k = Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0));
+  view.x = (w - (b.x1 - b.x0) * view.k) / 2 - b.x0 * view.k; view.y = (h - (b.y1 - b.y0) * view.k) / 2 - b.y0 * view.k;
+}
+function draw() {
+  const dpr = window.devicePixelRatio || 1, w = map.clientWidth, h = map.clientHeight;
+  if (map.width !== Math.round(w * dpr) || map.height !== Math.round(h * dpr)) { map.width = Math.round(w * dpr); map.height = Math.round(h * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = "#24282e"; ctx.fillRect(0, 0, w, h);
+  if (!P) return;
+  if (!hatch) { const c = document.createElement("canvas"); c.width = c.height = 8; const g = c.getContext("2d"); g.fillStyle = "#5b6370"; g.fillRect(0, 0, 8, 8); g.strokeStyle = "#8a93a1"; g.lineWidth = 2; g.beginPath(); g.moveTo(0, 8); g.lineTo(8, 0); g.stroke(); hatch = ctx.createPattern(c, "repeat"); }
+  ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
+  const b = bounds();
+  ctx.fillStyle = C.asphalt; ctx.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+  ctx.strokeStyle = C.lane; ctx.lineWidth = 6; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (const l of P.lanes) { ctx.beginPath(); l.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke(); }
+  ctx.fillStyle = C.bld;
+  for (const f of P.footprints) { ctx.beginPath(); f.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); }
+  const f = frameAt(t), st = f && (reading === "old" ? f.old : f.ledger);
+  ctx.lineWidth = 0.12;
+  for (let i = 0; i < P.spaces.length; i++) {
+    const s = P.spaces[i], v = st ? st[i] || "unknown" : "unknown", taken = f ? f.parkedSet.has(i) : false;
+    ctx.fillStyle = v === "unknown" ? hatch : v === "free" ? (taken ? C.bad : C.free) : taken ? C.taken : C.missed;
+    ctx.beginPath(); s.poly.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.fill(); ctx.strokeStyle = C.line; ctx.stroke();
+  }
+  if (f) for (const c of f.cars) {
+    ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.a);
+    ctx.fillStyle = c.moving ? C.moving : C.car; ctx.globalAlpha = c.moving ? 1 : 0.9;
+    rr(-c.L / 2 + 0.15, -c.Wd / 2 + 0.1, c.L - 0.3, c.Wd - 0.2, 0.5); ctx.fill();
+    ctx.fillStyle = "rgba(20,24,30,.55)"; rr(-c.L / 2 + c.L * 0.3, -c.Wd / 2 + 0.3, c.L * 0.4, c.Wd - 0.6, 0.3); ctx.fill();
+    ctx.restore();
+  }
+  // cameras: their view on the ground, and the pole
+  cams.forEach((c, i) => {
+    const a = Math.atan2(c.aim.y - c.p[1], c.aim.x - c.p[0]), fov = 2 * Math.atan(1920 / c.fx), R = Math.max(...c.cov.map((v) => Math.hypot(v.stall.c.x - c.p[0], v.stall.c.y - c.p[1]))) + 4;
+    ctx.fillStyle = selCam === i ? "rgba(56,189,248,.2)" : "rgba(56,189,248,.05)"; ctx.strokeStyle = selCam === i ? "rgba(56,189,248,.7)" : "rgba(56,189,248,.25)"; ctx.lineWidth = 0.25;
+    ctx.beginPath(); ctx.moveTo(c.p[0], c.p[1]); ctx.arc(c.p[0], c.p[1], R, a - fov / 2, a + fov / 2); ctx.closePath(); ctx.fill(); ctx.stroke();
+  });
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cams.forEach((c, i) => {
+    const x = c.p[0] * view.k + view.x, y = c.p[1] * view.k + view.y;
+    ctx.beginPath(); ctx.arc(x, y, 13, 0, 7); ctx.fillStyle = selCam === i ? "#fff" : C.cam; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#0e0f11"; ctx.stroke();
+    ctx.fillStyle = "#0e0f11"; ctx.font = "700 13px Inter,sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(i + 1, x, y + 0.5);
+  });
+}
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+
+// pan and zoom: drag, wheel, pinch, buttons
+const pts = new Map(); let pinch = null, moved = 0;
+map.addEventListener("pointerdown", (e) => { map.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); moved = 0; map.classList.add("drag"); });
+map.addEventListener("pointermove", (e) => {
+  if (!pts.has(e.pointerId)) return;
+  const p = pts.get(e.pointerId), nx = e.offsetX, ny = e.offsetY;
+  if (pts.size === 1) { view.x += nx - p.x; view.y += ny - p.y; moved += Math.abs(nx - p.x) + Math.abs(ny - p.y); }
+  pts.set(e.pointerId, { x: nx, y: ny });
+  if (pts.size === 2) {
+    const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (pinch) { zoomAt(m.x, m.y, d / pinch.d); view.x += m.x - pinch.m.x; view.y += m.y - pinch.m.y; }
+    pinch = { d, m }; moved = 99;
+  }
+});
+const up = (e) => {
+  if (pts.size === 1 && moved < 6) pick(e.offsetX, e.offsetY);
+  pts.delete(e.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) map.classList.remove("drag");
+};
+map.addEventListener("pointerup", up); map.addEventListener("pointercancel", up);
+map.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+function zoomAt(x, y, s) { const k = Math.max(0.5, Math.min(60, view.k * s)); s = k / view.k; view.x = x - (x - view.x) * s; view.y = y - (y - view.y) * s; view.k = k; }
+$("zin").onclick = () => zoomAt(map.clientWidth / 2, map.clientHeight / 2, 1.5);
+$("zout").onclick = () => zoomAt(map.clientWidth / 2, map.clientHeight / 2, 1 / 1.5);
+$("zfit").onclick = fit;
+function pick(x, y) {
+  const i = cams.findIndex((c) => Math.hypot(c.p[0] * view.k + view.x - x, c.p[1] * view.k + view.y - y) < 18);
+  if (i < 0) return;
+  selCam = selCam === i ? null : i; $("camcard").hidden = selCam === null; camAt = -1;
+  if (selCam !== null) $("camtitle").textContent = `Camera ${i + 1}: ${cams[i].p[2]} m pole, ${Math.round(2 * Math.atan(1920 / cams[i].fx) * 180 / Math.PI)}° lens, 4K`;
+}
+
+// ---- one camera's picture ----
+let camAt = -1, camBusy = 0;
+function drawCam() {
+  if (selCam === null) return;
+  const f = frameAt(t); if (!f || camAt === f.t || performance.now() - camBusy < 400) return;
+  camAt = f.t; camBusy = performance.now();
+  const cv = $("cam"), g = cv.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  cv.width = cv.clientWidth * dpr; cv.height = cv.clientHeight * dpr;
+  const cam = cams[selCam], sx = cv.width / P.W, sy = cv.height / P.H;
+  const cars = f.cars.map((c) => ({ cx: c.x, cy: c.y, a: c.a, L: c.L, Wd: c.Wd, Hh: c.Hh, stall: c.stall }));
+  const still = cars.filter((c, i) => !f.cars[i].moving);
+  const boxes = P.look(cam, cars, { vis: 0.5, minpx: cam.minpx || 20, targets: still });
+  const found = new Set(boxes.map((b) => b.car));
+  g.fillStyle = "#3f4652"; g.fillRect(0, 0, cv.width, cv.height);
+  g.strokeStyle = "rgba(248,250,252,.35)"; g.lineWidth = 1;
+  for (const s of P.spaces) { const q = s.poly.map((p) => P.project(cam, [p.x, p.y, 0])); if (q.some((p) => !p)) continue; g.beginPath(); q.forEach((p, i) => (i ? g.lineTo(p.x * sx, p.y * sy) : g.moveTo(p.x * sx, p.y * sy))); g.closePath(); g.stroke(); }
+  const shapes = cars.map((c) => { const ca = Math.cos(c.a), sa = Math.sin(c.a), q = []; for (const lx of [-c.L / 2, c.L / 2]) for (const ly of [-c.Wd / 2, c.Wd / 2]) for (const z of [0, c.Hh]) q.push(P.project(cam, [c.cx + lx * ca - ly * sa, c.cy + lx * sa + ly * ca, z])); return { c, q, d: Math.hypot(c.cx - cam.p[0], c.cy - cam.p[1]) }; })
+    .filter((s) => s.q.every(Boolean)).sort((a, b) => b.d - a.d);
+  for (const s of shapes) {
+    const inPic = s.q.some((p) => p.x > 0 && p.x < P.W && p.y > 0 && p.y < P.H); if (!inPic) continue;
+    g.fillStyle = found.has(s.c) ? "#3b82f6" : still.includes(s.c) ? "#f43f5e" : "#7dd3fc";
+    for (const face of [[0, 2, 3, 1], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5], [4, 5, 7, 6]]) { g.beginPath(); face.forEach((k, i) => (i ? g.lineTo(s.q[k].x * sx, s.q[k].y * sy) : g.moveTo(s.q[k].x * sx, s.q[k].y * sy))); g.closePath(); g.fill(); g.strokeStyle = "#0b1220"; g.lineWidth = 0.6; g.stroke(); }
+  }
+  g.strokeStyle = "#facc15"; g.lineWidth = 1.5 * dpr;
+  for (const b of boxes) g.strokeRect(b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+}
+
+// ---- numbers and the chart ----
+function panel() {
+  const f = frameAt(t); if (!f) return;
+  const m = reading === "old" ? f.before || f.now : f.now;
+  $("acc").innerHTML = `${(100 * m.right / m.n).toFixed(1)}<small>%</small>`;
+  $("bad").textContent = m.bad; $("bad").style.color = m.bad ? "var(--red)" : "";
+  $("found").textContent = `${m.found} of ${m.free}`; $("missed").textContent = m.missed; $("unk").textContent = m.unk;
+  $("truth").textContent = `${f.parked.length} / ${m.free}`;
+  const mm = Math.floor(f.t / 60), ss = String(f.t % 60).padStart(2, "0");
+  $("clock").innerHTML = `${mm}:${ss}<small>${mm < 20 ? "cars arriving" : mm < 35 ? "busy" : "prayer time, lot packed"} · day #${seed}</small>`;
+  const last = frames[frames.length - 1];
+  $("prog").textContent = done ? "" : `simulated to ${Math.floor(last ? last.t / 60 : 0)} min…`;
+  $("scrub").value = f.t;
+}
+function chart() {
+  const box = $("chart"), W = box.clientWidth, H = box.clientHeight, L = 40, R = 8, T = 8, B = 20;
+  const x = (tt) => L + (tt / 2400) * (W - L - R), y = (v) => T + (1 - (v - 60) / 40) * (H - T - B);
+  const line = (key) => frames.filter((f) => f[key]).map((f, i) => `${i ? "L" : "M"}${x(f.t).toFixed(1)},${y(Math.max(60, 100 * f[key].right / f[key].n)).toFixed(1)}`).join("");
+  const bads = frames.filter((f) => f.before && f.before.bad).map((f) => `<rect x="${x(f.t).toFixed(1)}" y="${(H - B - Math.min(40, f.before.bad) * 0.9).toFixed(1)}" width="2" height="${(Math.min(40, f.before.bad) * 0.9).toFixed(1)}" fill="var(--red)" opacity=".55"/>`).join("");
+  let g = ""; for (const v of [60, 80, 100]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--soft)">${v}%</text>`;
+  for (const m of [0, 10, 20, 30, 40]) g += `<text x="${x(m * 60)}" y="${H - 4}" text-anchor="${m === 40 ? "end" : "middle"}" font-size="11" fill="var(--soft)">${m}m</text>`;
+  box.innerHTML = `<svg>${g}${bads}<path d="${line("before")}" fill="none" stroke="var(--soft)" stroke-width="1.5"/><path d="${line("now")}" fill="none" stroke="var(--mint)" stroke-width="2.5"/><line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-width="1"/></svg>`;
+}
+function summary() {
+  const upto = frames.filter((f) => f.t <= t && f.before);
+  if (!upto.length) return;
+  const avg = (k, fn) => upto.reduce((a, f) => a + fn(f[k]), 0) / upto.length;
+  const rows = [["Spaces labelled right (average)", (k) => `${avg(k, (m) => 100 * m.right / m.n).toFixed(1)}%`],
+    ["Drivers sent to a taken space (most at once)", (k) => Math.max(...upto.map((f) => f[k].bad))],
+    ["Free spaces found (average)", (k) => `${avg(k, (m) => (m.free ? 100 * m.found / m.free : 100)).toFixed(0)}%`],
+    ["Unknown (average)", (k) => avg(k, (m) => m.unk).toFixed(0)]];
+  $("summary").innerHTML = `<tr><th></th><th>App now</th><th>Before</th></tr>` + rows.map(([l, fn]) => `<tr><td>${l}</td><td><b>${fn("now")}</b></td><td>${fn("before")}</td></tr>`).join("");
+  const st = upto[upto.length - 1].stats;
+  $("daynote").textContent = `${st.arrived} cars parked so far; the cameras saw ${st.parkSeen} of them pull in (${st.parkWrong} placed one space off, which the app allows for).`;
+}
+
+// ---- controls and the clock ----
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; };
+$("scrub").oninput = (e) => { t = Math.min(+e.target.value, frames.length ? frames[frames.length - 1].t : 0); };
+document.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { speed = +b.dataset.s; document.querySelectorAll("[data-s]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+document.querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => { reading = b.dataset.r; document.querySelectorAll("[data-r]").forEach((x) => x.setAttribute("aria-pressed", x === b)); camAt = -1; }));
+$("newday").onclick = () => P && newDay();
+$("layout").onchange = () => P && newDay();
+let slow = 0;
+function tick(ts) {
+  const dt = Math.min(0.1, (ts - lastTs) / 1000 || 0); lastTs = ts;
+  const end = frames.length ? frames[frames.length - 1].t : 0;
+  if (playing) { t = Math.min(t + dt * speed, end); if (done && t >= 2400) { playing = false; $("play").textContent = "Play"; } }
+  draw();
+  if (ts - slow > 250) { slow = ts; panel(); chart(); summary(); }
+  drawCam();
+  requestAnimationFrame(tick);
+}
+new ResizeObserver(() => { const k = view.k; if (P && k === 1) fit(); }).observe(map);
+requestAnimationFrame(tick);
+}
+</script>
