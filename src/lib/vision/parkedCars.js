@@ -48,7 +48,10 @@ export function cameraFromGround(pairs, { width, height }) {
   const col = (c) => [(h(0, c) - cx * h(2, c)) / f, (h(1, c) - cy * h(2, c)) / f, h(2, c)];
   const a1 = col(0), a2 = col(1), a3 = col(2);
   let lam = 2 / (len(a1) + len(a2));
-  if (a3[2] * lam < 0) lam = -lam; // the ground is in front of the camera
+  // the clicked ground points are in front of the camera (not the plan's
+  // origin, which can be behind a camera looking away from it)
+  const g0 = pairs[0].ground;
+  if ((h(2, 0) * g0.x + h(2, 1) * g0.y + h(2, 2)) * lam < 0) lam = -lam;
   let r1 = scale(a1, lam), r2 = scale(a2, lam);
   // make the two directions exactly perpendicular
   r1 = norm(r1); r2 = norm(sub(r2, scale(r1, dot(r1, r2))));

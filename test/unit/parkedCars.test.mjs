@@ -28,6 +28,18 @@ test("camera position and lens from 4 ground points reproduce the real camera, h
   }
 });
 
+test("a camera looking away from the plan's origin still links (the origin is behind it)", () => {
+  // 20 m up at (150, 70), looking at (150, 90): the plan's (0, 0) is behind and off to the side
+  const W = 3840, H = 2160, f = (W / 2) / Math.tan(Math.PI / 3), p = [150, 70, 20];
+  const fw = norm([0, 20, -20]), r = norm(cross(fw, [0, 0, 1])), u = cross(r, fw);
+  const project = ([x, y, z]) => { const d = [x - p[0], y - p[1], z - p[2]], zc = dot(d, fw); return zc < 0.3 ? null : { x: W / 2 + (f * dot(d, r)) / zc, y: H / 2 - (f * dot(d, u)) / zc }; };
+  const ground = [{ x: 140, y: 80 }, { x: 160, y: 80 }, { x: 165, y: 100 }, { x: 135, y: 100 }];
+  const est = cameraFromGround(ground.map((g) => ({ ground: g, image: project([g.x, g.y, 0]) })), { width: W, height: H });
+  assert.ok(est);
+  assert.ok(Math.abs(est.centre[2] - 20) < 0.05, `height ${est.centre[2]}`);
+  for (const q of [[150, 90, 0], [145, 85, 1.6]]) { const a = project(q), b = est.project(q); assert.ok(b && Math.hypot(a.x - b.x, a.y - b.y) < 1, `${q}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`); }
+});
+
 test("a car showing only its roof is matched to its own space, not the one in front", () => {
   const cam = trueCamera();
   const est = cameraFromGround([{ x: 5, y: 5 }, { x: 35, y: 5 }, { x: 35, y: 25 }, { x: 5, y: 25 }].map((g) => ({ ground: g, image: cam.project([g.x, g.y, 0]) })), { width: cam.W, height: cam.H });
