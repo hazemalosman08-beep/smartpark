@@ -46,3 +46,14 @@ Ratio 6:1 with 1/16 microstepping gives 19,200 steps a turn (about 0.02° a step
 ## For SmartPark
 
 A turning camera only sees each space part of the time. The app treats a space it can't see as **unknown**, so drivers get fewer free spaces from a turning camera than from a fixed one. To use it with the app, stop at fixed angles (for example every 120°), using the home sensor so each stop lines up the same way every time. The app links one fixed view per camera today, so each stop would have to be set up as its own camera view; that is a change to the app, not done yet.
+
+## Ready-made STL files
+
+`stl/` has printable files at the default sizes: `base.stl`, `turntable.stl`, `pinion.stl`.
+To change a size, edit the numbers at the top of `make_stl.py` and run it again
+(`pip install manifold3d numpy`, then `python3 make_stl.py`).
+
+- The gears have real involute teeth (module 1, 20°). The 12-tooth pinion uses +0.4 profile shift and the 72-tooth gear −0.4, so the small gear is not undercut and the centre distance stays 42 mm. A check in the script's style found no collision through a full tooth cycle, with about 0.15 mm backlash per gear.
+- Pinion bore: 5 mm D-shaft (flat 4.5 mm across); the M3 grub screw presses on the flat.
+- Print orientation is already set: base flange down (it needs support under the motor deck), turntable plate down, pinion flat. Base is 184 mm across, so it needs a bed of at least 190 mm.
+- Not test-printed yet: print the pinion and a small test ring first to check your printer's tolerances.
