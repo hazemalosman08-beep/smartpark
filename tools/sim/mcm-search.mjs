@@ -14,7 +14,7 @@
 // The best set is found by greedy picks, then swapping any one camera for any
 // other option while that helps, from several random starts, then fine-tuning
 // each camera (mount ±2 m, aim ±3 m, lens ±10°).
-//   node tools/sim/mcm-search.mjs [--n 5] [--max-height 20] [--starts 12] [--out tools/sim/mcm-best.json]
+//   node tools/sim/mcm-search.mjs [--n 5] [--max-height 20] [--starts 12] [--out tools/sim/mcm-best.json] [--only-fisheye]
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
@@ -105,13 +105,13 @@ if (!isMainThread && workerData.match) {
 } else if (!isMainThread) {
   // a worker: for each mount, the ground it sees, then every aim and lens
   const days = packedDays();
-  const { mounts, aims, fisheye } = workerData;
+  const { mounts, aims, fisheye, onlyFisheye } = workerData;
   const out = [];
   for (const m of mounts) {
     const seen = groundSeen([m.x, m.y, m.h], days);
     const opts = [];
     if (fisheye) for (const yaw of [0, Math.PI / 4]) opts.push({ ...m, lens: "fisheye", yaw });
-    for (const a of aims) {
+    for (const a of onlyFisheye ? [] : aims) {
       const d = Math.hypot(a.x - m.x, a.y - m.y);
       if (d < 4 || d > 75) continue;
       for (const lens of LENSES) opts.push({ ...m, lens, ax: a.x, ay: a.y });
@@ -172,7 +172,7 @@ if (!isMainThread && workerData.match) {
   const parts = Array.from({ length: T }, (_, k) => mounts.filter((_, i) => i % T === k));
   let done = 0;
   const results = await Promise.all(parts.map((ms) => new Promise((res, rej) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { mounts: ms, aims, fisheye: FISHEYE } });
+    const w = new Worker(new URL(import.meta.url), { workerData: { mounts: ms, aims, fisheye: FISHEYE, onlyFisheye: argv.includes("--only-fisheye") } });
     w.on("message", (m) => { if (m.progress) { done += 1; if (done % 100 === 0) process.stdout.write(`\r  mounts done ${done}/${mounts.length}`); } else res(m.done); });
     w.on("error", rej);
   })));
