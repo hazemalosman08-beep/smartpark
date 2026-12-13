@@ -1101,10 +1101,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const carHere = parked && osm && parked.placeKey === key;
   useEffect(() => {
     if (!engine.current) return;
-    if (!parked || !osm) { engine.current.setCar(null); return; }
+    // While asking "did you park here?", the yellow space is the only marker (the rough GPS pin would cover it).
+    if (!parked || !osm || confirmPark) { engine.current.setCar(null); return; }
     const b = toLocalBox(osm.bounds, { minlat: parked.lat, maxlat: parked.lat, minlon: parked.lon, maxlon: parked.lon });
     engine.current.setCar(Math.hypot(b.minX, b.minY) < 15000 ? { x: b.minX, y: b.minY } : null);
-  }, [parked, osm]);
+  }, [parked, osm, Boolean(confirmPark)]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Find my car": the map flies to the car and shows its card (like a
   // tapped building). From another place (or the start screen) the car's
   // place opens first.
@@ -1938,14 +1939,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 </>
               ) : c && (
                 <>
-                  <p className="text-xs font-medium uppercase tracking-wide text-green-300">Just parked?</p>
+                  <p className="text-xs font-medium uppercase tracking-wide text-yellow-300">Just parked?</p>
                   <p className="mt-0.5 text-xl font-bold">Did you park here?</p>
                   <p className="mt-1 flex items-center gap-2 text-sm">
-                    <span className="rounded-lg bg-green-400 px-2.5 py-0.5 text-lg font-extrabold text-green-950">{c.space.label}</span>
+                    <span className="rounded-lg bg-yellow-400 px-2.5 py-0.5 text-lg font-extrabold text-stone-900 ring-2 ring-stone-900">{c.space.label}</span>
                     {lotName && <span className="truncate text-neutral-200">{lotName}</span>}
                   </p>
                   <p className="mt-1.5 text-xs text-neutral-400">
-                    {guided ? "The space you were guided to." : confirmPark.tapped && confirmPark.i === 0 ? "The space you tapped." : `Your phone's location is only accurate to about ${Math.max(3, Math.round(confirmPark.accuracy))} m, so check the pulsing space.`}
+                    {guided ? "The space you were guided to." : confirmPark.tapped && confirmPark.i === 0 ? "The space you tapped." : `Your phone's location is only accurate to about ${Math.max(3, Math.round(confirmPark.accuracy))} m, so check the yellow space.`}
                     {confirmPark.cands.length > 1 ? ` Guess ${confirmPark.i + 1} of ${confirmPark.cands.length}.` : ""}
                   </p>
                   <div className="mt-3 flex gap-2">

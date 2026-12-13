@@ -165,7 +165,8 @@ export class CampusScene {
         p.t = (p.t + dt / 1.4) % 1;
         const k = 1 + p.t * 1.6;
         p.mesh.scale.set(k, 1, k);
-        p.mesh.material.opacity = 0.6 * (1 - p.t);
+        p.mesh.material.opacity = 0.7 * (1 - p.t);
+        if (p.label) p.label.position.y = p.base + Math.abs(Math.sin(p.t * Math.PI)) * 2.5;
       }
       if (Math.abs((this.inset || 0) - (this.insetTarget || 0)) > 0.5) {
         this.inset = (this.inset || 0) + ((this.insetTarget || 0) - (this.inset || 0)) * 0.2;
@@ -715,7 +716,7 @@ export class CampusScene {
       }
     }
     if (fills.length) {
-      const mesh = new THREE.Mesh(mergeGeometries(fills), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -14, polygonOffsetUnits: -14 }));
+      const mesh = new THREE.Mesh(mergeGeometries(fills), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: target?.pulse ? 0.4 : 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -14, polygonOffsetUnits: -14 }));
       mesh.renderOrder = 13;
       this.live.add(mesh);
     }
@@ -745,27 +746,43 @@ export class CampusScene {
       this.live.add(body, dark);
     }
     if (targetSpace) {
-      const geo = flatGeo({ outer: targetSpace.poly }, 0.5);
-      if (geo) {
-        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -24, polygonOffsetUnits: -24 }));
-        m.renderOrder = 26;
-        this.live.add(m);
-      }
+      const ask = Boolean(target.pulse); // "Did you park here?": yellow, so it can't be mistaken for a free (green) space
       const c = targetSpace.poly.reduce((acc, p) => ({ x: acc.x + p.x / targetSpace.poly.length, y: acc.y + p.y / targetSpace.poly.length }), { x: 0, y: 0 });
-      const label = mapLabel(target.label || targetSpace.label || "Your space", { bg: "#16a34a", fg: "#fff", weight: 800 });
+      const grow = (k) => targetSpace.poly.map((p) => ({ x: c.x + (p.x - c.x) * k, y: c.y + (p.y - c.y) * k }));
+      const flat = (poly, y, color, order, extra = {}) => {
+        const geo = flatGeo({ outer: poly }, y);
+        if (!geo) return null;
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -24, polygonOffsetUnits: -24, ...extra }));
+        m.renderOrder = order;
+        if (extra.fog === false) m.material.userData.radialFog = true; // keep radialFog() from fogging it
+        this.live.add(m);
+        return m;
+      };
+      if (ask) {
+        // Drawn over everything else on the lot (its own tiles and cars), unfogged, so the yellow stays bright.
+        const top = { depthTest: false, depthWrite: false, fog: false };
+        flat(grow(1.22), 0.48, 0x1c1917, 40, top); // dark border round the space
+        flat(targetSpace.poly, 0.5, 0xfacc15, 41, top); // the space itself, solid yellow
+      } else {
+        flat(targetSpace.poly, 0.5, 0x4ade80, 26);
+      }
+      const label = mapLabel(ask ? `▼ ${target.label || targetSpace.label}` : target.label || targetSpace.label || "Your space",
+        ask ? { bg: "#facc15", fg: "#1c1917", weight: 800 } : { bg: "#16a34a", fg: "#fff", weight: 800 });
       label.sprite.position.set(c.x, 6, c.y);
-      label.sprite.scale.set(label.aspect * 0.03, 0.03, 1);
-      label.sprite.renderOrder = 31;
+      label.sprite.scale.set(label.aspect * (ask ? 0.036 : 0.03), ask ? 0.036 : 0.03, 1);
+      label.sprite.renderOrder = ask ? 43 : 31;
+      if (ask) { label.sprite.center.set(0.5, -0.7); label.sprite.material.depthTest = false; label.sprite.material.fog = false; label.sprite.material.userData.radialFog = true; } // floats above the space, the arrow pointing down at it
       this.live.add(label.sprite);
-      if (target.pulse) {
-        // "Did you park here?": a ring that grows out of the space and fades, again and again.
+      if (ask) {
+        // A yellow ring that grows out of the space and fades, again and again; the label bobs above it.
         const ring = flatGeo({ outer: targetSpace.poly.map((p) => ({ x: p.x - c.x, y: p.y - c.y })) }, 0.55);
         if (ring) {
-          const m = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -20, polygonOffsetUnits: -20 }));
+          const m = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.7, depthWrite: false, depthTest: false, fog: false, side: THREE.DoubleSide }));
           m.position.set(c.x, 0, c.y);
-          m.renderOrder = 25;
+          m.renderOrder = 39;
+          m.material.userData.radialFog = true;
           this.live.add(m);
-          this.pulse = { mesh: m, t: 0 };
+          this.pulse = { mesh: m, t: 0, label: label.sprite, base: 6 };
         }
       }
     }
