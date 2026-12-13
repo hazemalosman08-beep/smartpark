@@ -38,10 +38,45 @@ function distToSegment(p, a, b) {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-function distToRing(p, ring) {
-  let d = Infinity;
-  for (let i = 0; i < ring.length; i += 1) d = Math.min(d, distToSegment(p, ring[i], ring[(i + 1) % ring.length]));
-  return d;
+function bbox(poly) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of poly) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  return { x0, x1, y0, y1 };
+}
+
+/** The stretches [u0, u1] of a horizontal line v that are inside a polygon given as {u, v} points. */
+function lineRoom(poly, v) {
+  const xs = [];
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i], b = poly[j];
+    if ((a.v > v) !== (b.v > v)) xs.push(a.u + ((v - a.v) * (b.u - a.u)) / (b.v - a.v));
+  }
+  xs.sort((x, y) => x - y);
+  const out = [];
+  for (let k = 0; k + 1 < xs.length; k += 2) out.push([xs[k], xs[k + 1]]);
+  return out;
+}
+
+const meet = (A, B) => {
+  const out = [];
+  for (const [a0, a1] of A) for (const [b0, b1] of B) { const lo = Math.max(a0, b0), hi = Math.min(a1, b1); if (hi > lo) out.push([lo, hi]); }
+  return out;
+};
+const cut = (A, lo, hi) => A.flatMap(([a0, a1]) => (hi <= a0 || lo >= a1 ? [[a0, a1]] : [[a0, lo], [hi, a1]].filter(([x, y]) => y - x > 0)));
+
+/**
+ * Room for a row of spaces between lines v=a and v=b: inside the polygon on
+ * lines across the band (every metre, so a corner or notch can't slip
+ * between them), and every vertex inside the band cut out, each stretch kept
+ * EDGE clear of the ends.
+ */
+function rowRoom(poly, a, b) {
+  const n = Math.max(2, Math.ceil(b - a));
+  let room = lineRoom(poly, a + 1e-6);
+  for (let k = 1; k <= n; k += 1) room = meet(room, lineRoom(poly, a + ((b - a) * k) / n - (k === n ? 1e-6 : 0)));
+  // A vertex poking into the band from the side (a notch) blocks the spaces around it.
+  for (const p of poly) if (p.v > a && p.v < b) room = room.flatMap(([x0, x1]) => (p.u > x0 && p.u < x1 ? [[x0, p.u], [p.u, x1]] : [[x0, x1]]));
+  return room.map(([x0, x1]) => [x0 + EDGE, x1 - EDGE]).filter(([x0, x1]) => x1 - x0 >= STALL_W);
 }
 
 const area = (poly) => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
@@ -116,8 +151,10 @@ export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}
   const outer = lot?.outer || [];
   if (outer.length < 3 || area(outer) < STALL_W * STALL_D * 2) return null;
   const holes = (lot.holes || []).filter((h) => h.length >= 3);
-  const blocked = [...holes, ...buildings.map((b) => b.outer).filter((o) => o?.length >= 3)];
-  const inside = (p) => inPolygon(p, outer) && distToRing(p, outer) >= EDGE && !blocked.some((h) => inPolygon(p, h));
+  // Buildings (and holes) that reach into the lot's box: the only ones that can block a space.
+  const box = bbox(outer);
+  const blocked = [...holes, ...buildings.map((b) => b.outer).filter((o) => o?.length >= 3)]
+    .filter((o) => { const b = bbox(o); return b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0; });
 
   // 1) Spaces mapped one by one: use those.
   const mapped = spaces.filter((s) => s.outer?.length >= 3 && inPolygon(centroid(s.outer), outer));
@@ -134,6 +171,7 @@ export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}
     const toUV = (p) => ({ u: p.x * c + p.y * s, v: -p.x * s + p.y * c });
     const toXY = (u, v) => ({ x: u * c - v * s, y: u * s + v * c });
     const uv = outer.map(toUV);
+    const blockedUV = blocked.map((o) => o.map(toUV));
     const u0 = Math.min(...uv.map((p) => p.u)), u1 = Math.max(...uv.map((p) => p.u));
     const v0 = Math.min(...uv.map((p) => p.v)), v1 = Math.max(...uv.map((p) => p.v));
     // Where the aisles are across the rows: the mapped aisles' own positions,
@@ -157,11 +195,21 @@ export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}
       const stalls = [];
       const lanes = [];
       for (const r of rows) {
-        let u = u0;
+        if (r.b < v0 || r.a > v1) continue;
+        // Where along the row there is room: inside the outline (clear of its edge) on the row's
+        // back, middle and front lines, and past every building that reaches into the row.
+        let free = rowRoom(uv, r.a - EDGE, r.b + EDGE);
+        for (const o of blockedUV) {
+          let lo = Infinity, hi = -Infinity, vlo = Infinity, vhi = -Infinity;
+          for (const p of o) { lo = Math.min(lo, p.u); hi = Math.max(hi, p.u); vlo = Math.min(vlo, p.v); vhi = Math.max(vhi, p.v); }
+          if (vhi > r.a && vlo < r.b) free = cut(free, lo, hi);
+        }
         const run = [];
-        while (u + STALL_W <= u1 + 1e-9) {
-          const pts = [[u, r.a], [u + STALL_W, r.a], [u + STALL_W, r.b], [u, r.b], [u + STALL_W / 2, r.a], [u + STALL_W / 2, r.b], [u + STALL_W / 2, (r.a + r.b) / 2]];
-          if (pts.every(([pu, pv]) => inside(toXY(pu, pv))) && !onMappedAisle(toXY(u + STALL_W / 2, (r.a + r.b) / 2), 1.5)) { run.push(u); u += STALL_W; } else u += STEP;
+        for (const [fa, fb] of free) {
+          let u = fa;
+          while (u + STALL_W <= fb + 1e-9) {
+            if (!onMappedAisle(toXY(u + STALL_W / 2, (r.a + r.b) / 2), 1.5)) { run.push(u); u += STALL_W; } else u += STEP;
+          }
         }
         if (!run.length) continue;
         // The aisle this row opens onto must itself be in the lot (else the row can't be reached).

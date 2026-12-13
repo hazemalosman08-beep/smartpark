@@ -1807,8 +1807,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               <p className="px-2 py-1 text-[11px] uppercase tracking-[0.18em] text-neutral-500">Parking ({filters.length ? `${shownLots.length} of ${lots.length}` : lots.length})</p>
               <div className="px-2 pb-2"><FilterChips filters={filters} onToggle={toggleFilter} /></div>
               {filters.length > 0 && !shownLots.length && <p className="px-2 pb-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
-              {shownLots.map((l) => (
-                <button key={l.id} onClick={() => openLot(l)}
+              {shownLots.map((l, i) => (
+                <button key={`${l.id}-${i}`} onClick={() => openLot(l)}
                   className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-white/5 ${picked?.id === l.id ? "bg-sky-500/15 text-brand-100" : "text-neutral-200"}`}>
                   <span className="flex h-5 w-5 items-center justify-center rounded text-[11px] font-black text-white" style={{ background: occ?.get(l.id) ? LEVEL_COLOR[occupancyLevel(occ.get(l.id))] : "#0ea5e9" }}>P</span>
                   <span className="truncate">{l.name || (/multi/.test(l.kind) ? "Parking structure" : "Unnamed lot")}</span>

@@ -22,26 +22,32 @@ export function estimatedFeeds(osm, covered = new Set(), place = "") {
   const aisles = (osm.roads || []).filter((r) => r.service === "parking_aisle").map((r) => r.line);
   const spaces = osm.parking.filter((p) => p.space);
   const out = [];
+  const seen = new Map(); // a lot mapped in several pieces: one feed per piece, ids kept apart
   for (const lot of osm.parking) {
     if (lot.space || lot.point || covered.has(String(lot.id)) || !(lot.outer?.length >= 3)) continue;
+    if (lot.inComplex === false) continue; // the place's own lots, not the whole neighbourhood
+    const piece = (seen.get(lot.id) || 0) + 1;
+    seen.set(lot.id, piece);
     if (lot.kind && !/^(surface|street_side|lane)$/.test(lot.kind)) continue; // garages: floors a map can't show
     if (lot.access && /^(private|no)$/.test(lot.access)) continue;
-    const key = `${lot.id}|${lot.outer.length}|${lot.outer[0].x.toFixed(1)},${lot.outer[0].y.toFixed(1)}|${place}`;
-    if (!cache.has(key)) cache.set(key, build(osm, lot, aisles, spaces, place));
+    const key = `${lot.id}#${piece}|${lot.outer.length}|${lot.outer[0].x.toFixed(1)},${lot.outer[0].y.toFixed(1)}|${place}`;
+    if (!cache.has(key)) cache.set(key, build(osm, lot, aisles, spaces, place, piece));
     const f = cache.get(key);
     if (f) out.push(f);
+    if (out.length >= MAX_LOTS) break;
   }
   return out;
 }
 
-function build(osm, lot, aisles, spaces, place) {
-  const near = (o) => o.some((p) => lot.outer.some((q) => Math.abs(p.x - q.x) < 150 && Math.abs(p.y - q.y) < 150));
-  const layout = layoutLot(lot, { buildings: osm.buildings.filter((b) => b.outer?.length >= 3 && near(b.outer)), aisles, spaces });
+const MAX_LOTS = 60; // a big campus: enough for its lots, without stalling a phone
+
+function build(osm, lot, aisles, spaces, place, piece = 1) {
+  const layout = layoutLot(lot, { buildings: osm.buildings || [], aisles, spaces }); // only buildings reaching into the lot are looked at
   if (!layout || layout.stalls.length < 4) return null;
   const { calibration, placement } = layoutToCalibration(layout);
   const { lat, lon } = toLatLon(osm.bounds, placement.centre.x, placement.centre.y);
   return {
-    id: estimatedFeedId(lot.id),
+    id: piece > 1 ? `${estimatedFeedId(lot.id).slice(0, 56)}-p${piece}` : estimatedFeedId(lot.id),
     estimated: true,
     builtIn: true, // made by the app, not saved anywhere
     handBuilt: true,
