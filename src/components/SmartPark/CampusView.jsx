@@ -7,6 +7,7 @@ import { demoFeed, feedOccupancy, feedStatuses, placeKey, readingFrom, stepDemoF
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
+import StaffOverview from "@/components/SmartPark/StaffOverview";
 import { autoPlaceHand, autoToPlacement, buildingsAround, fromCampus, handMetresPerUnit, placementFor, placementFromCorners, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { planToMetres } from "@/lib/vision/lotBuilder";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
@@ -723,6 +724,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
   // Staff: an aerial photo's lot lined up by tapping where its top-left, then top-right, corner is.
   const [cornersFor, setCornersFor] = useState(null); // { feedId, a }
+  const [overviewOpen, setOverviewOpen] = useState(false); // staff: every lot at a glance
   const cornerRef = useRef(null);
   cornerRef.current = (pt) => {
     if (!cornersFor) return;
@@ -1760,6 +1762,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <section className="rounded-xl border border-brand-500/30 bg-brand-500/[0.05] p-3 text-sm">
             <p className="flex items-center gap-2 font-semibold text-brand-100"><ShieldCheck className="h-4 w-4 text-brand-300" /> Staff: live feeds</p>
             <p className="mt-1 text-xs text-brand-100/70">Tap a parking lot on the map, then <b>+ Add live feed</b> to connect its camera. Drivers then see its free spaces.</p>
+            <button type="button" onClick={() => setOverviewOpen(true)} className="mt-2 w-full rounded-lg bg-brand-500 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-400">
+              Overview of all lots{(() => { const n = placeFeeds.filter((f) => f.id !== "test-feed").length; return n ? ` (${n})` : ""; })()}
+            </button>
             {placeFeeds.some((f) => !f.estimated) && (
               <ul className="mt-2 space-y-1">
                 {placeFeeds.filter((f) => !f.estimated).map((f) => {
@@ -1873,6 +1878,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <span className="flex-1">{noGuide}</span>
           <button type="button" onClick={() => setNoGuide(null)} className="shrink-0 rounded-full bg-amber-950/15 px-3 py-1.5 text-xs font-bold">OK</button>
         </div>
+      )}
+      {overviewOpen && osm && (
+        <StaffOverview placeName={osm.name || key} feeds={placeFeeds} checkins={checkins}
+          onClose={() => setOverviewOpen(false)}
+          onOpenLot={(r) => { setOverviewOpen(false); const lot = osm.parking.find((p) => p.id === r.lotId); if (lot) openLot(lot); }} />
       )}
       {cornersFor && (
         <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950 shadow-2xl"
