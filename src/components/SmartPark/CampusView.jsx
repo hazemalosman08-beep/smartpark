@@ -36,6 +36,7 @@ import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
 import { makeTestFeed, stepTestFeed } from "@/lib/testFeed"; // TEST FEED
 import { MAPS_APPS, clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot } from "@/lib/parkedCar";
 import { parkingCandidates, polyCentre, spaceAt } from "@/lib/parkConfirm";
+import { checkIn, checkOut, fetchCheckins, withCheckins } from "@/lib/checkins";
 import { Home } from "lucide-react";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -621,6 +622,21 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (lot) { engine.current?.flyToLot(lot); setPicked(lot); }
   }, [showInside?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Drivers' check-ins ("I parked here") for this place's lots, from the
+  // SmartPark server, every 30 s while the map is open. None without the server.
+  const [checkins, setCheckins] = useState({});
+  const feedIdsKey = placeFeeds.map((f) => f.id).sort().join(",");
+  const refreshCheckins = useCallback(async () => {
+    if (!feedIdsKey) return;
+    const r = await fetchCheckins(feedIdsKey.split(","));
+    if (r) setCheckins(r);
+  }, [feedIdsKey]);
+  useEffect(() => {
+    if (!osm || staff || !feedIdsKey) return undefined;
+    refreshCheckins();
+    const id = setInterval(() => { if (document.visibilityState === "visible") refreshCheckins(); }, 30000);
+    return () => clearInterval(id);
+  }, [Boolean(osm), staff, feedIdsKey, refreshCheckins]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live lots on the campus map, space by space (the camera's lot map placed
   // in the lot's outline; staff can turn, flip, move and resize it).
   const plans = useRef(new Map());
@@ -649,7 +665,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           sx: (geoBox.maxX - geoBox.minX) / fill.w, sy: (geoBox.maxY - geoBox.minY) / fill.h, scale: Math.sqrt(((geoBox.maxX - geoBox.minX) / fill.w) * ((geoBox.maxY - geoBox.minY) / fill.h)) }
         : placementFor(stalls, lot.outer, f.placement || {}, { fill }));
       const stale = feedOcc.get(f.lotId)?.stale || !near; // far away: the spaces, no live status
-      const statuses = feedStatuses(f);
+      // Check-ins fill in the spaces no camera sees (a demo's made-up cars give way to them);
+      // this phone's own parked space counts at once, before the server answers.
+      const own = parked?.feedId === f.id && parked.spaceId ? { [parked.spaceId]: { at: parked.at } } : null;
+      const statuses = withCheckins(feedStatuses(f), { ...(checkins[f.id] || {}), ...own }, { overrideAll: Boolean(f.demo) });
       out.push({
         lotId: f.lotId, feedId: f.id, feed: f, plan: plan.lot, placement: pl, statuses: stale ? new Map() : statuses,
         spaces: stalls.map((st) => ({
@@ -660,7 +679,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       });
     }
     return out;
-  }, [osm, placeFeeds, feedOcc, near]);
+  }, [osm, placeFeeds, feedOcc, near, checkins, parked?.feedId, parked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Staff: a lot's entrances, added by tapping the map where cars drive in.
   const [gateFor, setGateFor] = useState(null); // feed id while placing one
@@ -1029,8 +1048,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (!c || !osm) return;
     const cen = polyCentre(c.space.poly), ll = toLatLon(osm.bounds, cen.x, cen.y);
     const lotObj = osm.parking.find((p) => p.id === c.lot.lotId);
-    setParked(parkHere({ lat: ll.lat, lon: ll.lon, place: osm.name || "", placeKey: key, lotId: c.lot.lotId, lotName: lotObj?.name || c.lot.feed?.lotName || lotTitle(lotObj), spaceId: c.space.id, spaceLabel: c.space.label, placeObj: placeObjNow() }));
+    setParked(parkHere({ lat: ll.lat, lon: ll.lon, place: osm.name || "", placeKey: key, lotId: c.lot.lotId, lotName: lotObj?.name || c.lot.feed?.lotName || lotTitle(lotObj), feedId: c.lot.feedId, spaceId: c.space.id, spaceLabel: c.space.label, placeObj: placeObjNow() }));
     setConfirmPark(null);
+    // Shared: every driver's map shows this space taken (when the server is there).
+    checkIn(c.lot.feedId, c.space.id).then((r) => { if (r) refreshCheckins(); });
   };
   const confirmNo = () => setConfirmPark((cf) => (cf.i + 1 < cf.cands.length ? { ...cf, i: cf.i + 1 } : { ...cf, picking: true }));
   const confirmSkip = () => { confirmPark?.fallback?.(); setConfirmPark(null); };
@@ -1060,6 +1081,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setTimeout(() => setPendingAsk(null), Math.max(0, pendingAsk.until - Date.now()));
     return () => clearTimeout(id);
   }, [pendingAsk, osm, liveLots]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "I've left": forget the car here and free its space for every driver.
+  const leaveCar = () => {
+    const had = parked?.spaceId;
+    clearParked(); setParked(null);
+    if (had) checkOut().then((ok) => { if (ok) refreshCheckins(); });
+  };
   const [parkingGps, setParkingGps] = useState(false);
   const parkByGps = () => {
     if (!navigator.geolocation) { setError("This browser can't share your location."); return; }
@@ -1430,7 +1457,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         ) : (
           <p className={`-mb-1 ${useSheet && osm ? "hidden" : "flex"} items-center gap-2 px-1 text-xs font-semibold text-brand-200`}><StepDot n={1} active={!osm} done={Boolean(osm)} /> Find the place</p>
         )}
-        {hero && parked && <div className="order-2"><ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={() => { clearParked(); setParked(null); }}
+        {hero && parked && <div className="order-2"><ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={leaveCar}
               onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} walkLink={dirLink(parked, "walking")} /></div>}
         {hero && !parked && (
           <button type="button" onClick={parkByGps} disabled={parkingGps}
@@ -1670,7 +1697,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             )}
           </section>
         )}
-        {osm && !busy && parked && !hero && <ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={() => { clearParked(); setParked(null); }}
+        {osm && !busy && parked && !hero && <ParkedCard car={parked} here={Boolean(carHere)} onShow={findCar} onClear={leaveCar}
               onPhoto={carPhoto} onNote={(note) => setParked(updateParked({ note }) || parked)} walkLink={dirLink(parked, "walking")} />}
         {osm && !busy && !parked && !trip && !hero && (
           <button type="button" onClick={parkByGps} disabled={parkingGps}
@@ -1978,7 +2005,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <div className="mt-2.5 flex gap-1.5">
               <a {...dirLink(parked, "walking")}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-400"><Navigation className="h-3.5 w-3.5" /> Walk back to my car</a>
-              <button onClick={() => { clearParked(); setParked(null); }} className="rounded-md px-2.5 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">I&apos;ve left</button>
+              <button onClick={leaveCar} className="rounded-md px-2.5 py-1.5 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">I&apos;ve left</button>
             </div>
           </div>
         )}
