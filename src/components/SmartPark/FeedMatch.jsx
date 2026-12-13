@@ -55,7 +55,7 @@ export default function FeedMatch({ cameraUrl, aerialUrl, cameraCal, aerialCal, 
       <div className="flex flex-col gap-3 lg:flex-row">
         {pane("Camera", cameraUrl, (e) => { const s = hit(cameraCal.stalls, e); if (s) setPick(s.id); },
           cameraCal.stalls.map((s) => poly(s, { fill: s.id === pick || s.id === anchor?.cameraId ? "rgba(250,204,21,0.45)" : link?.pairs.has(s.id) ? "rgba(56,189,248,0.18)" : "rgba(239,68,68,0.15)", stroke: s.id === pick ? "#facc15" : "rgba(56,189,248,0.8)", strokeWidth: 0.25 })))}
-        {pane("Satellite picture", aerialUrl, (e) => { if (!pick) return; const s = hit(aerialCal.stalls, e); if (s) { setAnchor({ cameraId: pick, aerialId: s.id }); setPick(null); } },
+        {pane("Aerial picture", aerialUrl, (e) => { if (!pick) return; const s = hit(aerialCal.stalls, e); if (s) { setAnchor({ cameraId: pick, aerialId: s.id }); setPick(null); } },
           <>
             {aerialCal.stalls.map((s) => poly(s, { fill: s.id === anchor?.aerialId ? "rgba(250,204,21,0.45)" : matchedAerial.has(s.id) ? "rgba(56,189,248,0.25)" : "none", stroke: "rgba(255,255,255,0.35)", strokeWidth: 0.12 }))}
             {projected.map((s) => poly(s, { fill: "none", stroke: "#38bdf8", strokeWidth: 0.3 }))}

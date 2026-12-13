@@ -109,7 +109,7 @@ export function CameraLinkDialog({ cameraUrl, siteUrl, cameraStalls = [], otherS
       <div className="flex flex-col gap-3 lg:flex-row">
         {pane({ title: "Camera", url: cameraUrl, side: "camera", children: cameraStalls.map((s) => poly(s, { fill: "none", stroke: "rgba(56,189,248,0.7)", strokeWidth: 0.25 })) })}
         {pane({
-          title: "Satellite picture", url: siteUrl, side: "site",
+          title: "Aerial picture", url: siteUrl, side: "site",
           children: [
             ...otherStalls.map((s) => poly(s, { fill: "none", stroke: "rgba(255,255,255,0.35)", strokeWidth: 0.2 })),
             ...placed.map((s) => poly(s, { fill: "rgba(56,189,248,0.15)", stroke: "#38bdf8", strokeWidth: 0.3 })),

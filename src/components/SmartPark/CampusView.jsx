@@ -723,7 +723,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
   useEffect(() => { if (!gateDone) return undefined; const t = setTimeout(() => setGateDone(""), 4000); return () => clearTimeout(t); }, [gateDone]);
   // Staff: the lots built by hand here, each with "Add entrance" (on a building's card, the staff list).
-  const gateLots = staff && onUpdateFeed ? placeFeeds.filter((f) => f.handBuilt && (!f.shared || canEdit(f.id))) : [];
+  const gateLots = staff && onUpdateFeed ? placeFeeds.filter((f) => f.handBuilt && !f.estimated && (!f.shared || canEdit(f.id))) : [];
   const startGate = (f) => {
     setPicked(null); setGateFor(f.id);
     const lot = osm?.parking.find((p) => p.id === f.lotId);
@@ -1730,9 +1730,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <section className="rounded-xl border border-brand-500/30 bg-brand-500/[0.05] p-3 text-sm">
             <p className="flex items-center gap-2 font-semibold text-brand-100"><ShieldCheck className="h-4 w-4 text-brand-300" /> Staff: live feeds</p>
             <p className="mt-1 text-xs text-brand-100/70">Tap a parking lot on the map, then <b>+ Add live feed</b> to connect its camera. Drivers then see its free spaces.</p>
-            {placeFeeds.length > 0 && (
+            {placeFeeds.some((f) => !f.estimated) && (
               <ul className="mt-2 space-y-1">
-                {placeFeeds.map((f) => {
+                {placeFeeds.filter((f) => !f.estimated).map((f) => {
                   const o = feedOcc.get(f.lotId);
                   const lot = osm.parking.find((p) => p.id === f.lotId);
                   return (
@@ -2062,13 +2062,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 </div>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                {[["aerial", "1 Satellite picture"], ["camera", "2 Camera"], ["link", "3 Match them"]].map(([k, t]) => (
+                {[["aerial", "1 Aerial picture"], ["camera", "2 Camera"], ["link", "3 Match them"]].map(([k, t]) => (
                   <span key={k} className={`rounded-full px-2 py-0.5 ${feedSetup.stage === k ? "bg-brand-500 font-semibold text-white" : "bg-white/5 text-brand-100/60"}`}>{t}</span>
                 ))}
               </div>
               <p className="mt-1.5 text-xs text-brand-100/80">
                 {feedSetup.stage === "aerial"
-                  ? <>Add a satellite image of the lot, then press <b>Next</b>. It becomes the lot&apos;s 3D animation.</>
+                  ? <>Add an aerial picture of the lot (a drone photo is best), then press <b>Next</b>. It becomes the lot&apos;s 3D animation.</>
                   : <>Now the <b>lot&apos;s camera</b>: Webcam, Phone camera, or a photo / video of it. Map its spaces (Find spaces automatically, or draw them).{feedSetup.aerialCal ? " Next you click 4 matching points on the camera and the satellite picture, so the camera's readings land on the right spaces." : ""}</>}
               </p>
             </section>

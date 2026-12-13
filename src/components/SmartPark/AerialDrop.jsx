@@ -47,8 +47,19 @@ import { EMPTY_CALIBRATION, normalizeCalibration } from "@/lib/vision/lot";
  * Its spaces are found automatically (painted lines seen from above); the
  * image becomes the lot's 3D animation. onReady({ blob, calibration }) or null.
  */
+// Where a picture may come from. Staff confirm one before any picture is read.
+export const IMAGE_SOURCES = [
+  ["own", "My own photo (or a drone photo taken for us)"],
+  ["organisation", "My organisation's licensed aerial imagery"],
+  ["public", "Public-domain government aerial imagery"],
+];
+export const RIGHTS_VERSION = 1;
+
 export default function AerialDrop({ onReady }) {
   const inputRef = useRef(null);
+  const [source, setSource] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const allowed = Boolean(source && agreed);
   const [url, setUrl] = useState(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -99,28 +110,22 @@ export default function AerialDrop({ onReady }) {
     take(new File([blob], "satellite-cropped.png", { type: "image/png" }), { keepOriginal: true, meta: cm });
   };
 
-  // An image dragged from another web page arrives as a link, not a file.
   const fromDrop = async (dt) => {
+    // Files only: pictures are not copied off other websites.
     const f = [...(dt.files || [])].find((x) => x.type.startsWith("image/"));
     if (f) return take(f);
-    const link = dt.getData("text/uri-list") || dt.getData("text/plain") || (dt.getData("text/html").match(/src="([^"]+)"/) || [])[1];
-    if (!link) return setError("Drop an image file (a satellite or aerial picture of the lot).");
-    try {
-      const blob = await (await fetch(link)).blob();
-      if (!blob.type.startsWith("image/")) throw new Error("not an image");
-      return take(new File([blob], "satellite", { type: blob.type }));
-    } catch {
-      return setError("That website does not let its images be copied. Save the image (or take a screenshot) and drop the file, or paste it with Cmd/Ctrl + V.");
-    }
+    return setError("Drop the image file itself (your drone photo or your organisation's aerial picture).");
   };
   // A screenshot pasted with Cmd/Ctrl + V.
   useEffect(() => {
     const onPaste = (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); take(f); } };
+    if (!allowed) return undefined;
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   });
   const take = async (file, { keepOriginal = false, meta: m = undefined } = {}) => {
-    if (!file || !file.type.startsWith("image/")) { setError("Drop an image (a satellite or aerial picture of the lot)."); return; }
+    if (!allowed) { setError("First say where the picture is from and tick the agreement below."); return; }
+    if (!file || !file.type.startsWith("image/")) { setError("Drop an image (an aerial picture of the lot)."); return; }
     if (!keepOriginal) { original.current = file; meta.current = m || null; original.meta = meta.current; }
     else if (m !== undefined) meta.current = m;
     setCropped(keepOriginal);
@@ -132,7 +137,9 @@ export default function AerialDrop({ onReady }) {
       img.src = u;
       await img.decode();
       const result = await findSpaces(img, meta.current?.mask);
-      const calibration = normalizeCalibration({ ...EMPTY_CALIBRATION, stalls: result.stalls, lanes: result.lanes, entrance: result.entrance || null, view: "overhead", aspect: img.naturalWidth / img.naturalHeight });
+      // The staff member's statement about the picture goes with the lot (the picture itself stays on this device).
+      const imageRights = { source, agreed: true, version: RIGHTS_VERSION, at: new Date().toISOString() };
+      const calibration = normalizeCalibration({ ...EMPTY_CALIBRATION, stalls: result.stalls, lanes: result.lanes, entrance: result.entrance || null, view: "overhead", aspect: img.naturalWidth / img.naturalHeight, imageRights });
       setFound({ calibration });
       onReady({ blob: file, calibration, geo: meta.current?.geo || null });
     } catch (err) {
@@ -143,16 +150,38 @@ export default function AerialDrop({ onReady }) {
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 p-4">
+      {!url && (
+        <fieldset className="rounded-xl bg-white/[0.03] p-3 text-left text-sm text-brand-100/90 ring-1 ring-white/10">
+          <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-brand-200">Where is the picture from?</legend>
+          <div className="flex flex-col gap-1.5">
+            {IMAGE_SOURCES.map(([id, label]) => (
+              <label key={id} className="flex cursor-pointer items-center gap-2">
+                <input type="radio" name="image-source" value={id} checked={source === id} onChange={() => setSource(id)} className="accent-brand-400" />
+                {label}
+              </label>
+            ))}
+          </div>
+          <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs text-brand-100/80">
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-0.5 accent-brand-400" />
+            <span>
+              I have the right to use this picture to map this lot, and it is not a screenshot or copy of Google Maps, Google Earth,
+              Esri, Apple Maps, Bing or any other map service. I am responsible for the picture I add.
+              The picture stays on this device; only the spaces found in it are shared.
+            </span>
+          </label>
+        </fieldset>
+      )}
       <div
-        onClick={() => { if (!url) inputRef.current?.click(); }}
+        aria-disabled={!allowed}
+        onClick={() => { if (!url && allowed) inputRef.current?.click(); }}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); fromDrop(e.dataTransfer); }}
-        className={`relative flex min-h-[340px] ${url ? "" : "cursor-pointer"} flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed text-center transition ${over ? "border-brand-400 bg-brand-500/10" : "border-brand-500/40 bg-white/[0.02] hover:bg-white/[0.04]"}`}
+        className={`relative flex min-h-[340px] ${url ? "" : allowed ? "cursor-pointer" : "cursor-not-allowed opacity-50"} flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed text-center transition ${over ? "border-brand-400 bg-brand-500/10" : "border-brand-500/40 bg-white/[0.02] hover:bg-white/[0.04]"}`}
       >
         {url ? (
           <div className="relative w-full">
-            <img src={url} alt="Satellite image of the lot" className="block w-full" />
+            <img src={url} alt="Aerial picture of the lot" className="block w-full" />
             {found && !cropping && (
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
                 {found.calibration.stalls.map((s) => <polygon key={s.id} points={s.poly.map((q) => `${q.x},${q.y}`).join(" ")} fill="rgba(34,197,94,0.25)" stroke="#4ade80" strokeWidth="0.2" />)}
@@ -183,7 +212,7 @@ export default function AerialDrop({ onReady }) {
             <ImagePlus className="h-10 w-10 text-brand-300" />
             <p className="text-lg font-semibold text-white">Add an overhead picture of the lot</p>
             <p className="max-w-md text-sm text-brand-100/70">Drop it here, click to choose one, or paste it (Cmd/Ctrl + V). Crop it to the lot so it fits the lot exactly.</p>
-            <p className="max-w-md text-xs text-brand-100/60">Use a picture you are allowed to use: your own drone photo, your organisation&apos;s aerial imagery, or free government aerial photos. Screenshots of Google Maps or other map apps are not allowed by their terms.</p>
+            <p className="max-w-md text-xs text-brand-100/60">{allowed ? "Best: a drone photo taken straight down when the lot is empty." : "First choose where the picture is from and tick the agreement above."}</p>
           </>
         )}
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { take(e.target.files?.[0]); e.target.value = ""; }} />
