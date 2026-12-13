@@ -3,12 +3,17 @@ import { Crop, ImagePlus, Loader2, RotateCcw } from "lucide-react";
 import { autoMapLot } from "@/lib/vision/autoMap";
 import { imagePixels } from "@/lib/vision/stallFinder";
 import { findSatelliteStalls } from "@/lib/vision/satelliteStalls";
+import { detectVehiclesLocal } from "@/lib/vision/vehicleDetector";
 import { detectSatelliteSpaces } from "@/lib/vision/spaceModel";
 import { mergeSpaces } from "@/lib/vision/hybrid";
 
-// Spaces seen from above: the satellite finder (rows of thin painted lines),
-// or the general finder if that finds more (big, close-up aerial photos).
-async function findSpaces(img, mask = null) {
+// Spaces seen from above, found the same way as from a camera picture: the
+// parked cars (car detector) plus the painted lines (general finder). The
+// thin-line satellite finder is only the fallback when that finds next to
+// nothing: on the labelled photos it put many spaces in the wrong place.
+// (Labelled photos, spaces found: drone 81/81, garage 51/51, yellow 50/70;
+// before, without the cars and keeping whichever finder found more: 59, 50, 3.)
+export async function findSpaces(img, mask = null) {
   const max = 1600;
   const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
   const c = document.createElement("canvas");
@@ -27,14 +32,17 @@ async function findSpaces(img, mask = null) {
   }
   const sat = findSatelliteStalls(x.getImageData(0, 0, c.width, c.height));
   const satStalls = sat.stalls.map((st) => ({ ...st, label: `${st.row}${st.index}`, id: `${st.row}${st.index}-${Math.random().toString(36).slice(2, 7)}`, auto: true }));
+  // Parked cars (boxes in % of the picture, so the same on the scaled canvas).
+  let vehicles = [];
+  try { vehicles = (await detectVehiclesLocal(mask ? c : img, { tiles: true, hires: true, overhead: true, aerial: true })).boxes || []; } catch { /* no detector: paint only */ }
   let general = { stalls: [], lanes: [], entrance: null };
-  try { general = autoMapLot({ image: imagePixels(mask ? c : img), vehicles: [], view: "overhead" }); } catch { /* the satellite result stands */ }
-  const best = general.stalls.length > satStalls.length ? general : { stalls: satStalls, lanes: [], entrance: null };
+  try { general = autoMapLot({ image: imagePixels(mask ? c : img), vehicles, view: "overhead" }); } catch { /* the satellite result stands */ }
+  const best = general.stalls.length >= 4 || general.stalls.length >= satStalls.length ? general : { stalls: satStalls, lanes: [], entrance: null };
   // A trained satellite model (if deployed) adds the spaces the rules missed.
   try {
     const model = sat.spacing ? await detectSatelliteSpaces(c, sat.spacing) : null;
     if (model?.length) {
-      const merged = mergeSpaces(best.stalls, model);
+      const merged = mergeSpaces(best.stalls, model, { vehicles });
       return { ...best, stalls: merged.stalls, model: { added: merged.added, confirmed: merged.confirmed } };
     }
   } catch { /* no model, or it failed: the rule-based result stands */ }
@@ -235,7 +243,7 @@ export default function AerialDrop({ onReady }) {
         </div>
       )}
       <p className="text-sm text-brand-100/80">
-        {busy ? <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding the spaces…</span>
+        {busy ? <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding the parked cars and the spaces… (the first time takes longer: the car finder loads)</span>
           : error ? <span className="text-rose-200">{error}</span>
           : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, then press <b>Next</b>.</>
           : null}
