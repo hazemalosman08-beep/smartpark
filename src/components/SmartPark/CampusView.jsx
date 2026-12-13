@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { canEdit, editLink, fetchSharedLots } from "@/lib/sharedLots";
 import { builtInsFor } from "@/lib/builtInLots";
+import { estimatedFeeds } from "@/lib/estimatedLots";
 import { demoFeed, feedOccupancy, feedStatuses, placeKey, readingFrom, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
@@ -164,7 +165,13 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
           )}
         </div>
       )}
-      {staff && feed?.handBuilt && (
+      {feed?.estimated && (
+        <p className="mt-1.5 rounded bg-amber-400/10 px-2 py-1 text-[10px] text-amber-100/90 ring-1 ring-amber-300/30">
+          Spaces estimated from the map ({feed.estimate?.spaces}{feed.estimate?.mapCapacity ? `; map says ${feed.estimate.mapCapacity}` : ""}), not checked on site. Taken = a driver checked in.
+          {staff ? " Build it by hand to fix it." : ""}
+        </p>
+      )}
+      {staff && feed?.handBuilt && !feed.estimated && (
         <p className="mt-1.5 text-[10px] text-brand-100/60">{feed.builtIn ? "Built into the app: every phone shows it ✓" : !mine ? "Built on another device. To change it here, open its edit link (Copy edit link on that device)." : feed.share === "shared" || feed.shared ? "Saved for every driver ✓" : feed.share === "saving" ? "Saving for every driver…" : feed.share === "local" ? `Saved on this device only (${feed.shareError || "server not reachable"})` : ""}</p>
       )}
       {staff && mine && feed?.reading?.spaces?.length > 0 && (
@@ -206,17 +213,17 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
       {feed?.reading?.spaces?.length > 0 && (
         <button onClick={() => onInside(feed)} className="mt-2 w-full text-center text-[11px] text-brand-200/80 underline hover:text-white">Open the full-screen guide</button>
       )}
-      {staff && !feed && lot.id && (
+      {staff && (!feed || feed.estimated) && lot.id && (
         <button onClick={onAdd} className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-3 py-2 text-sm font-medium text-white ring-1 ring-white/10 hover:bg-black">
           <Plus className="h-4 w-4" /> Add live feed
         </button>
       )}
-      {staff && !feed && lot.id && onBuild && (
-        <button onClick={onBuild} className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-brand-100 ring-1 ring-white/10 hover:bg-white/5">
+      {staff && (!feed || feed.estimated) && lot.id && onBuild && (
+        <button onClick={() => onBuild()} className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-brand-100 ring-1 ring-white/10 hover:bg-white/5">
           Build its spaces by hand
         </button>
       )}
-      {staff && feed && mine && (
+      {staff && feed && mine && !feed.estimated && (
         <div className="mt-2.5 flex gap-1.5">
           {feed.handBuilt && !feed.camera ? (
             <button onClick={() => onBuild?.(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>
@@ -546,13 +553,16 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [key, mapLotIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   const allFeeds = useMemo(() => {
     const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))];
-    return [...saved, ...builtInsFor(saved)]; // lots built into the app (the mosque's), unless one is saved for the same lots
-  }, [feeds, shared]);
+    const real = [...saved, ...builtInsFor(saved)]; // lots built into the app (the mosque's), unless one is saved for the same lots
+    // Every other surface lot on the map: spaces laid out automatically (an estimate; check-ins only, no made-up cars).
+    const covered = new Set(real.flatMap((f) => [f.lotId, ...(f.lotIds || [])].map(String)));
+    return [...real, ...estimatedFeeds(osm, covered, key)];
+  }, [feeds, shared, osm, key]);
   // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
-  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
+  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
   useEffect(() => {
-    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && ofPlace(f));
+    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && ofPlace(f));
     // Lots already running keep their cars; new or rebuilt lots get new ones.
     setDemos((prev) => new Map(hand.map((f) => { const d = prev.get(f.id); return [f.id, d && d.statuses.size === (f.calibration?.stalls?.length || 0) ? d : demoFeed(f)]; })));
     if (!hand.length) return undefined;
@@ -573,7 +583,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return { ...f, demo: true, statuses: d.statuses, reading: d.reading };
   }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos, locked?.feedId, locked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const feedOcc = useMemo(() => {
-    const m = feedOccupancy(placeFeeds.map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
+    const m = feedOccupancy(placeFeeds.filter((f) => !f.estimated).map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
     for (const f of placeFeeds) if (f.demo && m.has(f.lotId)) m.set(f.lotId, { ...m.get(f.lotId), demo: true });
     return m;
@@ -611,6 +621,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [simOcc, feedOcc, near]);
   occRef.current = occ;
   const realLive = [...feedOcc.values()].filter((v) => !v.test && !v.demo).length; // real cameras only
+  const estimatedCount = placeFeeds.filter((f) => f.estimated).length; // lots laid out from the map (grey spaces, check-ins only)
   const feedByLot = useMemo(() => new Map(placeFeeds.map((f) => [f.lotId, f])), [placeFeeds]);
   // Inside a live lot: its own 3D guide (by feed id, so it follows new readings).
   const [insideId, setInsideId] = useState(null);
@@ -1874,6 +1885,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>
               {simOcc ? `SIMULATED preview · not real camera data${feedOcc.size ? ` (except ${feedOcc.size} LIVE lot${feedOcc.size === 1 ? "" : "s"})` : ""}` : realLive === 0 ? "TEST / DEMO lots · made-up cars, no real camera yet" : `Live from ${realLive} camera${realLive === 1 ? "" : "s"}${realLive < feedOcc.size ? " (others TEST / DEMO)" : ""}`}
+              {estimatedCount > 0 && !simOcc && ` · ${estimatedCount} lot${estimatedCount === 1 ? "" : "s"} estimated from the map (grey = not known; taken when a driver checks in)`}
             </p>
             <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-neutral-300">
               <span><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: LEVEL_COLOR.plenty }} />Plenty</span>

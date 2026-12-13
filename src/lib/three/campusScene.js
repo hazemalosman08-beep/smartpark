@@ -760,7 +760,8 @@ export class CampusScene {
       };
       if (ask) {
         // Drawn over everything else on the lot (its own tiles and cars), unfogged, so the yellow stays bright.
-        const top = { depthTest: false, depthWrite: false, fog: false };
+        // (transparent at full opacity: three.js draws see-through layers after opaque ones, so only there does renderOrder put it on top)
+        const top = { depthTest: false, depthWrite: false, fog: false, transparent: true, opacity: 1 };
         flat(grow(1.22), 0.48, 0x1c1917, 40, top); // dark border round the space
         flat(targetSpace.poly, 0.5, 0xfacc15, 41, top); // the space itself, solid yellow
       } else {
