@@ -53,7 +53,7 @@ export const IMAGE_SOURCES = [
   ["organisation", "My organisation's licensed aerial imagery"],
   ["public", "Public-domain government aerial imagery"],
 ];
-export const RIGHTS_VERSION = 1;
+export const RIGHTS_VERSION = 2;
 
 export default function AerialDrop({ onReady }) {
   const inputRef = useRef(null);
@@ -164,8 +164,7 @@ export default function AerialDrop({ onReady }) {
           <label className="mt-3 flex cursor-pointer items-start gap-2 text-xs text-brand-100/80">
             <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-0.5 accent-brand-400" />
             <span>
-              I have the right to use this picture to map this lot, and it is not a screenshot or copy of Google Maps, Google Earth,
-              Esri, Apple Maps, Bing or any other map service. I am responsible for the picture I add.
+              I have the right to use this picture to map this lot. I am responsible for the picture I add.
               The picture stays on this device; only the spaces found in it are shared.
             </span>
           </label>
