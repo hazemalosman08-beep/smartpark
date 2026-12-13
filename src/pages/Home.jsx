@@ -222,6 +222,18 @@ export default function Home() {
     setFeedSetup({ ...f, stage: "camera", aerialCal, aerialGeo: geo });
     resetCamera();
   }, [feedSetup]);
+  // A lot from an aerial photo alone (no camera): saved for every driver; its spaces
+  // start unknown and drivers' check-ins fill them in. Staff line it up on the map from its corners.
+  const savePhotoLot = useCallback(async ({ blob, calibration: cal, geo = null }) => {
+    const f = feedSetup;
+    if (!f) return;
+    if (blob) await feedPictures.save(f.id, blob);
+    const { stage, aerialCal, cameraCal, aerialGeo, ...rest } = f; // eslint-disable-line no-unused-vars
+    const lot = { ...rest, calibration: withFeedId(cal, f.id), handBuilt: true, aerial: true, geo, camera: null, reading: null, updatedAt: new Date().toISOString(), share: "saving" };
+    setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), lot]);
+    setFeedSetup(null);
+    shareLot(lot);
+  }, [feedSetup, setFeeds]); // eslint-disable-line react-hooks/exhaustive-deps
   const skipAerial = useCallback(() => { setFeedSetup((f) => ({ ...f, stage: "camera", aerialCal: null })); resetCamera(); }, []);
   // Step 2 done: with a satellite picture, match the camera to it; else save.
   const saveFeedSetup = useCallback(async () => {
@@ -598,7 +610,7 @@ export default function Home() {
             <CampusView mode={tab === "staff" ? "staff" : "user"} feeds={feeds} activeFeedId={activeFeedId}
               onAddFeed={addFeed} onOpenFeed={openFeed} onRemoveFeed={removeFeed}
               feedSetup={feedSetup} setupSpaces={calibration.stalls.length} onSaveFeed={saveFeedSetup} onCancelFeed={() => setFeedSetup(null)}
-              onAerialDone={aerialDone} onSkipAerial={skipAerial}
+              onAerialDone={aerialDone} onSkipAerial={skipAerial} onSavePhotoLot={savePhotoLot}
               cameraSlot={<CameraSlot host={camHost} active={Boolean(feedSetup) && tab === "staff"} className="flex min-h-[640px] flex-col" />}
               showInside={showInside} onPlaceFeed={placeFeed} onUpdateFeed={updateFeed} onBuildLot={(o, l, f) => setBuilding({ osm: o, lot: l, feed: f })} onPlaceLoaded={onPlaceLoaded} />
           </Suspense>

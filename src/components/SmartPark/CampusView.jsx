@@ -7,7 +7,7 @@ import { demoFeed, feedOccupancy, feedStatuses, placeKey, readingFrom, stepDemoF
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
-import { autoPlaceHand, autoToPlacement, buildingsAround, fromCampus, handMetresPerUnit, placementFor, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
+import { autoPlaceHand, autoToPlacement, buildingsAround, fromCampus, handMetresPerUnit, placementFor, placementFromCorners, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { planToMetres } from "@/lib/vision/lotBuilder";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
@@ -115,7 +115,10 @@ function GateList({ count, onRemove, dark = true }) {
 
 const NEAR_M = 400; // live free spaces show to drivers this close to a lot
 
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null }) {
+/** A lot made from a staff member's aerial photo, with no camera. */
+const isPhotoLot = (f) => Boolean(f?.calibration?.imageRights) && !f.camera;
+
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   // A lot built on another device: everyone sees it; only that device edits it.
@@ -176,7 +179,10 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
       )}
       {staff && mine && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
-          <p className="mb-1">Line the spaces up with the lot:</p>
+          {onCorners && (
+            <button onClick={onCorners} className="mb-2 w-full rounded-md bg-brand-500 px-2 py-1.5 text-xs font-semibold text-white hover:bg-brand-400">Line up: tap the photo's 2 top corners on the map</button>
+          )}
+          <p className="mb-1">{onCorners ? "Then fine-tune:" : "Line the spaces up with the lot:"}</p>
           <div className="flex flex-wrap justify-center gap-1">
             {[["Turn", { rot: ((pl.rot || 0) + 1) % 4 }], ["Flip", { flip: !pl.flip }], ["Smaller", { size: (pl.size || 1) / 1.1 }], ["Bigger", { size: (pl.size || 1) * 1.1 }],
               ["↑", { dy: (pl.dy || 0) - 4 }], ["↓", { dy: (pl.dy || 0) + 4 }], ["←", { dx: (pl.dx || 0) - 4 }], ["→", { dx: (pl.dx || 0) + 4 }]].map(([t, patch]) => (
@@ -225,7 +231,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
       )}
       {staff && feed && mine && !feed.estimated && (
         <div className="mt-2.5 flex gap-1.5">
-          {feed.handBuilt && !feed.camera ? (
+          {isPhotoLot(feed) ? null : feed.handBuilt && !feed.camera ? (
             <button onClick={() => onBuild?.(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>
           ) : (
             <button onClick={() => onOpen(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">
@@ -320,7 +326,7 @@ const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000));
 let visitOsm = null;
 
 export default function CampusView({ mode = "user", feeds = [], activeFeedId = null, onAddFeed, onOpenFeed, onRemoveFeed,
-  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onUpdateFeed, onAerialDone, onSkipAerial, onBuildLot, onPlaceLoaded }) {
+  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onUpdateFeed, onAerialDone, onSkipAerial, onSavePhotoLot = null, onBuildLot, onPlaceLoaded }) {
   const staff = mode === "staff";
   const [aerial, setAerial] = useState(null); // step 1 of a feed: { blob, calibration, geo }
   const canvasRef = useRef(null);
@@ -553,16 +559,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [key, mapLotIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   const allFeeds = useMemo(() => {
     const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))];
-    const real = [...saved, ...builtInsFor(saved)]; // lots built into the app (the mosque's), unless one is saved for the same lots
+    // A lot made from a staff photo (no camera): its spaces start unknown; drivers' check-ins fill them in.
+    const real = [...saved, ...builtInsFor(saved)].map((f) => (isPhotoLot(f) && !f.reading?.spaces?.length ? { ...f, reading: readingFrom(f.calibration, new Map(), 0) } : f)); // built into the app (the mosque's) unless one is saved for the same lots
     // Every other surface lot on the map: spaces laid out automatically (an estimate; check-ins only, no made-up cars).
     const covered = new Set(real.flatMap((f) => [f.lotId, ...(f.lotIds || [])].map(String)));
     return [...real, ...estimatedFeeds(osm, covered, key)];
   }, [feeds, shared, osm, key]);
   // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
-  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
+  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && !isPhotoLot(f) && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
   useEffect(() => {
-    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && ofPlace(f));
+    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && !isPhotoLot(f) && ofPlace(f));
     // Lots already running keep their cars; new or rebuilt lots get new ones.
     setDemos((prev) => new Map(hand.map((f) => { const d = prev.get(f.id); return [f.id, d && d.statuses.size === (f.calibration?.stalls?.length || 0) ? d : demoFeed(f)]; })));
     if (!hand.length) return undefined;
@@ -583,7 +590,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return { ...f, demo: true, statuses: d.statuses, reading: d.reading };
   }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos, locked?.feedId, locked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const feedOcc = useMemo(() => {
-    const m = feedOccupancy(placeFeeds.filter((f) => !f.estimated).map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
+    const m = feedOccupancy(placeFeeds.filter((f) => !f.estimated && !isPhotoLot(f)).map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
     for (const f of placeFeeds) if (f.demo && m.has(f.lotId)) m.set(f.lotId, { ...m.get(f.lotId), demo: true });
     return m;
@@ -670,8 +677,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       // (Lots saved before this: found here. auto null: it did not fit, so stretched over its lot.)
       if (hand && f.auto === undefined && !plan.found) { const r = autoPlaceHand(L, hand, osm.parking, osm.buildings); plan.found = { r: r && r.fit >= 0.5 ? r : null }; }
       const handPl = hand && (f.auto ? autoToPlacement(f.auto, osm.bounds, f.placement || {}) : plan.found?.r && autoToPlacement(placementToAuto(plan.found.r.placement, osm.bounds), osm.bounds, f.placement || {}));
-      if (!lot && !handPl) continue;
-      const pl = handPl || (geoBox && fill
+      // Lined up by staff from two corners on the map (an aerial photo's lot): saved as lat/lon.
+      const cornerPl = !hand && f.auto ? autoToPlacement(f.auto, osm.bounds, f.placement || {}) : null;
+      if (!lot && !handPl && !cornerPl) continue;
+      const pl = handPl || cornerPl || (geoBox && fill
         ? { pcx: fill.w / 2, pcy: fill.h / 2, cx: (geoBox.minX + geoBox.maxX) / 2 + (f.placement?.dx || 0), cy: (geoBox.minY + geoBox.maxY) / 2 + (f.placement?.dy || 0), angle: 0, flip: false,
           sx: (geoBox.maxX - geoBox.minX) / fill.w, sy: (geoBox.maxY - geoBox.minY) / fill.h, scale: Math.sqrt(((geoBox.maxX - geoBox.minX) / fill.w) * ((geoBox.maxY - geoBox.minY) / fill.h)) }
         : placementFor(stalls, lot.outer, f.placement || {}, { fill }));
@@ -712,7 +721,28 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     setGates(ll.feed, list);
     setGateDone(`Entrance ${list.length} added to ${ll.feed.lotName || "the lot"} ✓ Drivers are guided from it.`);
   };
-  useEffect(() => { if (engine.current) engine.current.onGround = gateFor ? (pt) => gateRef.current?.(pt) : null; }, [gateFor]);
+  // Staff: an aerial photo's lot lined up by tapping where its top-left, then top-right, corner is.
+  const [cornersFor, setCornersFor] = useState(null); // { feedId, a }
+  const cornerRef = useRef(null);
+  cornerRef.current = (pt) => {
+    if (!cornersFor) return;
+    if (!cornersFor.a) { setCornersFor({ ...cornersFor, a: pt }); return; }
+    const ll = liveLots.find((l) => l.feedId === cornersFor.feedId);
+    setCornersFor(null);
+    if (!ll || !osm) return;
+    const pl = placementFromCorners(cornersFor.a, pt, ll.plan.width, ll.plan.height);
+    if (!pl) { setGateDone("The two corners were too close together. Try again."); return; }
+    onUpdateFeed?.(ll.feed, { auto: placementToAuto(pl, osm.bounds), placement: {} });
+    setGateDone(`${ll.feed.lotName || "The lot"} lined up from its corners ✓ Fine-tune with the buttons if needed.`);
+  };
+  const startCorners = (f) => {
+    setPicked(null); setGateFor(null); setCornersFor({ feedId: f.id, a: null });
+    const lot = osm?.parking.find((p) => p.id === f.lotId);
+    if (lot) engine.current?.flyToLot(lot);
+  };
+  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f) } : {});
+  const groundFor = () => (gateFor ? (pt) => gateRef.current?.(pt) : cornersFor ? (pt) => cornerRef.current?.(pt) : null);
+  useEffect(() => { if (engine.current) engine.current.onGround = groundFor(); }, [gateFor, cornersFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gateDone, setGateDone] = useState("");
   // Any entrance can go (not the only one): removing the main one makes the next the main one.
   const removeGate = (f, i) => {
@@ -1080,7 +1110,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const hit = spaceAt(pt, liveLots);
       if (hit) setConfirmPark((cf) => (cf ? { ...cf, cands: [hit, ...cf.cands.filter((c) => !(c.lot.feedId === hit.lot.feedId && c.space.id === hit.space.id))], i: 0, picking: false, guidedFirst: false, tapped: true } : cf));
     };
-    return () => { if (engine.current) engine.current.onGround = gateFor ? (q) => gateRef.current?.(q) : null; };
+    return () => { if (engine.current) engine.current.onGround = groundFor(); };
   }, [confirmPark?.picking, liveLots]); // eslint-disable-line react-hooks/exhaustive-deps
   // Saved from the start screen: once the map around the spot (and its lots' spaces) is in, ask which space.
   const [pendingAsk, setPendingAsk] = useState(null);
@@ -1414,7 +1444,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         className={hero
         ? "mx-auto mt-4 flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-white/[0.08] bg-neutral-900/70 p-5 shadow-2xl sm:mt-16 sm:p-8"
         : useSheet
-          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 ${sheet === "full" ? "overflow-y-auto" : "overflow-hidden"} overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${(staff && feedSetup) || gateFor ? "hidden" : ""}`
+          ? `fixed inset-x-0 bottom-0 z-30 flex flex-col gap-3 ${sheet === "full" ? "overflow-y-auto" : "overflow-hidden"} overscroll-contain rounded-t-2xl border-t border-white/10 bg-[#0e1524] px-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.55)] transition-[max-height] duration-300 ${(staff && feedSetup) || gateFor || cornersFor ? "hidden" : ""}`
           : "flex min-h-0 flex-col gap-3 lg:w-[330px] lg:shrink-0"}>
         {useSheet && (
           <button type="button" aria-label={sheet === "full" ? "Show more map" : "Show more"}
@@ -1427,7 +1457,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         {sheetLot && (
           <div ref={dockRef} className="-mt-1 shrink-0">
             <LotCard docked lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
-            onPlace={(f, patch) => onPlaceFeed?.(f, patch)} {...gateProps(feedByLot.get(picked.id))}
+            onPlace={(f, patch) => onPlaceFeed?.(f, patch)} {...gateProps(feedByLot.get(picked.id))} {...cornerProps(feedByLot.get(picked.id))}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
             onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={null}
             onAdd={() => onAddFeed?.(osm, picked)} onBuild={onBuildLot ? (f) => onBuildLot(osm, picked, f?.id ? f : null) : null} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
@@ -1844,7 +1874,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <button type="button" onClick={() => setNoGuide(null)} className="shrink-0 rounded-full bg-amber-950/15 px-3 py-1.5 text-xs font-bold">OK</button>
         </div>
       )}
-      {(gateFor || gateDone) && (
+      {cornersFor && (
+        <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950 shadow-2xl"
+          style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="status">
+          <span className="flex-1">
+            {cornersFor.a ? "Corner 1 set ✓ Now tap where the photo's TOP-RIGHT corner is on the map." : "Tap the map where your photo's TOP-LEFT corner is."}
+            <span className="block text-[11px] font-medium opacity-80">The corners of the picture you uploaded (after cropping).</span>
+          </span>
+          <button type="button" onClick={() => setCornersFor(null)} className="shrink-0 rounded-full bg-amber-950/15 px-3 py-1.5 text-xs font-bold hover:bg-amber-950/25">Cancel</button>
+        </div>
+      )}
+      {!cornersFor && (gateFor || gateDone) && (
         <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950 shadow-2xl"
           style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="status">
           <span className="flex-1">{gateFor ? `Tap the map where cars drive into ${placeFeeds.find((f) => f.id === gateFor)?.lotName || "the lot"}` : gateDone}</span>
@@ -2032,7 +2072,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
         )}
         {picked && !picked.building && !useSheet && (
           <LotCard lot={picked} engine={engine} o={occ?.get(picked.id)} feed={feedByLot.get(picked.id)} staff={staff} active={feedByLot.get(picked.id)?.id === activeFeedId}
-            onPlace={(f, patch) => onPlaceFeed?.(f, patch)} {...gateProps(feedByLot.get(picked.id))}
+            onPlace={(f, patch) => onPlaceFeed?.(f, patch)} {...gateProps(feedByLot.get(picked.id))} {...cornerProps(feedByLot.get(picked.id))}
             onInside={(f) => { setInsideId(f.id); setPicked(null); }}
             onPark={picked.outer?.length > 0 && !staff ? () => parkInLot(picked) : null} parkedHere={parked?.lotId === picked.id} driveLink={null}
             onAdd={() => onAddFeed?.(osm, picked)} onBuild={onBuildLot ? (f) => onBuildLot(osm, picked, f?.id ? f : null) : null} onOpen={(f) => onOpenFeed?.(f)} onRemove={(f) => onRemoveFeed?.(f)} onClose={() => setPicked(null)} />
@@ -2047,15 +2087,21 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                   {feedSetup.stage === "aerial" ? (
                     <>
                       <button onClick={onSkipAerial} className="rounded-md px-3 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Skip</button>
+                      {onSavePhotoLot && (
+                        <button onClick={() => aerial && onSavePhotoLot(aerial)} disabled={!aerial?.calibration.stalls.length}
+                          className="rounded-md bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
+                          Save without a camera{aerial?.calibration.stalls.length ? ` (${aerial.calibration.stalls.length} spaces)` : ""}
+                        </button>
+                      )}
                       <button onClick={() => aerial && onAerialDone(aerial)} disabled={!aerial?.calibration.stalls.length}
-                        className="rounded-md bg-brand-500 px-4 py-1.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
-                        Next
+                        className="rounded-md px-3 py-1.5 text-sm font-semibold text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40">
+                        Next: add a camera
                       </button>
                     </>
                   ) : (
                     <button onClick={onSaveFeed} disabled={!setupSpaces}
                       className="rounded-md bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
-                      {feedSetup.aerialCal ? "Next: match the camera to the satellite picture" : "Save feed to lot"}{setupSpaces ? ` (${setupSpaces} spaces)` : ""}
+                      {feedSetup.aerialCal ? "Next: match the camera to the aerial picture" : "Save feed to lot"}{setupSpaces ? ` (${setupSpaces} spaces)` : ""}
                     </button>
                   )}
                   <button onClick={onCancelFeed} className="rounded-md px-3 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Cancel</button>

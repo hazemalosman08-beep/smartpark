@@ -321,3 +321,18 @@ export function placementToAuto(pl, bounds) {
 
 /** A found placement is this place's lot: its spaces on the parking and (when buildings were drawn) its buildings on the map's buildings. */
 export const fitsPlace = (r) => Boolean(r) && r.fit >= 0.5 && (r.buildingFit === null || r.buildingFit >= 0.5);
+
+/**
+ * A plan placed by two taps on the map: where its top-left corner (plan 0,0)
+ * and top-right corner (plan width,0) are (campus metres). The plan keeps its
+ * shape (one scale), turned to the line between the taps, its height below it.
+ */
+export function placementFromCorners(a, b, width, height) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (!(len > 0.5) || !(width > 0) || !(height > 0)) return null;
+  const s = len / width, angle = Math.atan2(dy, dx);
+  const c = Math.cos(angle), sn = Math.sin(angle);
+  const hx = (width / 2) * s, hy = (height / 2) * s; // from the top-left corner to the centre, before turning
+  return { pcx: width / 2, pcy: height / 2, cx: a.x + hx * c - hy * sn, cy: a.y + hx * sn + hy * c, angle, flip: false, scale: s, sx: s, sy: s };
+}
