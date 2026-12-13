@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Crop, ImagePlus, Loader2, RotateCcw } from "lucide-react";
+import { Crop, Eraser, ImagePlus, Loader2, Plus, Rows3, RotateCcw, Undo2, Wand2 } from "lucide-react";
+import { fillRowAt } from "@/lib/vision/fillRow";
+import { addSpaceAt, removeRowAt, removeSpaceAt } from "@/lib/vision/spaceEdits";
 import { autoMapLot } from "@/lib/vision/autoMap";
 import { imagePixels } from "@/lib/vision/stallFinder";
 import { findSatelliteStalls } from "@/lib/vision/satelliteStalls";
@@ -43,10 +45,10 @@ export async function findSpaces(img, mask = null) {
     const model = sat.spacing ? await detectSatelliteSpaces(c, sat.spacing) : null;
     if (model?.length) {
       const merged = mergeSpaces(best.stalls, model, { vehicles });
-      return { ...best, stalls: merged.stalls, model: { added: merged.added, confirmed: merged.confirmed } };
+      return { ...best, stalls: merged.stalls, vehicles, model: { added: merged.added, confirmed: merged.confirmed } };
     }
   } catch { /* no model, or it failed: the rule-based result stands */ }
-  return best;
+  return { ...best, vehicles };
 }
 import { EMPTY_CALIBRATION, normalizeCalibration } from "@/lib/vision/lot";
 
@@ -68,6 +70,13 @@ export default function AerialDrop({ onReady }) {
   const [source, setSource] = useState("");
   const [agreed, setAgreed] = useState(false);
   const allowed = Boolean(source && agreed);
+  // Fixing the result: a tool, the step-back history, the picture and its cars.
+  const [tool, setTool] = useState(null); // "remove" | "removeRow" | "fill" | "add"
+  const [note, setNote] = useState("");
+  const history = useRef([]);
+  const imgRef = useRef(null);
+  const carsRef = useRef([]);
+  const fileRef = useRef(null);
   const [url, setUrl] = useState(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -145,6 +154,9 @@ export default function AerialDrop({ onReady }) {
       img.src = u;
       await img.decode();
       const result = await findSpaces(img, meta.current?.mask);
+      carsRef.current = result.vehicles || [];
+      fileRef.current = file;
+      history.current = []; setTool(null); setNote("");
       // The staff member's statement about the picture goes with the lot (the picture itself stays on this device).
       const imageRights = { source, agreed: true, version: RIGHTS_VERSION, at: new Date().toISOString() };
       const calibration = normalizeCalibration({ ...EMPTY_CALIBRATION, stalls: result.stalls, lanes: result.lanes, entrance: result.entrance || null, view: "overhead", aspect: img.naturalWidth / img.naturalHeight, imageRights });
@@ -155,6 +167,45 @@ export default function AerialDrop({ onReady }) {
     }
     setBusy(false);
   };
+
+  const edit = (stalls, msg) => {
+    history.current.push(found.calibration);
+    const calibration = normalizeCalibration({ ...found.calibration, stalls });
+    setFound({ calibration });
+    onReady({ blob: fileRef.current, calibration, geo: meta.current?.geo || null });
+    setNote(msg);
+  };
+  const undo = () => {
+    const prev = history.current.pop();
+    if (!prev) return;
+    setFound({ calibration: prev });
+    onReady({ blob: fileRef.current, calibration: prev, geo: meta.current?.geo || null });
+    setNote("Undone.");
+  };
+  const onTap = (e) => {
+    const p = at(e);
+    const stalls = found.calibration.stalls;
+    let r = null;
+    if (tool === "remove") r = removeSpaceAt(stalls, p) || { miss: "Tap inside a space to remove it." };
+    else if (tool === "removeRow") r = removeRowAt(stalls, p) || { miss: "Tap a space in the row to remove." };
+    else if (tool === "add") r = addSpaceAt(stalls, p, found.calibration.aspect) || { miss: "There is already a space there." };
+    else if (tool === "fill") {
+      try {
+        const f = fillRowAt(imagePixels(imgRef.current, 1600), p, stalls, carsRef.current);
+        r = f.stalls.length
+          ? { stalls: [...stalls, ...f.stalls], note: `Added ${f.stalls.length} space${f.stalls.length === 1 ? "" : "s"} (row ${f.stalls[0].row}${f.method === "template" ? ", sized like the nearest row" : ", from its painted lines"}). Remove any that are wrong.` }
+          : { miss: "No row found there. Tap on the painted lines of the missed row, or use Add one space." };
+      } catch (err) { r = { miss: err?.message || "Could not fill the row here." }; }
+    }
+    if (r?.stalls) edit(r.stalls, r.note);
+    else if (r?.miss) setNote(r.miss);
+  };
+  const TOOLS = [
+    ["fill", "Fill a missed row", Wand2],
+    ["add", "Add one space", Plus],
+    ["remove", "Remove a space", Eraser],
+    ["removeRow", "Remove a row", Rows3],
+  ];
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 p-4">
@@ -188,11 +239,14 @@ export default function AerialDrop({ onReady }) {
       >
         {url ? (
           <div className="relative w-full">
-            <img src={url} alt="Aerial picture of the lot" className="block w-full" />
+            <img ref={imgRef} src={url} alt="Aerial picture of the lot" className="block w-full" />
             {found && !cropping && (
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-                {found.calibration.stalls.map((s) => <polygon key={s.id} points={s.poly.map((q) => `${q.x},${q.y}`).join(" ")} fill="rgba(34,197,94,0.25)" stroke="#4ade80" strokeWidth="0.2" />)}
+                {found.calibration.stalls.map((s) => <polygon key={s.id} points={s.poly.map((q) => `${q.x},${q.y}`).join(" ")} fill={s.auto === false ? "rgba(56,189,248,0.3)" : "rgba(34,197,94,0.25)"} stroke={s.auto === false ? "#38bdf8" : "#4ade80"} strokeWidth="0.2" />)}
               </svg>
+            )}
+            {found && !cropping && tool && (
+              <div className="absolute inset-0 cursor-crosshair select-none" aria-label={TOOLS.find((t) => t[0] === tool)?.[1]} onPointerDown={onTap} />
             )}
             {cropping && (
               <div className="absolute inset-0 cursor-crosshair select-none" aria-label="Drag a box around the lot"
@@ -242,10 +296,24 @@ export default function AerialDrop({ onReady }) {
           )}
         </div>
       )}
+      {found && !cropping && !busy && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white/[0.03] p-2 ring-1 ring-white/10">
+          <span className="px-1 text-xs font-semibold uppercase tracking-wide text-brand-200">Fix the spaces</span>
+          {TOOLS.map(([id, label, Icon]) => (
+            <button key={id} onClick={() => { setTool(tool === id ? null : id); setNote(tool === id ? "" : `${label}: tap the picture.`); }} aria-pressed={tool === id}
+              className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm ring-1 ${tool === id ? "bg-brand-500 text-white ring-brand-400" : "text-brand-100 ring-white/15 hover:bg-white/5"}`}>
+              <Icon className="h-4 w-4" /> {label}
+            </button>
+          ))}
+          <button onClick={undo} disabled={!history.current.length} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5 disabled:opacity-40"><Undo2 className="h-4 w-4" /> Undo</button>
+          {tool && <button onClick={() => { setTool(null); setNote(""); }} className="ml-auto rounded-md px-3 py-1.5 text-sm text-brand-100 hover:bg-white/5">Done</button>}
+        </div>
+      )}
       <p className="text-sm text-brand-100/80">
         {busy ? <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding the parked cars and the spaces… (the first time takes longer: the car finder loads)</span>
           : error ? <span className="text-rose-200">{error}</span>
-          : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, then press <b>Next</b>.</>
+          : found && note ? <><b>{found.calibration.stalls.length}</b> spaces. {note}</>
+          : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, fix any mistakes below, then press <b>Next</b>.</>
           : null}
       </p>
     </div>
