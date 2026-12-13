@@ -148,7 +148,7 @@ export class CampusScene {
       if (document.hidden) return;
       // Every frame while moving (and a second after, for the glide);
       // a few frames a second when nothing moves, to save the battery.
-      const busy = this.interacting || this.flight || this.guides.size > 0 || t - this.lastActive < 1200;
+      const busy = this.interacting || this.flight || this.pulse || this.guides.size > 0 || t - this.lastActive < 1200;
       if (!busy && t - last < 100) return;
       const dt = Math.min(0.1, (t - last) / 1000);
       last = t;
@@ -159,6 +159,13 @@ export class CampusScene {
         this.camera.position.lerpVectors(f.fromPos, f.toPos, k);
         this.controls.target.lerpVectors(f.fromLook, f.toLook, k);
         if (f.t >= 1) this.flight = null;
+      }
+      if (this.pulse) {
+        const p = this.pulse;
+        p.t = (p.t + dt / 1.4) % 1;
+        const k = 1 + p.t * 1.6;
+        p.mesh.scale.set(k, 1, k);
+        p.mesh.material.opacity = 0.6 * (1 - p.t);
       }
       if (Math.abs((this.inset || 0) - (this.insetTarget || 0)) > 0.5) {
         this.inset = (this.inset || 0) + ((this.insetTarget || 0) - (this.inset || 0)) * 0.2;
@@ -675,10 +682,11 @@ export class CampusScene {
    * green (free), red (taken) or grey (not seen), cars in the taken ones,
    * and the space a driver is sent to highlighted with its name.
    * lots: [{ lotId, spaces: [{ id, label, poly, front, back, status }] }],
-   * target: { spaceId, label } or null.
+   * target: { spaceId, label, pulse (a ring pulses out of it: "did you park here?") } or null.
    */
   setLiveLots(lots, { target = null } = {}) {
     this.liveData = { lots, target };
+    this.pulse = null;
     for (const o of [...this.live.children]) {
       this.live.remove(o);
       o.traverse?.((c) => { if (c.geometry && !c.userData.shared) c.geometry.dispose(); const m = c.material; (Array.isArray(m) ? m : m ? [m] : []).forEach((x) => { x.map?.dispose?.(); x.dispose?.(); }); });
@@ -749,6 +757,17 @@ export class CampusScene {
       label.sprite.scale.set(label.aspect * 0.03, 0.03, 1);
       label.sprite.renderOrder = 31;
       this.live.add(label.sprite);
+      if (target.pulse) {
+        // "Did you park here?": a ring that grows out of the space and fades, again and again.
+        const ring = flatGeo({ outer: targetSpace.poly.map((p) => ({ x: p.x - c.x, y: p.y - c.y })) }, 0.55);
+        if (ring) {
+          const m = new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -20, polygonOffsetUnits: -20 }));
+          m.position.set(c.x, 0, c.y);
+          m.renderOrder = 25;
+          this.live.add(m);
+          this.pulse = { mesh: m, t: 0 };
+        }
+      }
     }
     radialFog(this.live);
   }

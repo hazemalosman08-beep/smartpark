@@ -35,6 +35,7 @@ import TypePick from "@/components/SmartPark/TypePick";
 import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
 import { makeTestFeed, stepTestFeed } from "@/lib/testFeed"; // TEST FEED
 import { MAPS_APPS, clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot } from "@/lib/parkedCar";
+import { parkingCandidates, polyCentre, spaceAt } from "@/lib/parkConfirm";
 import { Home } from "lucide-react";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -775,6 +776,8 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   }, [trip, liveLots, near]);
   // "Take me there": into the guide screen of that space's lot, routed to it.
   const [insideTrip, setInsideTrip] = useState(null);
+  // "Did you park here?" { cands: [{ lot, space, d }], i (the guess shown), picking (tap the map), accuracy, fallback (save without a space) }
+  const [confirmPark, setConfirmPark] = useState(null);
   const takeMeThere = () => {
     const t = shownTrip?.target;
     if (!t) return false;
@@ -850,11 +853,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   useEffect(() => { engine.current?.setTrip(shownTrip, { fly: shownTrip?.fly !== false }); }, [trip]); // eslint-disable-line react-hooks/exhaustive-deps
   const lastTarget = useRef("");
   useEffect(() => {
-    engine.current?.setLiveLots([], { target: null });
+    // "Did you park here?": the lots of the guesses, the current guess pulsing.
+    const guess = confirmPark && !confirmPark.picking ? confirmPark.cands[confirmPark.i] : null;
+    const askLots = confirmPark ? [...new Map(confirmPark.cands.map((c) => [c.lot.feedId, liveLots.find((l) => l.feedId === c.lot.feedId) || c.lot])).values()] : [];
+    engine.current?.setLiveLots(askLots, { target: guess ? { spaceId: guess.space.id, label: `Here? ${guess.space.label}`, pulse: true } : null });
     // Readings change: redraw the walk from the (possibly new) space, without flying.
     const key = `${shownTrip?.target?.spaceId || ""}`;
     if (shownTrip && key !== lastTarget.current) { lastTarget.current = key; engine.current?.setTrip({ ...shownTrip, fly: false }, { fly: false }); }
-  }, [liveLots, shownTrip]);
+  }, [liveLots, shownTrip, confirmPark]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { engine.current?.setOccupancy(occ, { staff, feeds: feedByLot }); }, [occ, staff, feedByLot]);
   const occTotals = useMemo(() => {
     if (!occ) return null;
@@ -1005,6 +1011,55 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const at = lotCentre(lot);
     setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: key, lotId: lot.id, lotName: lotTitle(lot), placeObj: current ? { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null, countryCode: current.countryCode || "", state: current.state || "" } : null }));
   };
+  const placeObjNow = () => (current ? { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null, countryCode: current.countryCode || "", state: current.state || "" } : null);
+  /** Ask which space: the space the driver was guided to (if any) first, then the spaces nearest the GPS fix. False if there is nothing to ask about. */
+  const askWhichSpace = ({ at = null, accuracy = 5, guided = null, fallback = null } = {}) => {
+    if (!osm || staff) return false;
+    let cands = at ? parkingCandidates(at, liveLots, { accuracy }) : [];
+    const gl = guided && liveLots.find((l) => l.feedId === guided.feedId);
+    const gs = gl?.spaces.find((x) => x.id === guided.spaceId);
+    if (gs) cands = [{ lot: gl, space: gs, d: 0 }, ...cands.filter((c) => !(c.lot.feedId === gl.feedId && c.space.id === gs.id))];
+    if (!cands.length) return false;
+    setCarOpen(false); setPicked(null);
+    setConfirmPark({ cands, i: 0, picking: false, accuracy, fallback, guidedFirst: Boolean(gs) });
+    return true;
+  };
+  const confirmYes = () => {
+    const c = confirmPark?.cands[confirmPark.i];
+    if (!c || !osm) return;
+    const cen = polyCentre(c.space.poly), ll = toLatLon(osm.bounds, cen.x, cen.y);
+    const lotObj = osm.parking.find((p) => p.id === c.lot.lotId);
+    setParked(parkHere({ lat: ll.lat, lon: ll.lon, place: osm.name || "", placeKey: key, lotId: c.lot.lotId, lotName: lotObj?.name || c.lot.feed?.lotName || lotTitle(lotObj), spaceId: c.space.id, spaceLabel: c.space.label, placeObj: placeObjNow() }));
+    setConfirmPark(null);
+  };
+  const confirmNo = () => setConfirmPark((cf) => (cf.i + 1 < cf.cands.length ? { ...cf, i: cf.i + 1 } : { ...cf, picking: true }));
+  const confirmSkip = () => { confirmPark?.fallback?.(); setConfirmPark(null); };
+  // Fly to each guess, close enough to tell it from its neighbours.
+  useEffect(() => {
+    const c = confirmPark && !confirmPark.picking ? confirmPark.cands[confirmPark.i] : null;
+    if (!c) return;
+    const cen = polyCentre(c.space.poly);
+    engine.current?.flyTo({ x: cen.x, z: cen.y }, 55);
+  }, [confirmPark?.i, confirmPark?.picking, confirmPark?.cands]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Pick it on the map": the next tap on a space answers.
+  useEffect(() => {
+    if (!engine.current || !confirmPark?.picking) return undefined;
+    engine.current.onGround = (pt) => {
+      const hit = spaceAt(pt, liveLots);
+      if (hit) setConfirmPark((cf) => (cf ? { ...cf, cands: [hit, ...cf.cands.filter((c) => !(c.lot.feedId === hit.lot.feedId && c.space.id === hit.space.id))], i: 0, picking: false, guidedFirst: false, tapped: true } : cf));
+    };
+    return () => { if (engine.current) engine.current.onGround = gateFor ? (q) => gateRef.current?.(q) : null; };
+  }, [confirmPark?.picking, liveLots]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Saved from the start screen: once the map around the spot (and its lots' spaces) is in, ask which space.
+  const [pendingAsk, setPendingAsk] = useState(null);
+  useEffect(() => {
+    if (!pendingAsk || !osm) return undefined;
+    const b = toLocalBox(osm.bounds, { minlat: pendingAsk.lat, maxlat: pendingAsk.lat, minlon: pendingAsk.lon, maxlon: pendingAsk.lon });
+    if (askWhichSpace({ at: { x: b.minX, y: b.minY }, accuracy: pendingAsk.accuracy })) { setPendingAsk(null); return undefined; }
+    // The lots' space maps can arrive a moment after the map: wait for them, then give up quietly.
+    const id = setTimeout(() => setPendingAsk(null), Math.max(0, pendingAsk.until - Date.now()));
+    return () => clearTimeout(id);
+  }, [pendingAsk, osm, liveLots]); // eslint-disable-line react-hooks/exhaustive-deps
   const [parkingGps, setParkingGps] = useState(false);
   const parkByGps = () => {
     if (!navigator.geolocation) { setError("This browser can't share your location."); return; }
@@ -1013,12 +1068,22 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       setParkingGps(false);
       const at = { lat: pos.coords.latitude, lon: pos.coords.longitude };
       // In a lot of the open map: remember which one.
-      let lot = null;
+      let lot = null, local = null;
       if (osm) {
         const b = toLocalBox(osm.bounds, { minlat: at.lat, maxlat: at.lat, minlon: at.lon, maxlon: at.lon });
-        lot = osm.parking.find((l) => !l.space && insidePoly({ x: b.minX, y: b.minY }, l.outer)) || null;
+        local = { x: b.minX, y: b.minY };
+        lot = osm.parking.find((l) => !l.space && insidePoly(local, l.outer)) || null;
       }
-      setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: osm ? key : "", lotId: lot?.id || "", lotName: lot ? lotTitle(lot) : "", ...(osm ? { placeObj: current ? { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null, countryCode: current.countryCode || "", state: current.state || "" } : null } : {}) }));
+      const saveLot = () => setParked(parkHere({ lat: at.lat, lon: at.lon, place: osm?.name || "", placeKey: osm ? key : "", lotId: lot?.id || "", lotName: lot ? lotTitle(lot) : "", ...(osm ? { placeObj: current ? { name: current.name, detail: current.detail || "", bounds: current.bounds, centre: current.centre, osm: current.osm || null, countryCode: current.countryCode || "", state: current.state || "" } : null } : {}) }));
+      // A lot with a space map: show the likeliest space and ask (skipping saves the lot, as before).
+      if (local && askWhichSpace({ at: local, accuracy: pos.coords.accuracy || 5, fallback: saveLot })) return;
+      saveLot();
+      // No map open (the start screen): the spot is saved; open the map around it and ask which space.
+      if (!osm) {
+        setPendingAsk({ ...at, accuracy: pos.coords.accuracy || 5, until: Date.now() + 20000 });
+        const dLat = 0.0025, dLon = 0.0025 / Math.max(0.2, Math.cos((at.lat * Math.PI) / 180));
+        load({ name: "Near you", detail: "", nearMe: true, centre: at, bounds: { minlat: at.lat - dLat, maxlat: at.lat + dLat, minlon: at.lon - dLon, maxlon: at.lon + dLon } });
+      }
     }, (err) => { setParkingGps(false); setError(err?.code === 1 ? "Location access is off, so the spot can't be saved by GPS. Pick the lot on the map instead." : "Couldn't find your location. Try again outside, or pick the lot on the map."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   };
   const carPhoto = async (file) => {
@@ -1161,7 +1226,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             ? <button type="button" onClick={startParkHere} disabled={Boolean(armed)} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-60"><Navigation className="h-3.5 w-3.5" /> {armed ? "Waiting…" : "Park here"}</button>
             : null }
     : trip ? noLotLine()
-    : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
+    : carHere ? { kind: "car", title: `Your car · ${parked.lotName || "saved spot"}${parked.spaceLabel ? `, space ${parked.spaceLabel}` : ""}`, sub: `Parked ${parkedAgo(parked.at)}${parked.note ? ` · ${parked.note}` : ""}`, onClick: showCar,
       action: <button type="button" onClick={showCar} className="flex shrink-0 items-center gap-1 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white"><Car className="h-3.5 w-3.5" /> Find my car</button> }
     : usual ? { kind: "lot", title: `Your usual lot: ${lotTitle(usual.lot)}`, sub: usual.o ? "Tap to show it" : "No camera on it yet", o: usual.o, onClick: () => openLot(usual.lot) }
     : null;
@@ -1855,6 +1920,47 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             <Car className="h-4 w-4" /> Find my car
           </button>
         )}
+        {confirmPark && osm && (() => {
+          const c = confirmPark.cands[confirmPark.i];
+          const lotName = c ? (osm.parking.find((p) => p.id === c.lot.lotId)?.name || c.lot.feed?.lotName || "") : "";
+          const guided = c && confirmPark.i === 0 && confirmPark.guidedFirst;
+          return (
+            <div role="dialog" aria-label="Did you park here?" style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined}
+              className={`absolute ${useSheet ? "inset-x-3" : "bottom-10 left-1/2 w-[23rem] -translate-x-1/2"} z-30 rounded-2xl bg-black/85 p-4 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur`}>
+              {confirmPark.picking ? (
+                <>
+                  <p className="text-lg font-bold">Tap your space on the map</p>
+                  <p className="mt-0.5 text-xs text-neutral-300">Zoom in if the spaces are small.</p>
+                  <div className="mt-3 flex gap-2">
+                    <button onClick={() => setConfirmPark((cf) => ({ ...cf, picking: false, i: 0 }))} className="flex-1 rounded-lg px-3 py-2 text-sm text-neutral-100 ring-1 ring-white/15 hover:bg-white/5">Back</button>
+                    <button onClick={confirmSkip} className="flex-1 rounded-lg px-3 py-2 text-sm text-neutral-300 ring-1 ring-white/10 hover:bg-white/5">Skip</button>
+                  </div>
+                </>
+              ) : c && (
+                <>
+                  <p className="text-xs font-medium uppercase tracking-wide text-green-300">Just parked?</p>
+                  <p className="mt-0.5 text-xl font-bold">Did you park here?</p>
+                  <p className="mt-1 flex items-center gap-2 text-sm">
+                    <span className="rounded-lg bg-green-400 px-2.5 py-0.5 text-lg font-extrabold text-green-950">{c.space.label}</span>
+                    {lotName && <span className="truncate text-neutral-200">{lotName}</span>}
+                  </p>
+                  <p className="mt-1.5 text-xs text-neutral-400">
+                    {guided ? "The space you were guided to." : confirmPark.tapped && confirmPark.i === 0 ? "The space you tapped." : `Your phone's location is only accurate to about ${Math.max(3, Math.round(confirmPark.accuracy))} m, so check the pulsing space.`}
+                    {confirmPark.cands.length > 1 ? ` Guess ${confirmPark.i + 1} of ${confirmPark.cands.length}.` : ""}
+                  </p>
+                  <div className="mt-3 flex gap-2">
+                    <button onClick={confirmYes} className="flex-[2] rounded-lg bg-green-500 px-3 py-2 text-sm font-bold text-green-950 hover:bg-green-400">Yes, that&apos;s my spot</button>
+                    <button onClick={confirmNo} className="flex-1 rounded-lg px-3 py-2 text-sm font-semibold text-white ring-1 ring-white/20 hover:bg-white/5">{confirmPark.i + 1 < confirmPark.cands.length ? "No, next" : "No"}</button>
+                  </div>
+                  <div className="mt-2 flex justify-between text-xs">
+                    <button onClick={() => setConfirmPark((cf) => ({ ...cf, picking: true }))} className="text-sky-300 hover:underline">Pick it on the map</button>
+                    <button onClick={confirmSkip} className="text-neutral-400 hover:underline">{confirmPark.fallback ? "Skip, just save the lot" : "Skip"}</button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
         {carOpen && parked && osm && (
           <div style={useSheet ? { bottom: `calc(${PEEK} + 12px)` } : undefined} className={`absolute ${useSheet ? "inset-x-3" : "bottom-10 left-3 w-80"} z-10 rounded-xl bg-black/80 p-3 text-sm text-white ring-1 ring-white/10 backdrop-blur`}>
             <button onClick={() => setCarOpen(false)} aria-label="Close" className="absolute right-2 top-2 text-neutral-400 hover:text-white"><X className="h-4 w-4" /></button>
@@ -1863,7 +1969,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 ? <img src={parked.photo} alt="Where you parked" className="h-14 w-14 shrink-0 rounded-lg object-cover ring-1 ring-white/10" />
                 : <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500"><Car className="h-5 w-5" /></span>}
               <div className="min-w-0">
-                <p className="font-semibold">Your car · {parked.lotName || "saved spot"}</p>
+                <p className="font-semibold">Your car · {parked.lotName || "saved spot"}{parked.spaceLabel ? `, space ${parked.spaceLabel}` : ""}</p>
                 <p className="text-xs text-neutral-300">Parked {parkedAgo(parked.at)}{parked.place ? ` · ${parked.place}` : ""}</p>
                 {parked.note && <p className="mt-0.5 text-xs text-neutral-200">“{parked.note}”</p>}
               </div>
@@ -1934,7 +2040,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings}
-          trip={insideTrip} onBack={() => { setInsideId(null); setInsideTrip(null); setAtEntrance(false); setTrip((x) => (x?.locked ? { ...x, locked: null, fly: false } : x)); }} />}
+          trip={insideTrip} onBack={() => { const done = insideTrip && insideFeed ? { feedId: insideFeed.id, spaceId: insideTrip.targetId } : null; if (done && !parked) askWhichSpace({ at: reallyNear ? meAt : null, guided: done }); setInsideId(null); setInsideTrip(null); setAtEntrance(false); setTrip((x) => (x?.locked ? { ...x, locked: null, fly: false } : x)); }} />}
         <p style={useSheet ? { bottom: `calc(${PEEK} + 6px)` } : undefined} className="absolute bottom-2 right-3 max-w-[90%] rounded bg-black/40 px-1.5 text-right text-[10px] sm:text-[11px] text-neutral-300 lg:bg-transparent lg:px-0 lg:text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
           <span className="ml-2 text-neutral-500" title="App version">v {(() => { const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"; return useSheet ? v.split(" ")[0] : v; })()}</span>
