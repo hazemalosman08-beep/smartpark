@@ -36,7 +36,7 @@ export const THEMES = {
 const BUILDING_HEIGHT = 9; // m: three storeys; the picture gives no heights
 const CURB_HEIGHT = 0.15; // m
 const CAR = { length: 4.6, width: 1.85 };
-const MAX_CARS = 400;
+const MAX_CARS = 1500;
 const LABEL = 0.036; // label height, share of the screen height
 const TOP_FOV = 24; // 2D view lens (degrees): close to a flat map
 
@@ -698,8 +698,10 @@ export class LotScene {
 
   birdView() {
     const b = this.lotBox();
-    const c = new THREE.Vector3((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2);
-    const span = Math.max(b.maxX - b.minX, (b.maxZ - b.minZ) * Math.max(1, this.camera.aspect * 0.8));
+    // Aim a little nearer than the middle: from this slant the near edge
+    // (often the entrance) would otherwise fall off the bottom of the screen.
+    const c = new THREE.Vector3((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2 + (b.maxZ - b.minZ) * 0.12);
+    const span = Math.max(b.maxX - b.minX, (b.maxZ - b.minZ) * Math.max(1.1, this.camera.aspect * 0.85));
     const d = Math.max(30, span * 0.95);
     return { pos: new THREE.Vector3(c.x, d * 0.78, c.z + d * 0.62), look: c };
   }

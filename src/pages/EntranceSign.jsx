@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createWorld, DEFAULT_PARAMS } from "@/lib/hybrid/sim/world";
 import { createSignHold, signGroups, signLines } from "@/lib/hybrid/sign";
+import { appStatuses, simLotToApp } from "@/lib/hybrid/sim/appLot";
+
+const Guide3D = lazy(() => import("@/components/SmartPark/Guide3D"));
 
 // Entrance sign (screen / kiosk or LED board). Built to be read in about a
 // second while rolling past: at most 4 lines, one arrow and one number each.
 // ?demo=1 (default): fed by the simulator (3 PTZ cameras on the lot's light
 // poles + entrance/exit cameras), clearly marked SIMULATED.
-// ?style=screen|led|map (map: the lot drawn in 3D as the driver faces it, open areas lit)  ?n=250  ?speed=5 (simulated seconds per real second)  ?scenario=peak
+// ?style=screen|led|map|app (map: the lot drawn in 3D as the driver faces it, open areas lit;
+//   app: the app's own 3D lot view, same look drivers see on their phones, without a personal route)  ?n=250  ?speed=5 (simulated seconds per real second)  ?scenario=peak
 
 const q = () => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
 
@@ -179,9 +183,50 @@ function MapSign({ lines, world, groups, into, demo }) {
   );
 }
 
+// The app's own 3D lot (what drivers see on their phones), for everyone at the
+// entrance: no personal route, the area counts beside it, and a pointer to the
+// app for turn-by-turn directions to one space.
+function AppSign({ lines, world, demo }) {
+  const appLot = useMemo(() => simLotToApp(world.lot), [world]);
+  const ids = useMemo(() => world.lot.spaces.map((x) => x.id), [world]);
+  const statuses = useMemo(() => appStatuses(world.engine, ids, world.now), [world, ids, lines]);
+  const col = (r) => (r.full ? "text-red-400" : r.forYou <= 5 ? "text-amber-300" : "text-emerald-300");
+  return (
+    <div className="fixed inset-0 bg-[#0a0f14] text-white flex flex-col lg:flex-row" style={{ fontFamily: "Inter, system-ui, sans-serif" }}>
+      <div className="relative flex-1 min-h-0">
+        <Suspense fallback={<div className="flex h-full items-center justify-center text-white/50">Loading map…</div>}>
+          <Guide3D lot={appLot} features={null} scene={null} rect={null} statuses={statuses} tracks={[]} guidance={null} theme="dark" mode="bird" />
+        </Suspense>
+      </div>
+      <aside className="lg:w-[34vw] shrink-0 flex flex-col gap-[1.6vh] p-[3vh] bg-[#070b12] border-t lg:border-t-0 lg:border-l border-white/10">
+        <div className="flex items-baseline justify-between">
+          <div className="text-[4.2vh] font-extrabold tracking-wide">FREE SPACES</div>
+          <div className={`text-[5vh] font-black tabular-nums ${lines.full ? "text-red-400" : "text-emerald-300"}`}>{lines.full ? "FULL" : lines.total}</div>
+        </div>
+        {lines.rows.map((r) => (
+          <div key={r.id} className="flex items-center rounded-[1.4vh] bg-white/[0.04] px-[1.6vh] py-[1.2vh]">
+            <div className="w-[7vh] text-[6vh] leading-none font-black text-center" aria-hidden>{r.arrow}</div>
+            <div className="flex-1 text-[3.4vh] font-bold leading-tight">{r.label}</div>
+            <div className={`text-[6vh] font-black leading-none tabular-nums ${col(r)}`}>{r.full ? "FULL" : r.forYou}</div>
+          </div>
+        ))}
+        <div className="mt-auto rounded-[1.4vh] bg-emerald-500/15 ring-1 ring-emerald-400/30 px-[1.8vh] py-[1.4vh] text-[2.4vh] leading-snug">
+          <span className="font-bold text-emerald-200">Directions to a free space:</span> open the SmartPark app
+        </div>
+        <div className="flex gap-[1.6vh] text-[1.7vh] text-white/60">
+          <span><span className="inline-block w-[1.4vh] h-[1.4vh] rounded-sm bg-emerald-500/70 align-middle mr-[0.6vh]" />free</span>
+          <span><span className="inline-block w-[1.4vh] h-[1.4vh] rounded-sm bg-red-500/80 align-middle mr-[0.6vh]" />taken</span>
+          <span><span className="inline-block w-[1.4vh] h-[1.4vh] rounded-sm bg-slate-500 align-middle mr-[0.6vh]" />not checked yet</span>
+        </div>
+        {demo && <div className="text-[1.6vh] text-white/40">SIMULATED DATA (demo) · {hhmm(lines.clock)}</div>}
+      </aside>
+    </div>
+  );
+}
+
 export default function EntranceSign() {
   const p = q();
-  const style = ["led", "map"].includes(p.get("style")) ? p.get("style") : "screen";
+  const style = ["led", "map", "app"].includes(p.get("style")) ? p.get("style") : "screen";
   const n = Math.max(40, Math.min(1000, Number(p.get("n")) || 250));
   const speed = Math.max(1, Math.min(60, Number(p.get("speed")) || 5));
   const scenario = p.get("scenario") || "peak";
@@ -190,6 +235,7 @@ export default function EntranceSign() {
   // keep a kiosk screen awake where the browser allows it
   useEffect(() => { navigator.wakeLock?.request("screen").then((l) => { wake.current = l; }).catch(() => {}); return () => wake.current?.release?.(); }, []);
   if (!lines) return <div className="min-h-screen bg-black" />;
+  if (style === "app") return <AppSign lines={lines} world={world} demo />;
   if (style === "map") return <MapSign lines={lines} world={world} groups={groups} into={into} demo />;
   return style === "led" ? <LedSign lines={lines} demo /> : <ScreenSign lines={lines} demo />;
 }
