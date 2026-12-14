@@ -121,7 +121,7 @@ export default function HybridSimPage() {
 }
 
 function HybridSim() {
-  const [cfg, setCfg] = useState({ n: 250, config: "H", scenario: "steady", arrivalsPerMin: 3, weather: "clear", adoption: 0.25, ptzCount: 6, ptzHeight: 20, panSpeed: 100, res: "4k", fixedHeight: 20, policy: "mixed", seed: 1 });
+  const [cfg, setCfg] = useState({ n: 250, config: "E", scenario: "steady", arrivalsPerMin: 3, weather: "clear", adoption: 0.25, ptzCount: 3, ptzHeight: 10, lightOnly: true, panSpeed: 100, res: "4k", fixedHeight: 20, policy: "mixed", seed: 1 });
   const [speed, setSpeed] = useState(2); // sim seconds per frame
   const [running, setRunning] = useState(true);
   const [layer, setLayer] = useState("state"); // state | priority | truth
@@ -136,7 +136,7 @@ function HybridSim() {
     const w = createWorld({
       n: cfg.n, config: cfg.config, scenario: cfg.scenario, weather: cfg.weather, adoption: cfg.adoption, seed: cfg.seed,
       arrivalsPerMin: cfg.arrivalsPerMin, parkLeg: true, durationSec: cfg.scenario === "steady" ? 7200 : 3 * 3600,
-      ptz: { count: cfg.ptzCount || null, height: cfg.ptzHeight, panSpeed: cfg.panSpeed, res: cfg.res, policy: cfg.policy },
+      ptz: { count: cfg.ptzCount || null, height: cfg.ptzHeight, ...(cfg.lightOnly ? { mounts: ["light"] } : {}), panSpeed: cfg.panSpeed, res: cfg.res, policy: cfg.policy },
       fixed: { height: cfg.fixedHeight, res: cfg.res },
     });
     return w;
@@ -290,7 +290,8 @@ function HybridSim() {
             <Field label="Resolution"><select className={sel} value={cfg.res} onChange={(e) => set("res", e.target.value)}><option value="4k">4K</option><option value="8k">8K</option></select></Field>
             {CONFIGS[cfg.config].ptz && <>
               <Field label={`PTZ cameras ${cfg.ptzCount || `auto (${world.cams.ptz.length})`}`}><input type="range" min={0} max={20} value={cfg.ptzCount} onChange={(e) => set("ptzCount", Number(e.target.value))} /></Field>
-              <Field label={`PTZ height ${cfg.ptzHeight} m (new poles)`}><input type="range" min={8} max={40} value={cfg.ptzHeight} onChange={(e) => set("ptzHeight", Number(e.target.value))} /></Field>
+              <Field label={`PTZ height ${cfg.ptzHeight} m (new poles${cfg.lightOnly ? ", unused" : ""})`}><input type="range" min={8} max={40} value={cfg.ptzHeight} onChange={(e) => set("ptzHeight", Number(e.target.value))} /></Field>
+              <Field label="Mount on existing light poles only (10 m, no new poles)"><input type="checkbox" checked={cfg.lightOnly} onChange={(e) => set("lightOnly", e.target.checked)} /></Field>
               <Field label={`Pan speed ${cfg.panSpeed}°/s`}><input type="range" min={20} max={300} step={10} value={cfg.panSpeed} onChange={(e) => set("panSpeed", Number(e.target.value))} /></Field>
             </>}
             {CONFIGS[cfg.config].fixed && <Field label={`Fixed camera height ${cfg.fixedHeight} m`}><input type="range" min={6} max={40} value={cfg.fixedHeight} onChange={(e) => set("fixedHeight", Number(e.target.value))} /></Field>}
