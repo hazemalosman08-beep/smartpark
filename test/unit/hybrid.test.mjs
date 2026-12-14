@@ -1,73 +1,185 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spacesFromMasks, minAreaRect } from "../../src/lib/vision/spaceMasks.js";
-import { mergeSpaces } from "../../src/lib/vision/hybrid.js";
-import { makeStallRow } from "../../src/lib/vision/lot.js";
+import { colorBin, fingerprintFromPixels, similarity } from "../../src/lib/hybrid/appearance.js";
+import { createTagRegistry } from "../../src/lib/hybrid/tags.js";
+import { createOccupancyEngine } from "../../src/lib/hybrid/occupancyEngine.js";
+import { carPixels, createPtzScheduler, moveTime, planViews } from "../../src/lib/hybrid/ptzScheduler.js";
+import { classify, createParkDetector, spaceLikelihoods } from "../../src/lib/hybrid/phoneParking.js";
+import { chooseSpace, createTrip } from "../../src/lib/hybrid/navigator.js";
 
-// A synthetic model output: a double row of 2 x 5 spaces (20 x 40 px), each
-// separated by a 2 px boundary, with one space shaded as if a car hid it.
-function masks() {
-  const W = 160, H = 120, interior = new Float32Array(W * H), boundary = new Float32Array(W * H);
-  for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) {
-    const k = y * W + x;
-    const inRows = x >= 20 && x < 120 && y >= 20 && y < 100;
-    if (!inRows) { boundary[k] = 0.05; continue; }
-    const edge = (x - 20) % 20 < 2 || y === 59 || y === 60;
-    if (edge) { boundary[k] = 0.9; interior[k] = 0.05; } else { interior[k] = x >= 62 && x < 80 && y < 59 ? 0.7 : 0.95; boundary[k] = 0.03; }
-  }
-  return { interior, boundary, W, H };
-}
+const seeded = (seed = 1) => { let s = seed; return () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296); };
+const fp = (bin, size = [4.7, 1.85, 1.45]) => { const c = new Array(16).fill(0); c[bin] = 1; return { color: c, size, shape: null }; };
+const row = (n, y = 0, zone = "A") => Array.from({ length: n }, (_, i) => ({ id: `${zone}${i + 1}`, x: i * 2.7, y, zone }));
 
-test("model masks become one oriented space each, with a confidence", () => {
-  const spaces = spacesFromMasks(masks());
-  assert.equal(spaces.length, 10, "two rows of five");
-  for (const s of spaces) {
-    assert.equal(s.poly.length, 4);
-    const w = Math.hypot(s.poly[1].x - s.poly[0].x, s.poly[1].y - s.poly[0].y);
-    const d = Math.hypot(s.poly[3].x - s.poly[0].x, s.poly[3].y - s.poly[0].y);
-    assert.ok(w < d, "first edge is the short (front) side");
-    assert.ok(s.confidence > 0.5 && s.confidence <= 1);
-  }
-  const hidden = spaces.find((s) => s.poly.every((p) => p.x >= 59 && p.x <= 82 && p.y < 61));
-  const clear = spaces.find((s) => s.poly.every((p) => p.x >= 19 && p.x <= 42 && p.y < 61));
-  assert.ok(hidden.confidence < clear.confidence, "less sure where the model was less sure");
+test("appearance: colour bins and fingerprints from pixels", () => {
+  assert.equal(colorBin(250, 250, 250), 15); // white
+  assert.equal(colorBin(10, 10, 10), 12); // black
+  assert.equal(colorBin(200, 20, 20), 0); // red
+  const img = { width: 10, height: 10, data: new Uint8ClampedArray(400).fill(0) };
+  for (let i = 0; i < 100; i += 1) { img.data[i * 4] = 200; img.data[i * 4 + 1] = 20; img.data[i * 4 + 2] = 20; img.data[i * 4 + 3] = 255; }
+  const f = fingerprintFromPixels(img, { x: 0, y: 0, w: 10, h: 10 }, { step: 1 });
+  assert.ok(f.color[0] > 0.99);
+  assert.ok(similarity(fp(15), fp(15)) > 0.99);
+  assert.ok(similarity(fp(15), fp(12)) < 0.01);
+  assert.ok(similarity(fp(15), fp(15, [5.6, 2.05, 1.95])) < similarity(fp(15), fp(15, [4.8, 1.9, 1.5])));
 });
 
-test("minAreaRect fits a rotated rectangle", () => {
-  const pts = [];
-  for (let u = 0; u < 30; u += 1) for (let v = 0; v < 10; v += 1) {
-    const a = 0.5;
-    pts.push([Math.round(50 + u * Math.cos(a) - v * Math.sin(a)), Math.round(50 + u * Math.sin(a) + v * Math.cos(a))]);
-  }
-  const r = minAreaRect(pts);
-  assert.ok(Math.abs(Math.max(r.w, r.h) - 30) < 3 && Math.abs(Math.min(r.w, r.h) - 10) < 3, `${r.w} x ${r.h}`);
+test("tags: a sure exit deletes the tag; a lookalike exit is not guessed", () => {
+  const reg = createTagRegistry({ rand: seeded(3) });
+  const red = reg.enter({ at: 0, fingerprint: fp(0) });
+  const w1 = reg.enter({ at: 5, fingerprint: fp(15) });
+  reg.enter({ at: 6, fingerprint: fp(15) }); // identical-looking white car
+  assert.match(red.id, /^T-[A-Z0-9]{5}$/);
+  const out = reg.exit({ at: 100, fingerprint: fp(0) });
+  assert.equal(out.sure, true);
+  assert.equal(out.tag.id, red.id);
+  assert.equal(out.tag.fingerprint, null);
+  assert.equal(reg.get(red.id), null);
+  const amb = reg.exit({ at: 120, fingerprint: fp(15) });
+  assert.equal(amb.sure, false); // two white cars: no release on a coin toss
+  assert.equal(amb.candidates.length, 2);
+  assert.ok(reg.get(w1.id));
+  assert.equal(reg.unmatchedExits().length, 1);
 });
 
-test("merge: confirmed spaces gain confidence, missed spaces are added as a row", () => {
-  const geo = makeStallRow([{ x: 10, y: 50 }, { x: 50, y: 50 }, { x: 50, y: 30 }, { x: 10, y: 30 }], 4, "A")
-    .map((s) => ({ ...s, auto: true, confidence: 0.6, sources: ["lines"] }));
-  const fromModel = [
-    ...geo.slice(0, 2).map((s) => ({ poly: s.poly.map((p) => ({ x: p.x + 0.3, y: p.y })), confidence: 0.8 })),
-    // A row the rules missed (60..80 %), and a weak, doubtful blob.
-    ...[0, 1].map((k) => ({ poly: [{ x: 60 + k * 10, y: 50 }, { x: 70 + k * 10, y: 50 }, { x: 70 + k * 10, y: 30 }, { x: 60 + k * 10, y: 30 }], confidence: 0.75 })),
-    { poly: [{ x: 85, y: 80 }, { x: 90, y: 80 }, { x: 90, y: 70 }, { x: 85, y: 70 }], confidence: 0.3 },
-  ];
-  const r = mergeSpaces(geo, fromModel);
-  assert.equal(r.confirmed, 2);
-  assert.equal(r.added, 2, "the weak blob is not added");
-  assert.ok(r.stalls[0].confidence > 0.6 && r.stalls[0].sources.includes("model"));
-  assert.ok(r.stalls[3].confidence < 0.6, "not seen by the model: a little less sure");
-  const added = r.stalls.filter((s) => s.sources?.[0] === "model");
-  assert.equal(new Set(added.map((s) => s.row)).size, 1, "added side by side as one row");
-  assert.notEqual(added[0].row, "A");
+test("tags: PTZ links a parked car to its tag and notices a space change", () => {
+  const reg = createTagRegistry({ rand: seeded(4) });
+  const blue = reg.enter({ at: 0, fingerprint: fp(8) });
+  reg.enter({ at: 1, fingerprint: fp(0) });
+  const a = reg.observeParked({ at: 60, spaceId: "A1", fingerprint: fp(8) });
+  assert.equal(a.tag.id, blue.id);
+  assert.equal(reg.get(blue.id).confirmedSpace, "A1");
+  const b = reg.observeParked({ at: 600, spaceId: "B7", fingerprint: fp(8) });
+  assert.equal(b.tag.id, blue.id);
+  assert.equal(b.moved, "A1");
 });
 
-test("model masks: a row merged through gaps in its lines is split back into spaces", () => {
-  const { interior, boundary, W, H } = masks();
-  // Gaps in the lines of the bottom row (x 40, 60, 80, 100; y 61..99).
-  for (const gx of [40, 60, 80, 100]) for (let y = 72; y < 86; y += 1) for (let x = gx - 1; x < gx + 3; x += 1) { interior[y * W + x] = 0.9; boundary[y * W + x] = 0.05; }
-  const plain = spacesFromMasks({ interior, boundary, W, H }, { split: false });
-  const split = spacesFromMasks({ interior, boundary, W, H });
-  assert.equal(plain.length, 6, "without splitting the bottom row is one blob");
-  assert.equal(split.length, 10, "split back into five spaces");
+test("engine: a never-seen space is never available; a camera look verifies it", () => {
+  const e = createOccupancyEngine({ spaces: row(4), prior: 0.1 });
+  assert.equal(e.stateOf("A1", 0), "unknown"); // p=0.1 but nobody has looked
+  e.observe({ spaceId: "A1", occupied: false, at: 10, source: "ptz" });
+  e.observe({ spaceId: "A1", occupied: false, at: 11, source: "ptz" });
+  assert.equal(e.stateOf("A1", 12), "verified-available");
+  // fades: verified -> likely -> unknown
+  assert.equal(e.stateOf("A1", 400), "likely-available");
+  assert.equal(e.stateOf("A1", 5000), "unknown");
+});
+
+test("engine: decay goes toward the lot's fill, conflicts ask for a look", () => {
+  const e = createOccupancyEngine({ spaces: row(10), prior: 0.5, meanStaySec: 3600 });
+  for (let i = 0; i < 30; i += 1) e.gateEntry({ at: i * 10 }); // busy: cars arriving
+  e.observe({ spaceId: "A1", occupied: false, at: 300, source: "ptz" });
+  const p1 = e.pNow("A1", 301), p2 = e.pNow("A1", 2000);
+  assert.ok(p2 > p1, "a free space seen long ago is more likely taken by now");
+  e.observe({ spaceId: "A2", occupied: true, at: 300, source: "ptz" });
+  e.observe({ spaceId: "A2", occupied: true, at: 301, source: "ptz" });
+  e.observe({ spaceId: "A2", occupied: false, at: 320, source: "driver" });
+  assert.ok(e.events().some((x) => x.type === "conflict" && x.spaceId === "A2"));
+  assert.ok(e.verifyRequests().has("A2"));
+});
+
+test("engine: a sure exit match frees the car's space (likely, not verified)", () => {
+  const tags = createTagRegistry({ rand: seeded(5) });
+  const e = createOccupancyEngine({ spaces: row(3), prior: 0.5, tags });
+  const t = e.gateEntry({ at: 0, fingerprint: fp(4) });
+  e.cameraReading({ spaceId: "A2", occupied: true, at: 100, fingerprint: fp(4) });
+  e.cameraReading({ spaceId: "A2", occupied: true, at: 101, fingerprint: fp(4) });
+  assert.equal(tags.get(t.id).confirmedSpace, "A2");
+  e.gateExit({ at: 500, fingerprint: fp(4) });
+  assert.equal(tags.get(t.id), null);
+  assert.ok(e.pNow("A2", 500) < 0.5);
+  assert.notEqual(e.stateOf("A2", 500), "verified-available");
+  assert.ok(e.verifyRequests().has("A2"));
+});
+
+test("engine: count reconciliation asks for looks when gates and map disagree", () => {
+  const e = createOccupancyEngine({ spaces: row(40), prior: 0.5 });
+  for (const s of row(40)) e.observe({ spaceId: s.id, occupied: false, at: 0, source: "ptz" });
+  e.setInside(0);
+  for (let i = 0; i < 25; i += 1) e.gateEntry({ at: 10 + i });
+  const r = e.reconcile(40);
+  assert.equal(r.acted, true);
+  assert.ok(e.verifyRequests().size > 0);
+  assert.ok(e.events().some((x) => x.type === "reconcile"));
+});
+
+test("ptz: views at higher zoom for far spaces; move time adds settle and processing", () => {
+  const cam = { id: "c1", x: 0, y: 0, h: 20 };
+  const near = carPixels({ ...cam, res: { w: 3840 }, hfov1: 60 }, 20, 1);
+  const far = carPixels({ ...cam, res: { w: 3840 }, hfov1: 60 }, 200, 1);
+  assert.ok(near > far * 5);
+  const spaces = [...row(30, 30, "A"), ...row(30, 250, "B")];
+  const views = planViews(cam, spaces);
+  const zoomOf = (id) => Math.min(...views.filter((v) => v.spaces.some((s) => s.id === id)).map((v) => v.zoom));
+  assert.ok(zoomOf("B10") > zoomOf("A10"));
+  const t = moveTime(cam, { pan: 0, tilt: 30, zoom: 1 }, { pan: 90, tilt: 30, zoom: 1 });
+  assert.ok(t.total > t.travel + 1);
+});
+
+test("ptz: a driver's space is looked at first; two cameras split the work", () => {
+  const spaces = [...row(20, 30, "A"), ...row(20, 60, "B")];
+  const e = createOccupancyEngine({ spaces, prior: 0.5 });
+  for (const s of spaces) e.observe({ spaceId: s.id, occupied: true, at: 0, source: "ptz" });
+  e.request(["B15"], "driver1", 500);
+  const sch = createPtzScheduler({ cameras: [{ id: "c1", x: -10, y: 45, h: 20 }, { id: "c2", x: 60, y: 45, h: 20 }], spaces, engine: e });
+  const plans = sch.tick(100);
+  assert.equal(plans.length, 2);
+  assert.ok(plans.some((p) => p.view.spaces.some((s) => s.id === "B15")));
+  const ids = plans.map((p) => new Set(p.view.spaces.map((s) => s.id)));
+  const overlap = [...ids[0]].filter((x) => ids[1].has(x)).length;
+  assert.ok(overlap < Math.min(ids[0].size, ids[1].size), "the second camera looks elsewhere");
+});
+
+test("ptz: a space ignored too long climbs to the top", () => {
+  const spaces = [...row(10, 30, "A"), ...row(10, 30, "Z").map((s) => ({ ...s, x: s.x + 150 }))];
+  const e = createOccupancyEngine({ spaces, prior: 0.5 });
+  for (const s of spaces) e.observe({ spaceId: s.id, occupied: true, at: s.zone === "Z" ? 0 : 3000, source: "ptz" });
+  e.request(["A3"], "d", 4000);
+  const sch = createPtzScheduler({ cameras: [{ id: "c1", x: 75, y: 10, h: 20 }], spaces, engine: e });
+  const p = sch.tick(3000)[0];
+  assert.ok(p.view.spaces.some((s) => s.id.startsWith("Z")), "50 min old Z spaces beat a requested A space");
+});
+
+test("phone: drive -> walk gives a parked event; walking back and driving away gives left", () => {
+  const ev = [];
+  const d = createParkDetector({ onEvent: (x) => ev.push(x) });
+  let t = 0;
+  for (let i = 0; i < 20; i += 1) d.push({ t: t++, x: i * 5, y: 0, acc: 5, speed: 5, heading: 0 });
+  for (let i = 0; i < 10; i += 1) d.push({ t: t++, x: 100, y: 0, acc: 5, speed: 0 });
+  for (let i = 0; i < 40; i += 1) d.push({ t: t++, x: 100, y: i * 1.3, acc: 5, speed: 1.3, motion: 1.5 });
+  assert.equal(ev[0]?.type, "parked");
+  assert.ok(Math.abs(ev[0].at.x - 100) < 1);
+  for (let i = 0; i < 20; i += 1) d.push({ t: t++, x: 100 + i * 6, y: 0, acc: 5, speed: 6, bt: true });
+  assert.equal(ev[1]?.type, "left");
+  assert.equal(classify({ speed: 0.2 }), "still");
+});
+
+test("phone: GPS spreads over spaces, and taken spaces are unlikely", () => {
+  const spaces = row(10).map((s) => ({ ...s, angle: Math.PI / 2 }));
+  const L = spaceLikelihoods(spaces, { at: { x: 8.1, y: 0 }, acc: 5, heading: 90 }, (id) => (id === "A4" ? 0.99 : 0.1));
+  assert.ok(L.length > 3, "never a single space from GPS alone");
+  assert.ok(L[0].prob < 0.5);
+  assert.notEqual(L[0].spaceId, "A4");
+});
+
+test("navigator: verified space chosen and held; others skip it; zone guidance when nothing is confirmed", () => {
+  const spaces = row(10);
+  const e = createOccupancyEngine({ spaces, prior: 0.5 });
+  for (const s of spaces) e.observe({ spaceId: s.id, occupied: s.id !== "A5" && s.id !== "A9", at: 0, source: "ptz" });
+  for (const s of spaces) e.observe({ spaceId: s.id, occupied: s.id !== "A5" && s.id !== "A9", at: 1, source: "ptz" });
+  const opts = { from: { x: 0, y: 0 }, destination: { x: 0, y: 5 } };
+  const trip = createTrip(e, spaces, { ...opts, by: "u1" });
+  const r = trip.start(2);
+  assert.equal(r.kind, "space");
+  assert.equal(r.space.id, "A5");
+  const other = chooseSpace(e, spaces, { ...opts, now: 3, by: "u2" });
+  assert.equal(other.space.id, "A9");
+  // somebody else parks in A5: reroute
+  e.observe({ spaceId: "A5", occupied: true, at: 5, source: "ptz" });
+  const s2 = trip.step(6);
+  assert.equal(s2.rerouted, true);
+  assert.equal(s2.space.id, "A9");
+  // nothing seen for a long time: no single space is promised
+  const z = chooseSpace(e, spaces, { ...opts, now: 20000, by: "u3" });
+  assert.notEqual(z.kind, "space");
 });

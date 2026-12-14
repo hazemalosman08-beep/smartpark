@@ -1,0 +1,55 @@
+{
+ "note": "The 5-camera, 20 m baseline found by tools/sim/mcm-poles.mjs (4K) on the mosque lot.",
+ "cameras": [
+  {
+   "id": "F1",
+   "x": 162.6,
+   "y": 119.5,
+   "h": 20,
+   "aim": -90.8,
+   "hfov1": 120,
+   "mount": "new-edge",
+   "newPole": true
+  },
+  {
+   "id": "F2",
+   "x": 138.6,
+   "y": 70.3,
+   "h": 20,
+   "aim": 91,
+   "hfov1": 120,
+   "mount": "new-edge",
+   "newPole": true
+  },
+  {
+   "id": "F3",
+   "x": 36.99,
+   "y": 70.3,
+   "h": 20,
+   "aim": 92.4,
+   "hfov1": 120,
+   "mount": "new-edge",
+   "newPole": true
+  },
+  {
+   "id": "F4",
+   "x": 84.99,
+   "y": 70.3,
+   "h": 20,
+   "aim": 92.4,
+   "hfov1": 120,
+   "mount": "new-edge",
+   "newPole": true
+  },
+  {
+   "id": "F5",
+   "x": 186.6,
+   "y": 70.3,
+   "h": 20,
+   "aim": 91,
+   "hfov1": 105,
+   "mount": "new-edge",
+   "newPole": true
+  }
+ ]
+}
