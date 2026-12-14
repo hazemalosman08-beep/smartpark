@@ -86,3 +86,23 @@ test("an edit link lets the staff's other device edit the same lot", async () =>
   assert.equal(acceptEditLink("?editlot=bad"), null);
   delete globalThis.localStorage;
 });
+
+test("camera lots: only the saving device posts readings; every phone reads the latest", async () => {
+  const s = memStore();
+  const post = (body) => handle(new Request(U, { method: "POST", body: JSON.stringify(body) }), s);
+  const reading = (at, c = "o") => ({ at, spaces: [["s1", c]] });
+  assert.equal((await post({ id: "feed-abc123", token: TOK, reading: reading(1) })).status, 404); // lot not saved yet
+  await put(s, { lot: lot({ cameraLot: true }), token: TOK });
+  const saved = (await (await get(s, "Mosque@42.1,-83.0")).json()).lots[0];
+  assert.deepEqual([saved.cameraLot, saved.handBuilt], [true, false]);
+  assert.equal((await post({ id: "feed-abc123", token: OTHER, reading: reading(2) })).status, 403);
+  assert.equal((await post({ id: "feed-abc123", token: TOK, reading: { at: 3, spaces: [["s1", "x"]] } })).status, 400);
+  assert.equal((await post({ id: "feed-abc123", token: TOK, reading: reading(4, "f") })).status, 200);
+  const r = await (await handle(new Request(`${U}?readings=feed-abc123,feed-none1`), s)).json();
+  assert.deepEqual(Object.keys(r.readings), ["feed-abc123"]);
+  assert.deepEqual([r.readings["feed-abc123"].at, r.readings["feed-abc123"].spaces], [4, [["s1", "f"]]]);
+  assert.ok(r.readings["feed-abc123"].receivedAt <= r.now);
+  // a hand-built lot stays hand-built
+  await put(s, { lot: lot({ id: "feed-hand01" }), token: TOK });
+  assert.equal((await (await get(s, "Mosque@42.1,-83.0")).json()).lots.find((l) => l.id === "feed-hand01").handBuilt, true);
+});

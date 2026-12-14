@@ -21,7 +21,7 @@ import { loadPhoto, savePhoto } from "@/lib/photoStore";
 import { CameraLinkDialog, ComplexBar } from "@/components/SmartPark/SitePanel";
 import FeedMatch from "@/components/SmartPark/FeedMatch";
 import LotBuilder from "@/components/SmartPark/LotBuilder";
-import { acceptEditLink, publishLot, unpublishLot } from "@/lib/sharedLots";
+import { acceptEditLink, publishLot, publishReading, unpublishLot } from "@/lib/sharedLots";
 import { feedPictures, loadFeeds, mapToAerial, newFeed, placeKey, readingFrom, saveFeeds } from "@/lib/campusFeeds";
 import { autoPlaceHand, fitsPlace, handMetresPerUnit, placementToAuto } from "@/lib/feedPlacement";
 
@@ -323,7 +323,7 @@ export default function Home() {
   const placeFeed = useCallback((feed, placement) => {
     // A lot built into the app, lined up here: this device's copy (saved for everyone too).
     setFeeds((prev) => (prev.some((f) => f.id === feed.id) ? prev.map((f) => (f.id === feed.id ? { ...f, placement } : f)) : [...prev, { ...feed, builtIn: undefined, demo: undefined, statuses: undefined, reading: null, placement }]));
-    if (feed.handBuilt) { // lined up: save it for everyone once the buttons stop
+    if (feed.handBuilt || feed.cameraLot) { // lined up: save it for everyone once the buttons stop
       clearTimeout(shareTimer.current);
       shareTimer.current = setTimeout(() => shareLot({ ...feed, placement }), 1200);
     }
@@ -332,29 +332,37 @@ export default function Home() {
   const updateFeed = useCallback((feed, patch) => {
     const next = { ...feed, builtIn: undefined, demo: undefined, statuses: undefined, reading: null, ...patch, updatedAt: new Date().toISOString() };
     setFeeds((prev) => (prev.some((f) => f.id === feed.id) ? prev.map((f) => (f.id === feed.id ? { ...f, ...patch, updatedAt: next.updatedAt } : f)) : [...prev, next]));
-    if (feed.handBuilt) { clearTimeout(shareTimer.current); shareTimer.current = setTimeout(() => shareLot(next), 1200); }
+    if (feed.handBuilt || feed.cameraLot) { clearTimeout(shareTimer.current); shareTimer.current = setTimeout(() => shareLot(next), 1200); }
   }, [setFeeds, shareLot]);
   const removeFeed = useCallback((feed) => {
     if (!window.confirm(`Remove the live feed from ${feed.lotName || "this lot"}?`)) return;
     setFeeds((prev) => prev.filter((x) => x.id !== feed.id));
-    if (feed.handBuilt) unpublishLot(feed).catch(() => {});
+    if (feed.handBuilt || feed.cameraLot) unpublishLot(feed).catch(() => {});
     feedPictures.remove(feed.id);
     feedPictures.remove(`${feed.id}:camera`);
     setActiveFeedId((id) => (id === feed.id ? null : id));
   }, [setFeeds]);
   // While this camera runs as a feed, its readings go to that lot (every 2 s).
   const lastFeedWrite = useRef(0);
+  const sharedPlan = useRef({ key: "", at: 0 });
   useEffect(() => {
     if (!activeFeedId || feedSetup || !live.statuses?.size || !(live.streaming || live.still)) return;
     const now = Date.now();
     if (now - lastFeedWrite.current < 2000) return;
     lastFeedWrite.current = now;
-    setFeeds((prev) => prev.map((f) => {
-      if (f.id !== activeFeedId) return f;
-      // With a satellite picture, the camera's readings land on its spaces.
-      if (f.camera) return { ...f, camera: { ...f.camera, calibration }, reading: readingFrom(f.calibration, mapToAerial(f.calibration, calibration, f.camera.link, live.statuses), now) };
-      return { ...f, calibration, reading: readingFrom(calibration, live.statuses, now) };
-    }));
+    const cur = feedsRef.current.find((f) => f.id === activeFeedId);
+    if (!cur || cur.handBuilt) return;
+    // With a satellite picture, the camera's readings land on its spaces.
+    const next = cur.camera
+      ? { ...cur, cameraLot: true, camera: { ...cur.camera, calibration }, reading: readingFrom(cur.calibration, mapToAerial(cur.calibration, calibration, cur.camera.link, live.statuses), now) }
+      : { ...cur, cameraLot: true, calibration, reading: readingFrom(calibration, live.statuses, now) };
+    setFeeds((prev) => prev.map((f) => (f.id === activeFeedId ? next : f)));
+    // Every driver's phone gets it too: the lot's plan (again when its spaces change) and each reading.
+    const planKey = `${next.id}:${next.calibration.stalls.map((st) => st.id).join(",")}:${JSON.stringify(next.placement || {})}`;
+    if (sharedPlan.current.key !== planKey && now - sharedPlan.current.at > 10000) {
+      sharedPlan.current = { key: planKey, at: now, pending: true };
+      publishLot(next).then(() => { sharedPlan.current.pending = false; publishReading(next); }).catch(() => { sharedPlan.current = { key: "", at: now }; });
+    } else if (sharedPlan.current.key === planKey && !sharedPlan.current.pending) publishReading(next);
   }, [live, activeFeedId, feedSetup, calibration, setFeeds]);
 
   const onLiveUpdate = useCallback((raw) => {

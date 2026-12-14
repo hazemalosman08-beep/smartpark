@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
-import { canEdit, editLink, fetchSharedLots } from "@/lib/sharedLots";
+import { canEdit, editLink, fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
 import { builtInsFor } from "@/lib/builtInLots";
 import { estimatedFeeds } from "@/lib/estimatedLots";
-import { demoFeed, feedOccupancy, feedPictures, feedStatuses, placeKey, readingFrom, stepDemoFeed } from "@/lib/campusFeeds";
+import { demoFeed, feedOccupancy, feedPictures, feedStatuses, placeKey, readingFrom, readingFromSpaces, stepDemoFeed } from "@/lib/campusFeeds";
 import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
@@ -561,14 +561,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setInterval(load, 120000);
     return () => { dead = true; clearInterval(id); };
   }, [key, mapLotIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Camera lots' latest readings from the server (posted by the staff camera every 2 s): every driver sees them.
+  const [remoteReadings, setRemoteReadings] = useState({});
   const allFeeds = useMemo(() => {
-    const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))];
+    const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))]
+      .map((f) => { const r = remoteReadings[f.id]; return r && (!f.reading || r.at > f.reading.at) ? { ...f, reading: readingFromSpaces(r.spaces, r.at) } : f; });
     // A lot made from a staff photo (no camera): its spaces start unknown; drivers' check-ins fill them in.
     const real = [...saved, ...builtInsFor(saved)].map((f) => ((isPhotoLot(f) || (f.handBuilt && !f.camera)) && !f.reading?.spaces?.length ? { ...f, reading: readingFrom(f.calibration, new Map(), 0) } : f)); // built into the app (the mosque's) unless one is saved for the same lots
     // Every other surface lot on the map: spaces laid out automatically (an estimate; check-ins only, no made-up cars).
     const covered = new Set(real.flatMap((f) => [f.lotId, ...(f.lotIds || [])].map(String)));
     return [...real, ...estimatedFeeds(osm, covered, key)];
-  }, [feeds, shared, osm, key]);
+  }, [feeds, shared, osm, key, remoteReadings]);
   // Lots built by hand with no camera: made-up cars (DEMO) only while "Preview with cameras" is on;
   // otherwise their spaces are unknown until drivers check in. A few cars change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
@@ -660,6 +663,24 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setInterval(() => { if (document.visibilityState === "visible") refreshCheckins(); }, 30000);
     return () => clearInterval(id);
   }, [Boolean(osm), staff, feedIdsKey, refreshCheckins]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Camera lots' readings, every 3 s while the map is open and the page is visible.
+  const cameraIdsKey = allFeeds.filter((f) => f.cameraLot && ofPlace(f)).map((f) => f.id).sort().join(",");
+  useEffect(() => {
+    if (!osm || !cameraIdsKey) return undefined;
+    let gone = false;
+    const get = async () => {
+      if (document.visibilityState !== "visible") return;
+      const r = await fetchReadings(cameraIdsKey.split(","));
+      if (!gone && r?.readings) setRemoteReadings((prev) => {
+        const next = { ...prev };
+        for (const [id, v] of Object.entries(r.readings)) if (!prev[id] || prev[id].at !== v.at) next[id] = v;
+        return next;
+      });
+    };
+    get();
+    const id = setInterval(get, 3000);
+    return () => { gone = true; clearInterval(id); };
+  }, [Boolean(osm), cameraIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live lots on the campus map, space by space (the camera's lot map placed
   // in the lot's outline; staff can turn, flip, move and resize it).
   const plans = useRef(new Map());

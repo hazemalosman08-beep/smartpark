@@ -45,7 +45,8 @@ export function acceptEditLink(search = typeof location !== "undefined" ? locati
 /** The fields the server keeps (no readings: those come from cameras). */
 export function shareable(feed) {
   const { id, place, placeName, lotId, lotIds, lotName, calibration, placement, auto, aerial, geo, createdAt, updatedAt } = feed;
-  return { id, place, placeName, lotId, lotIds, lotName, calibration, placement, auto, handBuilt: true, aerial, geo, createdAt, updatedAt };
+  const cameraLot = Boolean(feed.cameraLot);
+  return { id, place, placeName, lotId, lotIds, lotName, calibration, placement, auto, handBuilt: !cameraLot, cameraLot, aerial, geo, createdAt, updatedAt };
 }
 
 /** Lots saved for a place, or for any of its map lots (lotIds), so a place searched a little differently still finds them. */
@@ -76,4 +77,28 @@ export async function unpublishLot(feed, fetchImpl = fetch) {
   if (!token) return false;
   const r = await fetchImpl(`${API}?place=${encodeURIComponent(feed.place)}&id=${encodeURIComponent(feed.id)}`, { method: "DELETE", headers: { "x-lot-token": token } });
   return r.ok;
+}
+
+/**
+ * A camera lot's latest reading, for every driver's phone. Only the device
+ * that saved the lot can post it. Resolves to the server's receive time, or null.
+ */
+export async function publishReading(feed, fetchImpl = fetch) {
+  const token = tokenFor(feed.id, false);
+  if (!token || !feed.reading?.spaces) return null;
+  try {
+    const r = await fetchImpl(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: feed.id, token, reading: { at: feed.reading.at, spaces: feed.reading.spaces } }) });
+    return r.ok ? (await r.json()).receivedAt : null;
+  } catch { return null; }
+}
+
+/** Latest readings of these camera lots: { id: { at, receivedAt, spaces } } and the server's clock, or null (no server). */
+export async function fetchReadings(ids, fetchImpl = fetch) {
+  const list = [...new Set(ids.filter(Boolean))];
+  if (!list.length) return { readings: {}, now: Date.now() };
+  try {
+    const r = await fetchImpl(`${API}?readings=${encodeURIComponent(list.join(","))}`, { cache: "no-store" });
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return null;
+    return await r.json();
+  } catch { return null; }
 }

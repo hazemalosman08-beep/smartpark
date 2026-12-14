@@ -8,6 +8,14 @@
 //          place searched a little differently still finds it)
 //   PUT    /.netlify/functions/lots   { lot, token }         -> { ok, lot }
 //   DELETE /.netlify/functions/lots?place=..&id=..  (header x-lot-token)
+//   POST   /.netlify/functions/lots   { id, token, reading: { at, spaces: [[spaceId, "o"|"f"|"u"]...] } }
+//                                                           -> { ok, receivedAt }
+//   GET    /.netlify/functions/lots?readings=<lot plan ids> -> { readings: { id: { at, receivedAt, spaces } }, now }
+//
+// Readings: a camera lot's latest reading, so every driver's phone gets what
+// the staff camera sees (every few seconds), not only the device running it.
+// Only the device that saved the lot may post its readings; only the latest
+// one is kept.
 //
 // Anyone can read. A lot can only be changed or removed with the secret token
 // of the device that first saved it (stored here only as a SHA-256 hash).
@@ -17,7 +25,9 @@ const MAX_BYTES = 400_000; // one lot plan (thousands of spaces fit)
 const MAX_LOTS_PER_PLACE = 300;
 const ID = /^feed-[a-z0-9-]{4,40}$/;
 const TOKEN = /^[A-Za-z0-9_-]{24,100}$/;
-const FIELDS = ["id", "place", "placeName", "lotId", "lotName", "calibration", "placement", "handBuilt", "aerial", "geo", "auto", "lotIds", "updatedAt", "createdAt"];
+const FIELDS = ["id", "place", "placeName", "lotId", "lotName", "calibration", "placement", "handBuilt", "cameraLot", "aerial", "geo", "auto", "lotIds", "updatedAt", "createdAt"];
+const MAX_READINGS = 60;
+const STATUS = new Set(["o", "f", "u"]);
 const MAX_LOT_IDS = 150;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -53,7 +63,9 @@ export function cleanLot(raw) {
     if (typeof a !== "object" || !["lat", "lon", "angle", "mpu", "pcx", "pcy"].every((k) => Number.isFinite(a[k]))) return [null, "bad auto"];
     lot.auto = { lat: a.lat, lon: a.lon, angle: a.angle, flip: Boolean(a.flip), mpu: a.mpu, pcx: a.pcx, pcy: a.pcy };
   }
-  lot.handBuilt = true;
+  // A lot a staff camera reads (its spaces' status comes from the camera); otherwise built by hand.
+  lot.cameraLot = Boolean(lot.cameraLot);
+  lot.handBuilt = !lot.cameraLot;
   if (JSON.stringify(lot).length > MAX_BYTES) return [null, "lot too big"];
   return [lot, null];
 }
@@ -61,6 +73,29 @@ export function cleanLot(raw) {
 export async function handle(req, store) {
   const url = new URL(req.url);
   try {
+    if (req.method === "GET" && url.searchParams.has("readings")) {
+      const ids = [...new Set((url.searchParams.get("readings") || "").split(",").filter((x) => ID.test(x)))].slice(0, MAX_READINGS);
+      const out = {};
+      for (const [i, r] of (await Promise.all(ids.map((id) => store.get(`r/${id}`, { type: "json" })))).entries()) if (r) out[ids[i]] = r;
+      return json({ readings: out, now: Date.now() });
+    }
+    if (req.method === "POST") {
+      const text = await req.text();
+      if (text.length > 120_000) return json({ error: "too big" }, 413);
+      let body;
+      try { body = JSON.parse(text); } catch { return json({ error: "bad json" }, 400); }
+      const { id, token, reading } = body || {};
+      if (!ID.test(String(id || "")) || !TOKEN.test(String(token || ""))) return json({ error: "bad request" }, 400);
+      const spaces = reading?.spaces;
+      if (!Number.isFinite(reading?.at) || !Array.isArray(spaces) || spaces.length > 3000
+        || spaces.some((x) => !Array.isArray(x) || typeof x[0] !== "string" || x[0].length > 60 || !STATUS.has(x[1]))) return json({ error: "bad reading" }, 400);
+      const owner = await store.get(`o/${id}`, { type: "json" });
+      if (!owner) return json({ error: "save the lot first" }, 404);
+      if (owner.tokenHash !== (await sha256(token))) return json({ error: "this lot was saved by another device" }, 403);
+      const receivedAt = Date.now();
+      await store.setJSON(`r/${id}`, { at: reading.at, receivedAt, spaces });
+      return json({ ok: true, receivedAt });
+    }
     if (req.method === "GET") {
       const place = url.searchParams.get("place");
       const lotIds = (url.searchParams.get("lots") || "").split(",").filter(Boolean).slice(0, MAX_LOT_IDS);
@@ -116,6 +151,7 @@ export async function handle(req, store) {
       if ((owner?.tokenHash || old?.tokenHash) !== (await sha256(token))) return json({ error: "this lot was saved by another device" }, 403);
       if (key) await store.delete(key);
       await store.delete(`o/${id}`);
+      await store.delete(`r/${id}`);
       for (const l of idsOf(old?.lot)) await store.delete(`${await lotDir(l)}/${id}`);
       return json({ ok: true });
     }

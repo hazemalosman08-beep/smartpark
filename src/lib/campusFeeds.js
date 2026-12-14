@@ -51,6 +51,14 @@ export function readingFrom(calibration, statuses, at = Date.now()) {
   return { at, total: stalls.length, occupied, unknown, free: stalls.length - occupied - unknown, spaces };
 }
 
+/** A reading rebuilt from its per-space statuses ([[id, "o"|"f"|"u"]...]), as fetched from the server. */
+export function readingFromSpaces(spaces, at) {
+  let occupied = 0, free = 0;
+  for (const [, c] of spaces || []) { if (c === "o") occupied += 1; else if (c === "f") free += 1; }
+  const total = (spaces || []).length;
+  return { at, total, occupied, free, unknown: total - occupied - free, spaces: spaces || [] };
+}
+
 /**
  * Feeds of one place -> occupancy per lot (as the Campus map shows it):
  * Map lotId -> { free, total, live: true, at, stale }.
