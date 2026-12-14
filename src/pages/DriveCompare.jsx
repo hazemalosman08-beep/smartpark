@@ -325,7 +325,8 @@ function Pane({ kind, scene, trip, e, view, snap, signProps }) {
   const remaining = pose ? trip.prof.s[trip.prof.s.length - 1] - pose.s : 0;
   const driver = ego ? { vehicle_id: "you", ground: ego, heading, remaining, look } : null;
   const plan = trip?.plan;
-  const event = plan ? (inLot < 0 ? { text: kind.key === "sign" ? "Coming in: reading the screen at the entrance" : "Coming in" } : [...plan.events].reverse().find((x) => x.at <= inLot + 0.01)) : null;
+  const event = plan ? (inLot < 0 ? { text: kind.key === "sign" ? "Coming in: reading the screen at the entrance" : "Coming in" } : // event.at is metres along the path; smoothed corners shorten the path, so "Parked" shows once stopped
+    [...plan.events].reverse().find((x) => (/^Parked/.test(x.text) ? done : x.at <= inLot + 0.01))) : null;
   const seconds = trip ? Math.min(trip.seconds, Math.max(0, e)) : 0;
   const turn = trip && kind.key === "app" ? nextTurn(trip.corners, pose.s) : null;
 
@@ -437,7 +438,17 @@ export default function DriveCompare() {
               {KINDS.map((k) => (
                 <div key={k.key} className="rounded-lg bg-black/40 p-2">
                   <div className={`text-xs font-semibold ${k.tone}`}>{k.title.replace("With the ", "")}</div>
-                  <div className="text-2xl font-black tabular-nums">{scene.trips[k.key] ? mmss(Math.min(scene.trips[k.key].seconds, Math.max(0, e))) : "–"}</div>
+                  {scene.trips[k.key] && e >= scene.trips[k.key].seconds ? (
+                    <>
+                      <div className="text-2xl font-black tabular-nums">{mmss(scene.trips[k.key].seconds)}</div>
+                      <div className="text-[11px] font-semibold text-emerald-300">✓ parked</div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-2xl font-black tabular-nums text-white/45">{scene.trips[k.key] ? mmss(Math.max(0, e)) : "–"}</div>
+                      <div className="text-[11px] text-white/55">still looking…</div>
+                    </>
+                  )}
                 </div>
               ))}
             </div>
