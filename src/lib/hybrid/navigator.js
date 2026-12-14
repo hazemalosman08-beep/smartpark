@@ -10,7 +10,7 @@
 
 export const DEFAULTS = {
   minArriveFree: 0.98,
-  walkWeight: 1.5, // one second of walking costs like 1.5 s of driving
+  walkWeight: 5, // one second of walking costs like 5 s of driving: closest to the door that passes the free-on-arrival bar
   driveSpeed: 4, // m/s inside a lot (with turns)
   walkSpeed: 1.3,
   verifyIfOlderSec: 90, // ask a PTZ look if the best candidate's last look is older
