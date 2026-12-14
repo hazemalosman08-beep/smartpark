@@ -1,0 +1,59 @@
+import React from "react";
+import { Link } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
+
+// What SmartPark keeps, where, and for how long. Written from what the code
+// does (netlify/functions/*.mjs, src/lib/*.js); keep it in step when that changes.
+// DRAFT: not yet reviewed by a lawyer.
+const SECTIONS = [
+  ["Your account", [
+    "Your username, name, country, state and whether you have a parking permit are saved on this device only. There is no password and nothing is sent to us.",
+  ]],
+  ["Your location", [
+    "Used on your phone to show places and lots near you, the lot you are in, and the way to your space. It is not sent to SmartPark's server.",
+    "To find places near you, a rounded point (about 1–10 m) is sent to Photon (photon.komoot.io), a map search run on OpenStreetMap data. Map data for the area on screen comes from OpenStreetMap (api.openstreetmap.org and Overpass servers).",
+    "You can say no to location: search for a place by name instead.",
+  ]],
+  ["Where you parked", [
+    "Saved on this device. When you confirm a space, the lot, the space and the time are shared so other drivers see it taken (a \"check-in\").",
+    "A check-in carries no name, account or location. Your phone makes a random code; the server keeps only a short scrambled form of it, so one phone holds one space at a time.",
+    "A check-in ends when you tap \"I've left\", or by itself after 12 hours.",
+    "Each check-in also adds one to its lot's count for that hour, kept 28 days, so staff can see busy times. Only counts are kept, nothing about who.",
+    "To stop people faking check-ins, the server counts check-ins per phone and per network address for one hour. The address is kept only in scrambled form and the count is removed after the next hour.",
+  ]],
+  ["Lot staff", [
+    "Lot plans (the spaces, entrances and where the lot is on the map) are shared with every driver.",
+    "Aerial pictures and camera pictures stay on the device that added them. Only the spaces found in them, and whether each is free or taken, are used.",
+    "When a phone is used as a lot camera, its video goes straight to the staff computer (peer to peer). A public connection service (PeerJS) and address helpers (Google and Cloudflare STUN) see the two devices' network addresses to connect them, never the video.",
+  ]],
+  ["Directions", [
+    "Directions open in the maps app you choose (for example Apple Maps, Google Maps or Waze). That app receives the destination; its own privacy policy applies.",
+  ]],
+  ["Hosting", [
+    "The app and its server run on Netlify, which keeps standard request logs (such as network addresses) under its own policy.",
+  ]],
+  ["Deleting your data", [
+    "Sign out on the Account page and clear this site's data in your browser to remove everything on your device. Check-ins end by themselves within 12 hours; hourly counts are deleted after 28 days.",
+  ]],
+];
+
+export default function Privacy() {
+  return (
+    <div className="min-h-screen bg-neutral-950 text-neutral-200">
+      <div className="mx-auto max-w-2xl px-4 py-6">
+        <Link to="/" className="mb-4 inline-flex items-center gap-1.5 text-sm text-brand-300 hover:underline"><ArrowLeft className="h-4 w-4" /> Back</Link>
+        <h1 className="text-2xl font-bold text-white">Privacy</h1>
+        <p className="mt-1 text-xs text-amber-200/80">Draft, not yet reviewed by a lawyer.</p>
+        <p className="mt-3 text-sm text-neutral-400">What SmartPark keeps, where, and for how long.</p>
+        {SECTIONS.map(([title, items]) => (
+          <section key={title} className="mt-6">
+            <h2 className="text-base font-semibold text-white">{title}</h2>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-neutral-300">
+              {items.map((t) => <li key={t}>{t}</li>)}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}

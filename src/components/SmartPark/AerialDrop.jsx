@@ -65,7 +65,11 @@ export const IMAGE_SOURCES = [
 ];
 export const RIGHTS_VERSION = 2;
 
-export default function AerialDrop({ onReady }) {
+/**
+ * initial: { blob, calibration } of a lot already saved from a photo: opens it
+ * with its spaces to fix them (no new search, no crop; its agreement stands).
+ */
+export default function AerialDrop({ onReady, initial = null }) {
   const inputRef = useRef(null);
   const [source, setSource] = useState("");
   const [agreed, setAgreed] = useState(false);
@@ -93,6 +97,13 @@ export default function AerialDrop({ onReady }) {
   // No online imagery: satellite tiles from map providers are not licensed
   // for finding spaces in a commercial product. Staff add their own picture.
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  useEffect(() => {
+    if (!initial?.blob) return;
+    setSource(initial.calibration?.imageRights?.source || "own"); setAgreed(true);
+    fileRef.current = initial.blob;
+    setUrl(URL.createObjectURL(initial.blob));
+    setFound({ calibration: initial.calibration });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)), y: Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100)) };
@@ -278,7 +289,7 @@ export default function AerialDrop({ onReady }) {
         )}
         <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { take(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
-      {url && (
+      {url && !initial && (
         <div className="flex flex-wrap items-center gap-2">
           {cropping ? (
             <>
@@ -313,6 +324,7 @@ export default function AerialDrop({ onReady }) {
         {busy ? <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Finding the parked cars and the spaces… (the first time takes longer: the car finder loads)</span>
           : error ? <span className="text-rose-200">{error}</span>
           : found && note ? <><b>{found.calibration.stalls.length}</b> spaces. {note}</>
+          : found && initial ? <><b>{found.calibration.stalls.length}</b> spaces. Fix any mistakes with the tools above, then press <b>Save</b>.</>
           : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, fix any mistakes below, then press <b>Next</b>.</>
           : null}
       </p>

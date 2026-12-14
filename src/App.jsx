@@ -7,6 +7,7 @@ import Home from './pages/Home';
 import FindMyCar from './pages/FindMyCar';
 import PhoneCamera from './pages/PhoneCamera';
 import Account from './pages/Account';
+import Privacy from './pages/Privacy';
 
 function App() {
   return (
@@ -18,6 +19,7 @@ function App() {
           <Route path="/find" element={<FindMyCar />} />
           <Route path="/phone-camera" element={<PhoneCamera />} />
           <Route path="/account" element={<Account />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Router>

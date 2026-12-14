@@ -79,10 +79,12 @@ const addressOf = (req) => (req.headers.get("x-nf-client-connection-ip") || req.
 
 /** Counts one more use for this hour; false if the limit is already reached. */
 async function underLimit(store, kind, id, limit, now) {
-  const key = `r/${kind}/${(await sha256(`${kind}:${id}`)).slice(0, 24)}/${Math.floor(now / 3600_000)}`;
+  const dir = `r/${kind}/${(await sha256(`${kind}:${id}`)).slice(0, 24)}/`, hour = Math.floor(now / 3600_000);
+  const key = `${dir}${hour}`;
   const cur = await store.get(key, { type: "json" });
   const n = cur?.n || 0;
   if (n >= limit) return false;
+  if (!cur) await store.delete(`${dir}${hour - 1}`); // last hour's count is not needed any more
   await store.setJSON(key, { n: n + 1 });
   return true;
 }

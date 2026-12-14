@@ -131,3 +131,10 @@ test("history: each check-in counts in its lot's hour; old hours are dropped", a
   assert.deepEqual(await hist((12 + 28 * 24) * H), { "feed-mosque": { 12: 1 } , "feed-x": {} });
   assert.equal([...s.m.keys()].some((k) => k.startsWith("h/") && k.endsWith("/10")), false); // removed
 });
+
+test("limits: last hour's counters are removed", async () => {
+  const s = memStore();
+  await park(s, A, "feed-mosque", "F1", 1000);
+  await park(s, A, "feed-mosque", "F2", 3600_000 + 1000);
+  assert.equal([...s.m.keys()].filter((k) => k.startsWith("r/dev/")).length, 1);
+});

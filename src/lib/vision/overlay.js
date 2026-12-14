@@ -98,6 +98,20 @@ export function drawOverlay(ctx, { width, height, calibration, statuses, tracks 
     label(ctx, String(b.name || "BUILDING").toUpperCase(), x, y - 16, "#fbbf24", font * 0.8, "#000");
   });
 
+  // The gate line (cars crossing it are counted) with an arrow into the lot.
+  const gl = calibration?.gateLine;
+  if (gl?.a && gl?.b) {
+    const [ax, ay] = P(gl.a), [bx, by] = P(gl.b);
+    ctx.strokeStyle = "#facc15"; ctx.lineWidth = 3; ctx.setLineDash([8, 5]);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash([]);
+    const mx = (ax + bx) / 2, my = (ay + by) / 2, len = Math.hypot(bx - ax, by - ay) || 1;
+    // Normal pointing to the lot's side (sideOf's sign in picture %; same orientation on screen).
+    const nx = (-(by - ay) / len) * -gl.inSide, ny = ((bx - ax) / len) * -gl.inSide;
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath(); ctx.moveTo(mx + nx * 22, my + ny * 22); ctx.lineTo(mx + nx * 8 - ny * 7, my + ny * 8 + nx * 7); ctx.lineTo(mx + nx * 8 + ny * 7, my + ny * 8 - nx * 7); ctx.closePath(); ctx.fill();
+    label(ctx, "GATE · IN", mx, my - 14, "#facc15", font * 0.8, "#000");
+  }
+
   ["entrance", "exit"].forEach((kind) => {
     const p = calibration?.[kind];
     if (!p) return;

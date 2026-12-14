@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Eraser, FileVideo, Grid3x3, Loader2, MapPin, Pause, Play, Route, ScanSearch,
   Smartphone, Sparkles, Square, SquareDashed, Trash2, Video, VideoOff, LogOut as ExitIcon,
-  Building2, Building, Accessibility, Wand2, FileDown,
+  Building2, Building, Accessibility, Wand2, FileDown, ArrowLeftRight,
 } from "lucide-react";
 import RemoteCameraDialog from "@/components/SmartPark/RemoteCameraDialog";
 import { makePairCode, receivePhoneCamera } from "@/lib/phoneLink";
 import { DEFAULT_MODEL, detectVehiclesLocal, onDetectorStatus, preloadDetector, setDetectorModel, MODELS } from "@/lib/vision/vehicleDetector";
 import { createTracker } from "@/lib/vision/tracker";
+import { createGateCounter, insideNow, makeGateLine } from "@/lib/vision/gateCounter";
 import {
   assignVehiclesToStalls, createOccupancy, dedupeStalls, occupancyCounts, groundPoint, guessView, makeStallRow, nextRowLetter, stallIoU,
 } from "@/lib/vision/lot";
@@ -33,6 +34,7 @@ const TOOLS = {
   spaceType: { label: "Space type", icon: Accessibility, points: 0, color: "#60a5fa", hint: ["Click a space to switch it: normal → accessible → reserved → normal"] },
   exit: { label: "Exit", icon: ExitIcon, points: 1, color: "#f472b6", hint: ["Click where cars leave the lot"] },
   ground: { label: "Lot corners", icon: SquareDashed, points: 4, color: "#38bdf8", hint: ["Click the far-left corner of the paved lot", "Far-right corner", "Near-right corner", "Near-left corner"] },
+  gate: { label: "Count at the gate", icon: ArrowLeftRight, points: 3, color: "#facc15", hint: ["Click one side of the entrance road", "Click the other side: a line across the road that every car crosses", "Click inside the lot (the side cars drive in to)"] },
   erase: { label: "Remove", icon: Eraser, points: 0, color: "#f87171", hint: ["Click a space, lane, building or building outline to remove it"] },
 };
 
@@ -75,6 +77,9 @@ export default function LiveCamera({
   const [perf, setPerf] = useState({ fps: 0, ms: 0, tiled: false });
   // ready: false until the first detection on the current picture finishes.
   const [counts, setCounts] = useState({ vehicles: 0, free: 0, occupied: 0, ready: false });
+  // Gate counting: cars crossing the line staff drew across the entrance.
+  const gateRef = useRef({ key: "", counter: null });
+  const [gate, setGate] = useState({ in: 0, out: 0, start: 0 });
   const [tiling, setTiling] = useState("auto"); // auto | on | off
   const [tool, setTool] = useState(null);
   const [moreTools, setMoreTools] = useState(false);
@@ -172,6 +177,7 @@ export default function LiveCamera({
     colorsRef.current = new Map();
     liveRef.current = { tracks: [], pending: [], statuses: new Map(), lastBoxes: [] };
     setCounts({ vehicles: 0, free: 0, occupied: 0, ready: false });
+    gateRef.current.counter?.reset(); setGate((g) => ({ ...g, in: 0, out: 0 }));
     onUpdateRef.current?.({ tracks: [], statuses: new Map(), events: [], streaming: false });
   }, []);
 
@@ -422,6 +428,13 @@ export default function LiveCamera({
     });
     if (pc) statuses = readWithLedger(pc, cal, tracks, present, statuses, el, isStill, now);
     liveRef.current = { tracks, pending: trackerRef.current.pending(), statuses, lastBoxes: result.boxes };
+    // Cars crossing the gate line (a new line starts a new count).
+    const gl = cal.gateLine || null, gk = gl ? JSON.stringify(gl) : "";
+    if (gateRef.current.key !== gk) { gateRef.current = { key: gk, counter: gl ? createGateCounter(gl) : null }; setGate((g) => ({ ...g, in: 0, out: 0 })); }
+    if (gateRef.current.counter && !isStill) {
+      const gc = gateRef.current.counter.update(tracks, now);
+      if (gc.events.length) setGate((g) => ({ ...g, in: gc.in, out: gc.out }));
+    }
     const c = occupancyCounts(cal.stalls, statuses);
     setCounts({ vehicles: tracks.filter((t) => t.state !== "lost").length, occupied: c.taken, free: c.open, ready: true });
     if (el) {
@@ -583,7 +596,7 @@ export default function LiveCamera({
           tracks: liveRef.current.tracks,
           pending: liveRef.current.pending,
           lotToCamera: lotRef.current?.toCamera,
-          draft: t && t.points ? { points: draft, cursor: cursorRef.current, color: t.color, closed: t.points === 4, preview, labels: tool === "ground" ? ["1", "2", "3", "4"] : tool === "row" || tool === "stall" ? ["FL", "FR", "BR", "BL"] : null } : null,
+          draft: t && t.points ? { points: draft, cursor: cursorRef.current, color: t.color, closed: t.points === 4, preview, labels: tool === "ground" ? ["1", "2", "3", "4"] : tool === "gate" ? ["A", "B", "LOT"] : tool === "row" || tool === "stall" ? ["FL", "FR", "BR", "BL"] : null } : null,
         });
       }
       raf = requestAnimationFrame(draw);
@@ -622,6 +635,11 @@ export default function LiveCamera({
       // Hand-drawn spaces replace any found automatically in the same place.
       update({ stalls: dedupeStalls([...cal.stalls, ...stalls]) });
     } else if (tool === "entrance") update({ entrance: points[0] });
+    else if (tool === "gate") {
+      const gl = makeGateLine(points[0], points[1], points[2]);
+      if (gl) { update({ gateLine: gl }); setNotice("Gate line set: cars crossing it into the lot count IN, out of it OUT."); }
+      else setNotice("Draw a longer line across the entrance road, then click well inside the lot.");
+    }
     else if (tool === "building") {
       // The first building is the main one; more become choices for drivers.
       if (!cal.building) update({ building: points[0] });
@@ -634,7 +652,7 @@ export default function LiveCamera({
     else if (tool === "exit") update({ exit: points[0] });
     else if (tool === "ground") update({ ground: { quad: points, width: groundSize.width, length: groundSize.length } });
     setDraft([]);
-    if (tool === "entrance" || tool === "exit" || tool === "ground" || tool === "building") setTool(null);
+    if (tool === "entrance" || tool === "exit" || tool === "ground" || tool === "building" || tool === "gate") setTool(null);
   };
 
   const onPointerDown = (e) => {
@@ -669,6 +687,7 @@ export default function LiveCamera({
       const cal = calRef.current;
       const near = (q) => Math.hypot(q.x - p.x, q.y - p.y) < 2.5;
       if (cal.building && near(cal.building)) { update({ building: null }); return; }
+      if (cal.gateLine && projectOnSegment(p, cal.gateLine.a, cal.gateLine.b).distance < 1.5) { update({ gateLine: null }); return; }
       const extra = (cal.buildings || []).find(near);
       if (extra) { update({ buildings: cal.buildings.filter((b) => b !== extra) }); return; }
       const stall = [...cal.stalls].reverse().find((s) => pointInPolygon(p, s.poly));
@@ -867,6 +886,12 @@ export default function LiveCamera({
                 </div>
               </>
             )}
+            {calibration.gateLine && (
+              <div className="rounded-lg bg-yellow-400/90 px-3 py-1.5 text-black" title="Cars counted at the gate line since counting started">
+                <div className="text-lg font-bold leading-none">{gate.in}↓ {gate.out}↑</div>
+                <div className="text-[9px] uppercase tracking-wider">in / out · ≈{insideNow(gate.start, gate.in, gate.out, calibration.stalls.length || Infinity)} inside</div>
+              </div>
+            )}
             <div className="rounded-lg bg-black/75 px-3 py-1.5 text-brand-300">
               <div className="text-lg font-bold leading-none">{counts.ready ? counts.vehicles : "…"}</div>
               <div className="text-[9px] uppercase tracking-wider text-neutral-400">cars</div>
@@ -931,6 +956,13 @@ export default function LiveCamera({
             lot size
             <input type="number" min={5} value={groundSize.width} onChange={(e) => setGroundSize((s) => ({ ...s, width: Number(e.target.value) || 1 }))} className="w-14 rounded border border-neutral-700 bg-neutral-900 px-1.5 py-1 text-white" /> m wide (1→2) ×
             <input type="number" min={5} value={groundSize.length} onChange={(e) => setGroundSize((s) => ({ ...s, length: Number(e.target.value) || 1 }))} className="w-14 rounded border border-neutral-700 bg-neutral-900 px-1.5 py-1 text-white" /> m deep (2→3)
+          </span>
+        )}
+        {calibration.gateLine && (
+          <span className="flex items-center gap-1 text-[11px] text-neutral-300">
+            Gate: cars inside when counting started
+            <input type="number" min={0} value={gate.start} onChange={(e) => setGate((g) => ({ ...g, start: Math.max(0, Number(e.target.value) || 0) }))} className="w-16 rounded border border-neutral-700 bg-neutral-900 px-1.5 py-1 text-white" aria-label="Cars inside when counting started" />
+            <button onClick={() => { gateRef.current.counter?.reset(); setGate((g) => ({ ...g, in: 0, out: 0 })); }} className="rounded px-1.5 py-1 text-neutral-400 underline hover:text-white">Reset count</button>
           </span>
         )}
       </div>
