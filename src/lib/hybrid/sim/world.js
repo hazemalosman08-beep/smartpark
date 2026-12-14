@@ -51,6 +51,7 @@ export const DEFAULT_PARAMS = {
   failures: { ptzShare: 0, fixedShare: 0, at: 5400 },
   driveSpeed: 4, minArriveFree: 0.98,
   arrivalsPerMin: 5, // scenario "steady"
+  lanes: false, // true: cars follow the aisles and drive lanes on screen (display; legs keep their times)
   parkLeg: false, // true: a cruising car drives the last metres into its space (needed to follow cars; off keeps earlier runs comparable)
   // active tracking: options for vehicleTracker.js plus the sensing model (assumptions, not measurements)
   track: { occlusionPerMin: 0.6, occlusionSec: [3, 15], swapPerSec: 0.03, posNoise: 0.4, acquireRadius: 40 },
@@ -215,7 +216,7 @@ export function createWorld(input = {}) {
             const there = occ[i];
             const fp = seen === "car" && there ? observeFingerprint(there.app, rand, W, P) : null;
             const r = tracker.confirmResult(task, i, fp, now, { readable: seen != null });
-            if (now >= P.warmupSec && r?.ok) {
+            if (task.since >= P.warmupSec && r?.ok) {
               M.track.confirms += 1;
               if (there && there.tag === r.tagId) { M.track.right += 1; if (there.parkedAt != null) M.track.confirmDelay.push(now - there.parkedAt); }
               else M.track.wrong += 1;
@@ -295,11 +296,33 @@ export function createWorld(input = {}) {
     if (!zoneOrder.has(dest.id)) zoneOrder.set(dest.id, lot.zones.slice().sort((a, b) => Math.hypot(a.x - dest.x, a.y - dest.y) - Math.hypot(b.x - dest.x, b.y - dest.y)));
     return zoneOrder.get(dest.id);
   };
-  const legTo = (car, from, to, t1) => { car.leg = { from, to, t0: now, t1 }; };
+  // lanes: out to the space's aisle, along it to the nearest drive lane, along the lane, into the other aisle
+  const laneXs = Array.from({ length: (lot.sectionsAcross || 1) + 1 }, (_, c) => 4.5 + c * ((lot.perRow || 0) * 2.7 + 9));
+  const aisleY = (p) => {
+    const j = nearestIdx(p);
+    if (j < 0 || Math.abs(sp[j].x - p.x) + Math.abs(sp[j].y - p.y) > 0.6) return p.y;
+    return sp[j].y + (sp[j].side ? 1 : -1) * (5.5 / 2 + 3.5);
+  };
+  function lanePath(a, b) {
+    const ya = aisleY(a), yb = aisleY(b);
+    if (Math.abs(ya - yb) < 0.5) return [a, { x: a.x, y: ya }, { x: b.x, y: ya }, b];
+    const mid = (a.x + b.x) / 2, L = laneXs.reduce((u, v) => (Math.abs(v - mid) < Math.abs(u - mid) ? v : u));
+    return [a, { x: a.x, y: ya }, { x: L, y: ya }, { x: L, y: yb }, { x: b.x, y: yb }, b];
+  }
+  const legTo = (car, from, to, t1) => { car.leg = { from, to, t0: now, t1, path: P.lanes ? lanePath(from, to) : null }; };
   const posOf = (car) => {
     if (!car.leg) return car.pos || null;
-    const { from, to, t0, t1 } = car.leg;
+    const { from, to, t0, t1, path } = car.leg;
     const f = Math.min(1, Math.max(0, (now - t0) / Math.max(1, t1 - t0)));
+    if (path) {
+      const seg = []; let tot = 0;
+      for (let k = 1; k < path.length; k += 1) { const d = Math.abs(path[k].x - path[k - 1].x) + Math.abs(path[k].y - path[k - 1].y); seg.push(d); tot += d; }
+      let left = f * tot;
+      for (let k = 1; k < path.length; k += 1) {
+        if (left <= seg[k - 1] || k === path.length - 1) { const u = seg[k - 1] ? Math.min(1, left / seg[k - 1]) : 1; return { x: path[k - 1].x + (path[k].x - path[k - 1].x) * u, y: path[k - 1].y + (path[k].y - path[k - 1].y) * u }; }
+        left -= seg[k - 1];
+      }
+    }
     // along x first, then y
     const dx = Math.abs(to.x - from.x), dy = Math.abs(to.y - from.y), d = f * (dx + dy);
     return d <= dx ? { x: from.x + Math.sign(to.x - from.x) * d, y: from.y } : { x: to.x, y: from.y + Math.sign(to.y - from.y) * (d - dx) };
@@ -667,10 +690,10 @@ export function createWorld(input = {}) {
     const spaces = new Array(N);
     for (let i = 0; i < N; i += 1) {
       const id = sp[i].id;
-      spaces[i] = { occ: Boolean(occ[i]), state: engine.stateOf(id, now), p: engine.pNow(id, now), tag: engine.raw(id).tagId };
+      spaces[i] = { occ: Boolean(occ[i]), bin: occ[i]?.app.bin ?? null, state: engine.stateOf(id, now), p: engine.pNow(id, now), tag: engine.raw(id).tagId };
     }
     const moving = [];
-    for (const car of cars.values()) if (car.state !== "parked") { const p = posOf(car); if (p) moving.push({ id: car.id, tag: car.tag, x: p.x, y: p.y, mode: car.mode, isApp: car.isApp, target: car.target != null && car.state === "driving" ? sp[car.target] : null, leaving: car.state === "leaving" }); }
+    for (const car of cars.values()) if (car.state !== "parked") { const p = posOf(car); if (p) moving.push({ id: car.id, tag: car.tag, bin: car.app.bin, x: p.x, y: p.y, mode: car.mode, isApp: car.isApp, target: car.target != null && car.state === "driving" ? sp[car.target] : null, leaving: car.state === "leaving" }); }
     const cams = ptzCams.map((c) => ({ id: c.id, x: c.x, y: c.y, h: c.h, failed: Boolean(c.failed || scheduler?.cams.find((k) => k.id === c.id)?.failed), plan: (() => { const k = scheduler.cams.find((x) => x.id === c.id); return k?.plan && k.plan.doneAt >= now - 1 ? { pan: k.plan.view.pan, zoom: k.plan.view.zoom, hf: k.plan.view.hf, spaces: k.plan.view.spaces.map((s) => s.i), value: k.plan.value } : null; })() }));
     const weights = scheduler ? Array.from(scheduler.computeWeights(now)) : null;
     const tracks = tracker ? tracker.list().map((t) => ({ tag: t.tagId, state: t.state, cam: t.cam?.id || null, x: t.pos.x, y: t.pos.y, likely: t.state === "lost" ? tracker.predict(t, now).slice(0, 6).map((o) => o.i) : null })) : null;

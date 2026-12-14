@@ -4,6 +4,7 @@ import { ArrowLeft, Pause, Play, RotateCcw } from "lucide-react";
 import { CONFIGS, SCENARIOS, createWorld } from "@/lib/hybrid/sim/world";
 import { WEATHER } from "@/lib/hybrid/sim/sensors";
 import { costOf } from "@/lib/hybrid/sim/costs";
+import { caption, drawVideo } from "./hybridSimVideo";
 
 // The hybrid engine running live on a SIMULATED lot: the real occupancy
 // engine, PTZ scheduler, tag registry and navigator (src/lib/hybrid) fed by
@@ -67,7 +68,59 @@ const EVENT_TEXT = {
   reconcile: (e) => `Gate count reconcile: ${e.inside} inside vs ${e.expected} believed (gap ${e.gap})`,
 };
 
-export default function HybridSim() {
+// ?video=1: one 1280x720 canvas, stepped frame by frame from outside
+// (window.__video.next()) so a script can record it. Options: n, config,
+// scenario, apm (cars/min), ptz, seed, skip (seconds before recording), sub
+// (frames per simulated second), title.
+function VideoMode() {
+  const ref = useRef(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const num = (k, d) => (q.get(k) != null ? Number(q.get(k)) : d);
+    const config = q.get("config") || "H", n = num("n", 250), apm = num("apm", 5), ptz = num("ptz", 4);
+    const w = createWorld({ n, config, scenario: q.get("scenario") || "steady", arrivalsPerMin: apm, adoption: num("adoption", 0.25), seed: num("seed", 1), parkLeg: true, lanes: true, durationSec: 6 * 3600, ptz: { count: ptz || null } });
+    w.step(num("skip", 1200));
+    const K = Math.max(1, num("sub", 3));
+    const cv = ref.current;
+    cv.width = 1280; cv.height = 720;
+    const g = cv.getContext("2d");
+    const title = q.get("title") || "SmartPark: event-driven PTZ tracking";
+    const sub = `${CONFIGS[config].label} · ${n} spaces · ${apm} cars/min · ${w.cams.ptz.length} PTZ cameras`;
+    let cur = w.snapshot(), prev = null, k = 0, seenAt = cur.t;
+    const captions = [], flashes = [];
+    const draw = (f) => drawVideo(g, 1280, 720, { lot: w.lot, prev, cur, f, captions, title, sub, flashes });
+    draw(1);
+    window.__video = {
+      next() {
+        if (k === 0) {
+          prev = cur; w.step(1); cur = w.snapshot();
+          for (const e of [...cur.events, ...cur.engineEvents, ...(cur.trackLog || [])]) {
+            if (!(e.at > seenAt)) continue;
+            const c = caption(e);
+            if (!c) continue;
+            captions.unshift({ ...c, at: e.at });
+            flashes.push({ tag: c.tag, space: c.space, until: e.at + 4 });
+          }
+          captions.length = Math.min(captions.length, 12);
+          while (flashes.length > 40) flashes.shift();
+          seenAt = cur.t;
+        }
+        k = (k + 1) % K;
+        draw(k === 0 ? 1 : k / K);
+        return cur.t;
+      },
+      frame: (type = "image/jpeg", quality = 0.9) => cv.toDataURL(type, quality),
+    };
+  }, []);
+  return <canvas ref={ref} style={{ width: 1280, height: 720, display: "block", background: "#0b111b" }} />;
+}
+
+export default function HybridSimPage() {
+  const video = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("video");
+  return video ? <VideoMode /> : <HybridSim />;
+}
+
+function HybridSim() {
   const [cfg, setCfg] = useState({ n: 250, config: "H", scenario: "steady", arrivalsPerMin: 3, weather: "clear", adoption: 0.25, ptzCount: 6, ptzHeight: 20, panSpeed: 100, res: "4k", fixedHeight: 20, policy: "mixed", seed: 1 });
   const [speed, setSpeed] = useState(2); // sim seconds per frame
   const [running, setRunning] = useState(true);
