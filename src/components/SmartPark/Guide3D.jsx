@@ -14,7 +14,7 @@ const paintFor = (id) => {
  * a tracked car holds it) plus every tracked car that is not in a space,
  * gliding between tracker positions. Nothing moves unless the tracker says so.
  */
-export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], cars: carsOverride = null, guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0, insetBottom = 0 }) {
+export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], cars: carsOverride = null, props = null, guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0, insetBottom = 0 }) {
   const canvasRef = useRef(null);
   const engine = useRef(null);
   const progressRef = useRef(onProgress);
@@ -39,6 +39,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
   useEffect(() => { engine.current?.setLot({ lot, features, sceneImages, rect }); }, [lot, features, sceneImages, rect]);
   useEffect(() => { engine.current?.setStatuses(statuses); }, [statuses]);
   useEffect(() => { engine.current?.setMode(mode); }, [mode]);
+  useEffect(() => { engine.current?.setProps(props || []); }, [props]);
   useEffect(() => { if (resetKey) engine.current?.resetView(); }, [resetKey]);
 
   const driverId = guidance?.driver?.vehicle_id || null;
@@ -81,7 +82,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
     if (!driver?.ground) { engine.current?.setEgo(null); return; }
     const r = route || [];
     const heading = Number.isFinite(driver.heading) ? driver.heading : r.length > 1 ? Math.atan2(r[1].y - r[0].y, r[1].x - r[0].x) : 0;
-    engine.current?.setEgo({ x: driver.ground.x, y: driver.ground.y, heading, remaining: driver.remaining });
+    engine.current?.setEgo({ x: driver.ground.x, y: driver.ground.y, heading, remaining: driver.remaining, look: driver.look });
   }, [driver, route]);
 
   // The 2D and free views take the fingers; the others let the page scroll.

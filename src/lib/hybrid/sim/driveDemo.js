@@ -57,7 +57,8 @@ export function planArrivals(lot, snap, { signLines = null, groups = null, dest 
   const free = (s) => !snap.spaces[idx.get(s.id)].occ;
   const walk = (s) => Math.hypot(s.x - dest.x, s.y - dest.y);
   const into = (s) => [{ x: s.x, y: aisleOf(s) }, { x: s.x, y: s.y }];
-  const finish = (path, events, s) => ({ path, events, space: s, seconds: Math.round(len(path) / DRIVE_SPEED), walk: Math.round(walk(s)) });
+  // searchFrom: distance along the path where the driver starts looking around for a space (null: never)
+  const finish = (path, events, s, searchFrom = null) => ({ path, events, space: s, seconds: Math.round(len(path) / DRIVE_SPEED), walk: Math.round(walk(s)), searchFrom });
 
   // --- app: straight to the best space the engine knows is free
   const app = (() => {
@@ -83,7 +84,7 @@ export function planArrivals(lot, snap, { signLines = null, groups = null, dest 
   const cruise = (order, firstText) => {
     const path = [{ x: gate.x, y: gate.y }, entry];
     const events = [{ at: 0, text: firstText }];
-    let at = entry;
+    let at = entry, searchFrom = null;
     for (const z of order) {
       const y = zoneAisle(z);
       const xs = z.spaces.map((s) => s.x);
@@ -91,12 +92,13 @@ export function planArrivals(lot, snap, { signLines = null, groups = null, dest 
       // enter the row's aisle at the end nearer to where we are, look along it
       const near = Math.abs(at.x - a) <= Math.abs(at.x - b) ? a : b, far = near === a ? b : a;
       if (Math.abs(at.y - y) > 0.5 || at.x < Math.min(a, b) - 1 || at.x > Math.max(a, b) + 1) path.push(...laneRoute(roads, at, { x: near, y }));
+      if (searchFrom == null) searchFrom = len(path);
       const seen = z.spaces.filter((s) => free(s) && !missed.has(s.id)).sort((p, q) => walk(p) - walk(q));
       if (seen.length) {
         const s = seen[0];
         path.push(...into(s));
         events.push({ at: len(path), text: `Parked in ${label(s)}` });
-        return finish(path, events, s);
+        return finish(path, events, s, searchFrom);
       }
       path.push({ x: far, y });
       at = { x: far, y };

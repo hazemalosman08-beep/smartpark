@@ -74,7 +74,7 @@ export class LotScene {
     this.top = null;
     if (!this.embedded) this.listenTop(canvas);
     this.groups = {};
-    for (const name of ["static", "stalls", "cars", "route", "walk", "marker", "labels"]) {
+    for (const name of ["static", "stalls", "cars", "route", "walk", "marker", "labels", "props"]) {
       this.groups[name] = new THREE.Group();
       this.scene.add(this.groups[name]);
     }
@@ -351,7 +351,7 @@ export class LotScene {
     this.mode = mode;
     if (relabel && this.data.lot) { this.buildStatic(); this.buildMarker(); }
     // Straight down with a long lens: a flat map, with the 3D lot's look.
-    const fov = mode === "top" ? TOP_FOV : 45;
+    const fov = mode === "top" ? TOP_FOV : mode === "cockpit" ? 62 : 45;
     if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.controls.enabled = mode === "free";
     if (mode === "free") {
@@ -757,6 +757,48 @@ export class LotScene {
     return { pos: p.clone().addScaledVector(dir, -back).setY(up), look: p.clone().addScaledVector(dir, ahead) };
   }
 
+  // From the driver's seat: eyes 1.2 m up, looking down the road (ego.look turns the head).
+  cockpitView(ego) {
+    const h = ego.heading + (ego.look || 0);
+    const p = new THREE.Vector3(ego.x, 0, ego.z);
+    const pos = p.clone().addScaledVector(new THREE.Vector3(Math.cos(ego.heading), 0, Math.sin(ego.heading)), 0.3).setY(1.2);
+    return { pos, look: pos.clone().addScaledVector(new THREE.Vector3(Math.cos(h), 0, Math.sin(h)), 25).setY(0.8) };
+  }
+
+  /**
+   * Signs standing in the lot: [{ x, y, facing: { x, y } (the way the face points, lot units), canvas, width, height, lift }].
+   * Call again with the same canvases after drawing on them to show the new picture.
+   */
+  setProps(props = []) {
+    const key = props.map((p) => `${p.x},${p.y},${p.width},${p.height}`).join(";");
+    if (key === this.propsKey && this.propTextures?.length === props.length) { this.propTextures.forEach((t) => { t.needsUpdate = true; }); return; }
+    this.propsKey = key;
+    this.clear("props");
+    this.propTextures = [];
+    const poleMat = new THREE.MeshPhongMaterial({ color: 0x4b5563 });
+    for (const p of props) {
+      const w = p.width || 4, h = p.height || 2.4, lift = p.lift ?? 1.6;
+      const g = new THREE.Group();
+      const tex = new THREE.CanvasTexture(p.canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      this.propTextures.push(tex);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+      face.position.set(0, lift + h / 2, 0.06);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, h + 0.25, 0.1), new THREE.MeshPhongMaterial({ color: 0x111827 }));
+      box.position.set(0, lift + h / 2, 0);
+      g.add(box, face);
+      for (const sx of [-w * 0.35, w * 0.35]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, lift + 0.1, 10), poleMat);
+        pole.position.set(sx, (lift + 0.1) / 2, -0.1);
+        g.add(pole);
+      }
+      g.position.set(p.x * this.m, 0, p.y * this.m);
+      g.rotation.y = Math.atan2(p.facing.x, p.facing.y);
+      this.groups.props.add(g);
+    }
+  }
+
   // ------------------------------------------------------------ per frame
   frame(dt) {
     const time = this.clock.elapsedTime;
@@ -796,7 +838,7 @@ export class LotScene {
     let remaining = Infinity;
     const lotLen = route?.length > 1 ? route.reduce((s, p, i) => (i ? s + Math.hypot(p.x - route[i - 1].x, p.y - route[i - 1].y) : 0), 0) : 0;
     if (ego) {
-      egoPose = { x: ego.x * this.m, z: ego.y * this.m, heading: ego.heading ?? 0 };
+      egoPose = { x: ego.x * this.m, z: ego.y * this.m, heading: ego.heading ?? 0, look: ego.look || 0 };
       remaining = (Number.isFinite(ego.remaining) ? ego.remaining : lotLen) * this.m;
       this.ghostCar.group.visible = false;
     } else if (route?.length > 1 && !live) {
@@ -846,9 +888,9 @@ export class LotScene {
     if (this.mode === "free") {
       this.controls.update();
     } else {
-      const want = this.mode === "top" ? this.topView() : this.mode === "driver" && egoPose ? this.driverView(egoPose, remaining) : this.birdView();
-      // The 2D view follows the fingers closely.
-      const kc = 1 - Math.exp(-dt * (this.mode === "top" ? 18 : this.mode === "driver" ? 3 : 2.2));
+      const want = this.mode === "top" ? this.topView() : this.mode === "cockpit" && egoPose ? this.cockpitView(egoPose) : this.mode === "driver" && egoPose ? this.driverView(egoPose, remaining) : this.birdView();
+      // The 2D view follows the fingers closely; the driver's own eyes move with the car.
+      const kc = 1 - Math.exp(-dt * (this.mode === "top" ? 18 : this.mode === "cockpit" ? 9 : this.mode === "driver" ? 3 : 2.2));
       this.cam.pos.lerp(want.pos, kc);
       this.cam.look.lerp(want.look, kc);
       this.camera.position.copy(this.cam.pos);
@@ -869,7 +911,7 @@ export class LotScene {
     {
       const top = this.mode === "top";
       const h = this.camera.position.y;
-      const near = top ? Math.max(0.5, h * 0.5) : 0.5, far = top ? Math.max(4000, h * 2) : 4000;
+      const near = top ? Math.max(0.5, h * 0.5) : this.mode === "cockpit" ? 0.2 : 0.5, far = top ? Math.max(4000, h * 2) : 4000;
       if (this.camera.near !== near || this.camera.far !== far) { this.camera.near = near; this.camera.far = far; this.camera.updateProjectionMatrix(); }
     }
     this.renderer.render(this.scene, this.camera);
