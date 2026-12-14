@@ -57,6 +57,16 @@ export const PLANS = {
     return out;
   },
   // PTZ scheduling: greedy priority vs the conventional tour vs both alternating ("mixed", the default).
+  // The low-cost setup: PTZ cameras only on the lot's existing 10 m light poles (no new
+  // poles), no tracking; camera count chosen automatically or 3 per 250 spaces.
+  lightpoles: () => {
+    const out = [];
+    for (const n of [100, 250, 500, 1000, 2500]) for (const config of ["C", "E", "F"]) for (const count of ["auto", "3per250"]) {
+      const ptz = { height: 10, mounts: ["light"], count: count === "auto" ? null : Math.max(1, Math.round((3 * n) / 250)) };
+      for (let s = 1; s <= (n >= 2500 ? 2 : 4); s += 1) out.push(job({ n, config, count }, { n, config, scenario: "peak", adoption: 0.25, ptz }, s));
+    }
+    return out;
+  },
   policy: () => {
     const out = [];
     for (const n of [250, 1000]) for (const config of ["C", "E"]) for (const policy of ["priority", "mixed", "periodic"]) for (let s = 1; s <= 3; s += 1) out.push(job({ n, config, policy }, { n, config, scenario: "peak", adoption: 0.25, ptz: { policy } }, s));
