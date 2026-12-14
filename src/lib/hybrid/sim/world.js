@@ -415,18 +415,20 @@ export function createWorld(input = {}) {
     const gate = lot.gates.reduce((a, g) => (Math.hypot(g.x - car.pos.x, g.y - car.pos.y) < Math.hypot(a.x - car.pos.x, a.y - car.pos.y) ? g : a));
     const t1 = now + 20 + (Math.abs(gate.x - car.pos.x) + Math.abs(gate.y - car.pos.y)) / P.driveSpeed;
     legTo(car, car.pos, gate, t1);
-    at(t1, () => {
-      car.state = "gone"; cars.delete(car.id);
-      if (car.tag) tagCar.delete(car.tag);
-      if (now >= P.warmupSec) M.reid.exits += 1;
-      if (!tags || rand() > W.gate) return;
-      const r = engine.gateExit({ at: now, fingerprint: observeFingerprint(car.app, rand, W, P) });
-      if (now >= P.warmupSec) {
-        M.reid.exitSeen += 1;
-        if (r.sure) { M.reid.sure += 1; if (r.tag.id === car.tag) M.reid.sureRight += 1; else M.reid.sureWrong += 1; }
-      }
-      note({ type: "exit", car: car.id, sure: r.sure, right: r.sure ? r.tag.id === car.tag : null });
-    });
+    at(t1, () => exitGate(car));
+  }
+  // Every car leaves through an exit gate, parked or not (a gate camera counts it).
+  function exitGate(car, { parked = true } = {}) {
+    car.state = "gone"; cars.delete(car.id);
+    if (car.tag) tagCar.delete(car.tag);
+    if (parked && now >= P.warmupSec) M.reid.exits += 1;
+    if (!tags || rand() > W.gate) return;
+    const r = engine.gateExit({ at: now, fingerprint: observeFingerprint(car.app, rand, W, P) });
+    if (parked && now >= P.warmupSec) {
+      M.reid.exitSeen += 1;
+      if (r.sure) { M.reid.sure += 1; if (r.tag.id === car.tag) M.reid.sureRight += 1; else M.reid.sureWrong += 1; }
+    }
+    note({ type: "exit", car: car.id, sure: r.sure, right: r.sure ? r.tag.id === car.tag : null });
   }
   function moveCar(car) {
     if (car.state !== "parked") return;
@@ -451,7 +453,7 @@ export function createWorld(input = {}) {
   // Driving to a guided space, or cruising zone by zone.
   function cruise(car, order, k = 0, from = car.pos || car.gate) {
     car.state = "cruising"; car.mode = car.mode || "cruise";
-    if (k >= order.length || now - car.t0 > 1800) { car.state = "gone"; cars.delete(car.id); if (now >= P.warmupSec) M.turnedAway += 1; note({ type: "turned-away", car: car.id }); return; }
+    if (k >= order.length || now - car.t0 > 1800) { if (now >= P.warmupSec) M.turnedAway += 1; note({ type: "turned-away", car: car.id }); exitGate(car, { parked: false }); return; }
     const z0 = order[k];
     // parkLeg: drive along the row's aisle (its centre is in the middle of the spaces)
     const z = P.parkLeg ? { ...z0, y: z0.y + (z0.spaces[0]?.side ? 1 : -1) * (5.5 / 2 + 3.5) } : z0;
