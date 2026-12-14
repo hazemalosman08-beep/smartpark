@@ -292,6 +292,34 @@ export function createOccupancyEngine({
     return s;
   }
 
+  // ---- active tracking (vehicleTracker.js) ----
+  /**
+   * A tracked car was followed into `spaceId` and seen parked there, and the
+   * confirming look agreed with its tag (conf: how sure the identity is).
+   * The space is marked taken and the tag tied to it; a car another tag said
+   * was here is no longer placed (it is looked for again).
+   */
+  function trackedPark({ tagId, spaceId, at, conf = 0.95, fingerprint = null }) {
+    const s = observe({ spaceId, occupied: true, at, source: "ptz", conf: 1 });
+    if (!s || !tags) return s;
+    const t = tags.get(tagId);
+    if (!t) return s;
+    const other = tags.bySpace(spaceId);
+    if (other && other.id !== tagId) tags.unlocate(other.id);
+    const from = t.confirmedSpace;
+    if (from && from !== spaceId) {
+      const old = S.get(from);
+      if (old && old.tagId === tagId) { old.tagId = null; settle(old, at); old.p = clampP(old.p * 0.3); requestVerify(from, "moved", 6, at); }
+      log({ type: "space-change", at, tag: tagId, from, to: spaceId });
+    }
+    tags.confirm(tagId, spaceId, at);
+    t.idConfidence = Math.max(t.idConfidence || 0, conf);
+    if (fingerprint && conf >= 0.95 && !t.fingerprint) t.fingerprint = fingerprint;
+    s.tagId = tagId; s.linkTriedAt = at;
+    log({ type: "tracked-park", at, tag: tagId, spaceId, conf: +conf.toFixed(3) });
+    return s;
+  }
+
   // ---- driver requests and holds ----
   /** Hold a space for one driver until `until`; false if someone else holds it now. */
   function hold(spaceId, by, until, now) {
@@ -385,6 +413,8 @@ export function createOccupancyEngine({
     raw: (id) => S.get(id),
     ids: () => [...S.keys()],
     verifyRequests: () => verify,
+    requestVerify: (id, reason, weight, now) => requestVerify(id, reason, weight, now),
+    trackedPark,
     requested: () => requested,
     clearVerify: (id) => verify.delete(id),
     events: () => events,

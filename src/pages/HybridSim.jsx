@@ -54,11 +54,21 @@ const EVENT_TEXT = {
   "exit-unmatched": (e) => `Exit with no clear match (${e.candidates} candidates): nothing released`,
   "space-change": (e) => `Tag ${e.tag} moved ${e.from} → ${e.to}`,
   "exit-resolved-later": (e) => `Earlier unmatched exit resolved: ${e.spaceId || "tag"} released`,
+  "tracked-park": (e) => `Tag ${e.tag} followed into ${e.spaceId} and confirmed (${pct(e.conf, 0)} sure); camera released`,
+  "track-lost": (e) => `Lost ${e.tag} (${e.why}): queued, likely spaces predicted`,
+  "track-reacquired": (e) => `Lost ${e.tag} found parked in ${e.space}`,
+  "track-reacquired-moving": (e) => `Lost ${e.tag} spotted driving: followed again`,
+  handoff: (e) => `${e.tag} handed from ${e.from} to ${e.to}`,
+  "track-id-recovered": (e) => `Identity swap fixed: the car in ${e.space} is ${e.tag}, not ${e.was}`,
+  "track-low-id": (e) => `${e.tag} stopped in ${e.space}, identity unsure (${pct(e.posterior, 0)}): kept in the queue`,
+  "track-gave-up": (e) => `Stopped looking for ${e.tag}; periodic checks and the exit camera take over`,
+  "track-departed": (e) => `${e.tag} left: its data deleted`,
+  "track-confirmed": () => null,
   reconcile: (e) => `Gate count reconcile: ${e.inside} inside vs ${e.expected} believed (gap ${e.gap})`,
 };
 
 export default function HybridSim() {
-  const [cfg, setCfg] = useState({ n: 250, config: "F", scenario: "peak", weather: "clear", adoption: 0.25, ptzCount: 0, ptzHeight: 20, panSpeed: 100, res: "4k", fixedHeight: 20, seed: 1 });
+  const [cfg, setCfg] = useState({ n: 250, config: "H", scenario: "steady", arrivalsPerMin: 3, weather: "clear", adoption: 0.25, ptzCount: 6, ptzHeight: 20, panSpeed: 100, res: "4k", fixedHeight: 20, policy: "mixed", seed: 1 });
   const [speed, setSpeed] = useState(2); // sim seconds per frame
   const [running, setRunning] = useState(true);
   const [layer, setLayer] = useState("state"); // state | priority | truth
@@ -72,7 +82,8 @@ export default function HybridSim() {
   const world = useMemo(() => {
     const w = createWorld({
       n: cfg.n, config: cfg.config, scenario: cfg.scenario, weather: cfg.weather, adoption: cfg.adoption, seed: cfg.seed,
-      ptz: { count: cfg.ptzCount || null, height: cfg.ptzHeight, panSpeed: cfg.panSpeed, res: cfg.res },
+      arrivalsPerMin: cfg.arrivalsPerMin, parkLeg: true, durationSec: cfg.scenario === "steady" ? 7200 : 3 * 3600,
+      ptz: { count: cfg.ptzCount || null, height: cfg.ptzHeight, panSpeed: cfg.panSpeed, res: cfg.res, policy: cfg.policy },
       fixed: { height: cfg.fixedHeight, res: cfg.res },
     });
     return w;
@@ -140,6 +151,12 @@ export default function HybridSim() {
       g.beginPath(); g.moveTo(c.x, c.y); g.arc(c.x, c.y, 25, a - h, a + h); g.closePath(); g.stroke();
       g.fillStyle = c.failed ? "#6b7280" : "#f472b6"; g.fillRect(c.x - 1.3, c.y - 1.3, 2.6, 2.6);
     }
+    // active tracking: which camera follows which car; a lost car's likely spaces
+    for (const tk of snap.tracks || []) {
+      if (tk.cam) { const c = snap.cams.find((k) => k.id === tk.cam); if (c) { g.strokeStyle = "rgba(251,146,60,0.9)"; g.lineWidth = 0.5; g.beginPath(); g.moveTo(c.x, c.y); g.lineTo(tk.x, tk.y); g.stroke(); } }
+      if (tk.likely) for (const i of tk.likely) { const s = lot.spaces[i]; g.strokeStyle = "rgba(232,121,249,0.95)"; g.lineWidth = 0.6; g.beginPath(); g.arc(s.x, s.y, 2.2, 0, 7); g.stroke(); }
+      if (tk.state === "lost") { g.fillStyle = "#e879f9"; g.beginPath(); g.moveTo(tk.x, tk.y - 2); g.lineTo(tk.x + 2, tk.y + 1.5); g.lineTo(tk.x - 2, tk.y + 1.5); g.closePath(); g.fill(); }
+    }
     for (const gt of lot.gates) { g.fillStyle = CONFIGS[cfg.config].gates ? "#facc15" : "#57534e"; g.fillRect(gt.x - 4, gt.y - 2, 8, 4); }
     // moving cars, their routes to the recommended space, and their tags
     g.font = `${10 / sc}px sans-serif`;
@@ -158,7 +175,13 @@ export default function HybridSim() {
     for (const s of snap?.spaces || []) m[s.state] = (m[s.state] || 0) + 1;
     return m;
   }, [snap]);
-  const events = [...(snap?.events || []).filter((e) => e.type !== "parked"), ...(snap?.engineEvents || []).filter((e) => showConflicts || e.type !== "conflict")].sort((a, b) => b.at - a.at).slice(0, 24);
+  const trk = useMemo(() => {
+    const c = { tracking: 0, confirming: 0, pending: 0, lost: 0 };
+    for (const t of snap?.tracks || []) c[t.state] = (c[t.state] || 0) + 1;
+    return c;
+  }, [snap]);
+  const T = r?.tracking, U = r?.utilization;
+  const events = [...(snap?.events || []).filter((e) => e.type !== "parked"), ...(snap?.engineEvents || []).filter((e) => showConflicts || e.type !== "conflict"), ...(snap?.trackLog || [])].sort((a, b) => b.at - a.at).slice(0, 24);
 
   return (
     <div className="min-h-screen bg-[#0b111b] text-neutral-100">
@@ -190,11 +213,15 @@ export default function HybridSim() {
             <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-violet-400" />App driver (dashed: route)</span>
             <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-400" />Leaving</span>
             <span className="flex items-center gap-1"><span className="text-purple-400">╱</span>PTZ blind spot ({blind.size})</span>
+            {CONFIGS[cfg.config].track && <>
+              <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-3 bg-orange-400" />Camera following a car</span>
+              <span className="flex items-center gap-1"><span className="text-fuchsia-400">▲</span>Lost car (last seen) <span className="text-fuchsia-400">○</span> its likely spaces</span>
+            </>}
           </div>
           <div className="rounded-lg bg-white/[0.03] p-3 ring-1 ring-white/5">
             <h2 className="mb-2 flex items-center gap-3 text-sm font-semibold">Events <label className="flex items-center gap-1 text-xs font-normal text-neutral-400"><input type="checkbox" checked={showConflicts} onChange={(e) => setShowConflicts(e.target.checked)} /> show conflicting readings</label></h2>
             <ul className="max-h-64 space-y-0.5 overflow-auto text-xs text-neutral-300">
-              {events.map((e, i) => <li key={`${e.at}-${i}`}><span className="tabular-nums text-neutral-500">{clock(e.at)}</span> {(EVENT_TEXT[e.type] || ((x) => x.type))(e)}</li>)}
+              {events.filter((e) => e.type !== "track-confirmed").map((e, i) => <li key={`${e.at}-${i}`}><span className="tabular-nums text-neutral-500">{clock(e.at)}</span> {(EVENT_TEXT[e.type] || ((x) => x.type))(e)}</li>)}
             </ul>
           </div>
         </section>
@@ -203,6 +230,8 @@ export default function HybridSim() {
             <Field label="Lot size"><select className={sel} value={cfg.n} onChange={(e) => set("n", Number(e.target.value))}>{SIZES.map((n) => <option key={n} value={n}>{n} spaces</option>)}</select></Field>
             <Field label="Configuration"><select className={sel} value={cfg.config} onChange={(e) => set("config", e.target.value)}>{Object.entries(CONFIGS).map(([k, c]) => <option key={k} value={k}>{k}: {c.label}</option>)}</select></Field>
             <Field label="Traffic"><select className={sel} value={cfg.scenario} onChange={(e) => set("scenario", e.target.value)}>{Object.entries(SCENARIOS).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}</select></Field>
+            {cfg.scenario === "steady" && <Field label={`Arrivals ${cfg.arrivalsPerMin}/min`}><input type="range" min={1} max={30} value={cfg.arrivalsPerMin} onChange={(e) => set("arrivalsPerMin", Number(e.target.value))} /></Field>}
+            {CONFIGS[cfg.config].ptz && !CONFIGS[cfg.config].periodic && <Field label="PTZ scheduling"><select className={sel} value={cfg.policy} onChange={(e) => set("policy", e.target.value)}><option value="mixed">Tour + priority (mixed)</option><option value="priority">Priority only</option><option value="periodic">Tour only</option></select></Field>}
             <Field label="Weather / light"><select className={sel} value={cfg.weather} onChange={(e) => set("weather", e.target.value)}>{Object.keys(WEATHER).map((k) => <option key={k} value={k}>{k}</option>)}</select></Field>
             <Field label={`App adoption ${Math.round(cfg.adoption * 100)}%`}><input type="range" min={0} max={1} step={0.05} value={cfg.adoption} onChange={(e) => set("adoption", Number(e.target.value))} /></Field>
             <Field label="Resolution"><select className={sel} value={cfg.res} onChange={(e) => set("res", e.target.value)}><option value="4k">4K</option><option value="8k">8K</option></select></Field>
@@ -233,6 +262,19 @@ export default function HybridSim() {
               <Stat label="Search time, app (s)" value={num(nav?.searchApp)} />
               <Stat label="Search time, others (s)" value={num(nav?.searchOther)} />
             </div>
+            {T && <>
+              <h2 className="pt-1 text-sm font-semibold">Active tracking</h2>
+              <p className="text-xs text-neutral-400">Now: {trk.tracking || 0} followed · {trk.confirming || 0} confirming · {trk.pending || 0} waiting for a camera · {trk.lost || 0} lost (searching)</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Stat label="Followed in and confirmed" value={pct(T.completion, 0)} hint="Gate arrivals followed to their space and confirmed there (right space and right car)" />
+                <Stat label="Confirmations correct" value={pct(T.confirmCorrect)} />
+                <Stat label="Parked → confirmed (s)" value={num(T.confirmDelayMean)} />
+                <Stat label="Lost on the way" value={pct(T.lostShare, 0)} />
+                <Stat label="Lost cars found again" value={pct(T.reacquired, 0)} />
+                <Stat label="Most waiting at once" value={num(T.maxPending)} />
+              </div>
+            </>}
+            {U && <p className="text-xs text-neutral-400">PTZ time: following {pct(U.tracking, 0)} · searching/confirming {pct(U.searchConfirm, 0)} · verifying {pct(U.verifying, 0)} · idle {pct(U.idle, 0)}</p>}
             {reid && <>
               <h2 className="pt-1 text-sm font-semibold">Re-identification (tags)</h2>
               <div className="grid grid-cols-2 gap-2">

@@ -122,7 +122,7 @@ export const DEFAULT_WEIGHTS = {
  * spaces: [{ id, x, y, zone }] (same order everywhere)
  * engine: createOccupancyEngine()
  */
-export function createPtzScheduler({ cameras, spaces, engine, visibility, weights = {} }) {
+export function createPtzScheduler({ cameras, spaces, engine, visibility, weights = {}, extraWeights = null, policy = "priority" }) {
   const W = { ...DEFAULT_WEIGHTS, ...weights };
   const cams = cameras.map((c) => {
     const full = { ...DEFAULT_PTZ, ...c };
@@ -163,6 +163,7 @@ export function createPtzScheduler({ cameras, spaces, engine, visibility, weight
       if (raw.tagId && engine.tags) { const t = engine.tags.get(raw.tagId); if (t && t.idConfidence < 0.5) x += W.lowId; }
       w[i] = x;
     }
+    if (extraWeights) { const e = extraWeights(now); if (e) for (const [i, x] of e) w[i] += x; }
     return w;
   }
 
@@ -183,6 +184,13 @@ export function createPtzScheduler({ cameras, spaces, engine, visibility, weight
     return best;
   }
 
+  function tourNext(c) {
+    if (!c.views.length) return null;
+    c.tourIdx = ((c.tourIdx ?? -1) + 1) % c.views.length;
+    const v = c.views[c.tourIdx];
+    return { view: v, score: 0, value: 0, mt: moveTime(c, c.at, v) };
+  }
+
   /**
    * Every camera free at `now` picks its next view. Returns the new plans:
    * [{ cam, view, readyAt (picture taken), doneAt (result in the engine) }].
@@ -190,8 +198,10 @@ export function createPtzScheduler({ cameras, spaces, engine, visibility, weight
   function tick(now) {
     const plans = [];
     for (const c of cams) {
-      if (c.failed || c.busyUntil > now) continue;
-      const b = choose(c, now);
+      if (c.failed || c.busyUntil > now || c.tracking) continue; // tracking: held by the vehicle tracker
+      // "periodic": the conventional PTZ tour, the camera's views in a fixed order
+      // "mixed": alternate the tour (every space gets a regular look) with the most useful view right now
+      const b = policy === "periodic" ? tourNext(c) : policy === "mixed" ? ((c.mixK = (c.mixK || 0) + 1) % 2 ? tourNext(c) : choose(c, now)) : choose(c, now);
       if (!b) continue;
       c.at = { pan: b.view.pan, tilt: b.view.tilt, zoom: b.view.zoom };
       c.busyUntil = now + b.mt.total;

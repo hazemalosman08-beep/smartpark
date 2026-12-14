@@ -9,7 +9,9 @@
 //   D phones only          E entrance/exit + PTZ          F entrance/exit + PTZ + phones
 import { createOccupancyEngine } from "../occupancyEngine.js";
 import { createTagRegistry } from "../tags.js";
-import { createPtzScheduler } from "../ptzScheduler.js";
+import { createPtzScheduler, carPixels } from "../ptzScheduler.js";
+import { createVehicleTracker } from "../vehicleTracker.js";
+import { similarity } from "../appearance.js";
 import { spaceLikelihoods } from "../phoneParking.js";
 import { createTrip } from "../navigator.js";
 import { driveDist, makeLot, walkDist } from "./lotGen.js";
@@ -23,6 +25,10 @@ export const CONFIGS = {
   D: { label: "Smartphones only", phones: true },
   E: { label: "Entrance/exit + PTZ", gates: true, ptz: true },
   F: { label: "Entrance/exit + PTZ + smartphones", gates: true, ptz: true, phones: true },
+  // event-driven active tracking (vehicleTracker.js) and the conventional baseline
+  G: { label: "Entrance/exit + PTZ, active tracking (one car per camera)", gates: true, ptz: true, track: "lock" },
+  H: { label: "Entrance/exit + PTZ, active tracking (several cars per camera)", gates: true, ptz: true, track: "multi" },
+  P: { label: "PTZ periodic tour (conventional)", ptz: true, periodic: true },
 };
 
 // m(t): arrivals as a share of capacity per mean stay (steady fill = m).
@@ -31,6 +37,8 @@ export const SCENARIOS = {
   peak: { label: "Peak demand", f0: 0.7, dwellMin: 180, m: (t) => (t < 4500 ? 1.25 : 0.97) },
   class: { label: "University class changes", f0: 0.6, dwellMin: 75, m: (t) => 0.45 + (t % 3600 >= 1200 && t % 3600 < 1800 ? 3.2 : 0), classWaves: true },
   mall: { label: "Shopping-mall rush", f0: 0.4, dwellMin: 70, m: (t) => 0.6 + 0.5 * Math.min(1, t / 5400) + (t > 5400 && t < 7200 ? 0.3 : 0) },
+  // a fixed number of arrivals per minute (P.arrivalsPerMin), stays set so the lot settles ~85% full
+  steady: { label: "Steady arrival rate (capacity test)", f0: 0.85, dwellMin: null, m: null, steady: true },
 };
 
 export const DEFAULT_PARAMS = {
@@ -38,10 +46,14 @@ export const DEFAULT_PARAMS = {
   durationSec: 3 * 3600, warmupSec: 1200, sampleEverySec: 30,
   adoption: 0.25, follow: 0.85, reid: "learned", reidNoise: 0.35, moveShare: 0.03, lookalikeShare: 0, treeShare: 0,
   gpsSigma: 5, phoneDetect: 0.9, phoneLeftDetect: 0.85, confirmShare: 0.35, btShare: 0.4,
-  ptz: { count: null, height: 20, mounts: ["light", "roof", "new"], res: "4k", panSpeed: 100, maxZoom: 30, minCarPx: 30, hfov1: 60 },
+  ptz: { count: null, policy: "mixed", height: 20, mounts: ["light", "roof", "new"], res: "4k", panSpeed: 100, maxZoom: 30, minCarPx: 30, hfov1: 60 },
   fixed: { count: null, height: 20, res: "4k", hfov1: 105, minCarPx: 20, periodSec: 5, target: 0.995 },
   failures: { ptzShare: 0, fixedShare: 0, at: 5400 },
   driveSpeed: 4, minArriveFree: 0.98,
+  arrivalsPerMin: 5, // scenario "steady"
+  parkLeg: false, // true: a cruising car drives the last metres into its space (needed to follow cars; off keeps earlier runs comparable)
+  // active tracking: options for vehicleTracker.js plus the sensing model (assumptions, not measurements)
+  track: { occlusionPerMin: 0.6, occlusionSec: [3, 15], swapPerSec: 0.03, posNoise: 0.4, acquireRadius: 40 },
 };
 
 const RES = { "4k": { w: 3840, h: 2160 }, "8k": { w: 7680, h: 4320 } };
@@ -59,7 +71,12 @@ function heap() {
 export function createWorld(input = {}) {
   const P = merge(DEFAULT_PARAMS, input);
   const C = CONFIGS[P.config];
-  const S = SCENARIOS[P.scenario];
+  let S = SCENARIOS[P.scenario];
+  if (S.steady) {
+    const n0 = input.lot ? input.lot.spaces.length : P.n;
+    const dwellMin = Math.max(10, (0.85 * n0) / P.arrivalsPerMin);
+    S = { ...S, dwellMin, m: () => (P.arrivalsPerMin * dwellMin) / n0 };
+  }
   const W = WEATHER[P.weather] || WEATHER.clear;
   const rand = makeRand(P.seed * 7919 + 13);
   const lot = input.lot || makeLot(P.n, { seed: P.seed });
@@ -88,6 +105,8 @@ export function createWorld(input = {}) {
     latency: [], latencyMissed: 0,
     reid: { exits: 0, exitSeen: 0, sure: 0, sureRight: 0, sureWrong: 0, links: 0, linksRight: 0, linksWrong: 0, moves: 0, movesSeen: 0 },
     looks: 0, readings: 0,
+    track: { confirms: 0, right: 0, wrong: 0, recovered: 0, swaps: 0, confirmDelay: [], arrivalsTagged: 0 },
+    util: { track: 0, other: 0, verify: 0, idle: 0 },
   };
   const pending = new Map(); // space -> { at, occ }
   const markChange = (i, isOcc) => {
@@ -111,7 +130,7 @@ export function createWorld(input = {}) {
     const count = P.ptz.count ?? Math.max(1, Math.ceil(N / 120));
     const placed = input.ptzCameras || placeCameras(lot, { kind: "ptz", count, height: P.ptz.height, mounts: P.ptz.mounts, res, maxZoom: P.ptz.maxZoom, minCarPx: P.ptz.minCarPx, hfov1: P.ptz.hfov1, costOf: P.ptz.costOf }).cameras;
     for (const c of placed) ptzCams.push({ ...c, res, panSpeed: P.ptz.panSpeed, tiltSpeed: P.ptz.panSpeed * 0.6, maxZoom: P.ptz.maxZoom, minCarPx: P.ptz.minCarPx, hfov1: P.ptz.hfov1 });
-    scheduler = createPtzScheduler({ cameras: ptzCams, spaces: sp, engine, visibility: (cam, s) => vis.expected(cam, idx.get(s.id)) });
+    scheduler = createPtzScheduler({ cameras: ptzCams, spaces: sp, engine, visibility: (cam, s) => vis.expected(cam, idx.get(s.id)), policy: C.periodic ? "periodic" : P.ptz.policy || "priority", weights: P.ptz.weights || {}, extraWeights: C.track ? (t) => tracker?.extraWeights(t) : null });
   }
   const fixedCams = [];
   if (C.fixed) {
@@ -125,6 +144,107 @@ export function createWorld(input = {}) {
       fixedCams.push(cam);
     }
   }
+  // ---- active tracking ----
+  let tracker = null;
+  const followCar = new WeakMap(); // task -> the car it is really following (truth)
+  const tagCar = new Map(); // tag -> its car (truth)
+  const TR = P.track;
+  if (C.track && scheduler && tags) {
+    const { occlusionPerMin, occlusionSec, swapPerSec, posNoise, acquireRadius, ...opts } = TR;
+    tracker = createVehicleTracker({ cams: scheduler.cams, spaces: sp, engine, visibility: (cam, s) => vis.expected(cam, idx.get(s.id)), rand, options: { mode: C.track, countFrom: P.warmupSec, ...opts } });
+  }
+  // nearest space to a point (grid of 10 m cells)
+  const cellOf = (x, y) => `${Math.floor(x / 10)},${Math.floor(y / 10)}`;
+  const gridIdx = new Map();
+  sp.forEach((q, j) => { const k = cellOf(q.x, q.y); if (!gridIdx.has(k)) gridIdx.set(k, []); gridIdx.get(k).push(j); });
+  function nearestIdx(p) {
+    let ni = -1, nd = Infinity;
+    for (let r = 0; r <= 2 && ni < 0; r += 1) for (let gx = -r; gx <= r; gx += 1) for (let gy = -r; gy <= r; gy += 1) {
+      for (const j of gridIdx.get(`${Math.floor(p.x / 10) + gx},${Math.floor(p.y / 10) + gy}`) || []) { const q = Math.abs(sp[j].x - p.x) + Math.abs(sp[j].y - p.y); if (q < nd) { nd = q; ni = j; } }
+    }
+    return ni;
+  }
+  const carAt = (car) => (car.state === "parked" ? car.pos : posOf(car));
+  function sense(cam, task) {
+    const car = followCar.get(task) || tagCar.get(task.tagId);
+    if (!car || car.state === "gone") return { seen: false };
+    const p = carAt(car);
+    if (!p) return { seen: false };
+    const near = Math.hypot(p.x - task.pos.x, p.y - task.pos.y);
+    if (near > (task.state === "pending" ? TR.acquireRadius : 30)) return { seen: false };
+    const d = Math.hypot(p.x - cam.x, p.y - cam.y);
+    if (carPixels(cam, d, cam.maxZoom) < tracker.options.trackMinPx) return { seen: false };
+    // occlusion episodes (rows of tall cars, trees, buildings): more where the camera sees the area badly
+    const ni = nearestIdx(p);
+    const av = ni >= 0 ? vis.expected(cam, ni) : 0.6;
+    const key = `${cam.id}`;
+    car.occ = car.occ || {};
+    if ((car.occ[key] || 0) > now) return { seen: false };
+    if (rand() < (TR.occlusionPerMin / 60) * (1.2 - av)) { car.occ[key] = now + TR.occlusionSec[0] + rand() * (TR.occlusionSec[1] - TR.occlusionSec[0]); return { seen: false }; }
+    if (rand() > W.vis * (0.75 + 0.25 * av)) return { seen: false };
+    return { seen: true, pos: { x: p.x + rand.normal() * TR.posNoise, y: p.y + rand.normal() * TR.posNoise } };
+  }
+  // two followed cars passing close in one camera's picture can be swapped (look-alikes more often)
+  const still = Object.assign(() => 0.5, { normal: () => 0 });
+  const trueFp = (app) => (app.fp ||= observeFingerprint(app, still, WEATHER.clear, P));
+  function maybeSwap() {
+    for (const c of scheduler.cams) {
+      const ids = [...(tracker.camState(c.id)?.tasks || [])];
+      if (ids.length < 2) continue;
+      for (let a = 0; a < ids.length; a += 1) for (let b = a + 1; b < ids.length; b += 1) {
+        const ta = tracker.tasks.get(ids[a]), tb = tracker.tasks.get(ids[b]);
+        const ca = ta && followCar.get(ta), cb = tb && followCar.get(tb);
+        if (!ca || !cb) continue;
+        const pa = carAt(ca), pb = carAt(cb);
+        if (!pa || !pb || Math.hypot(pa.x - pb.x, pa.y - pb.y) > 5) continue;
+        const look = similarity(trueFp(ca.app), trueFp(cb.app));
+        if (rand() < TR.swapPerSec * look) { followCar.set(ta, cb); followCar.set(tb, ca); if (now >= P.warmupSec) M.track.swaps += 1; }
+      }
+    }
+  }
+  function trackTick() {
+    maybeSwap();
+    for (const a of tracker.step(now, sense)) {
+      const cam = a.cam;
+      if (a.type === "confirm") {
+        const i = a.spaceIndex, task = a.task;
+        at(a.readyAt, () => {
+          const seen = vis.read(cam, i, occOf);
+          at(a.doneAt, () => {
+            if (seen) reading(i, seen, "ptz", cam);
+            const there = occ[i];
+            const fp = seen === "car" && there ? observeFingerprint(there.app, rand, W, P) : null;
+            const r = tracker.confirmResult(task, i, fp, now, { readable: seen != null });
+            if (now >= P.warmupSec && r?.ok) {
+              M.track.confirms += 1;
+              if (there && there.tag === r.tagId) { M.track.right += 1; if (there.parkedAt != null) M.track.confirmDelay.push(now - there.parkedAt); }
+              else M.track.wrong += 1;
+              if (r.recovered) M.track.recovered += 1;
+            }
+          });
+        });
+      } else if (a.type === "search") {
+        const task = a.task;
+        at(a.readyAt, () => {
+          const shot = a.view.spaces.map((s) => [s.i, vis.read(cam, s.i, occOf)]);
+          const car = followCar.get(task) || tagCar.get(task.tagId);
+          let spotted = null;
+          if (car && car.state !== "parked" && car.state !== "gone") {
+            const p = carAt(car);
+            if (p) {
+              const b = (Math.atan2(p.y - cam.y, p.x - cam.x) * 180) / Math.PI;
+              if (Math.abs(((b - a.view.pan + 540) % 360) - 180) <= a.view.hf / 2 && rand() < W.vis * 0.8) spotted = p;
+            }
+          }
+          at(a.doneAt, () => {
+            for (const [i, seen] of shot) if (seen) reading(i, seen, "ptz", cam, true);
+            if (spotted) tracker.found(task, spotted, now, cam);
+          });
+        });
+      }
+    }
+  }
+
   if (P.failures.ptzShare || P.failures.fixedShare) {
     at(P.failures.at, () => {
       const kill = (list, share, fn) => { const k = Math.round(list.length * share); for (let j = 0; j < k; j += 1) fn(list[Math.floor((j * list.length) / Math.max(1, k))]); };
@@ -134,12 +254,12 @@ export function createWorld(input = {}) {
   }
 
   // ---- readings ----
-  function reading(i, seen, source, cam) {
+  function reading(i, seen, source, cam, forceFp = false) {
     // seen: "car" | "free" (what is physically there and visible)
     let isOcc = seen === "car";
     if (rand() > W.detect) isOcc = !isOcc; // detector error
     const car = occ[i];
-    const fingerprint = isOcc && car && tags && engine.needsFingerprint(sp[i].id, now) ? observeFingerprint(car.app, rand, W, P) : null;
+    const fingerprint = isOcc && car && tags && (forceFp || engine.needsFingerprint(sp[i].id, now)) ? observeFingerprint(car.app, rand, W, P) : null;
     M.readings += 1;
     const before = tags && car ? car.tag : null;
     engine.cameraReading({ spaceId: sp[i].id, occupied: isOcc, at: now, source, conf: 0.95, fingerprint });
@@ -196,6 +316,12 @@ export function createWorld(input = {}) {
     if (tags && (initial || rand() < W.gate)) {
       const fp = observeFingerprint(app, rand, W, P);
       car.tag = initial ? tags.enter({ at: t0, fingerprint: fp }).id : engine.gateEntry({ at: now, fingerprint: fp, gateId: gate.id }).id;
+      tagCar.set(car.tag, car);
+      if (tracker && !initial) {
+        const task = tracker.arrival({ tagId: car.tag, at: now, pos: { x: gate.x, y: gate.y } });
+        if (task) followCar.set(task, car);
+        if (now >= P.warmupSec) M.track.arrivalsTagged += 1;
+      }
       if (!initial) note({ type: "entry", car: id, tag: car.tag, gate: gate.id });
     } else if (!initial) note({ type: "entry", car: id, tag: null, gate: gate.id, missed: Boolean(tags) });
     return car;
@@ -268,6 +394,7 @@ export function createWorld(input = {}) {
     legTo(car, car.pos, gate, t1);
     at(t1, () => {
       car.state = "gone"; cars.delete(car.id);
+      if (car.tag) tagCar.delete(car.tag);
       if (now >= P.warmupSec) M.reid.exits += 1;
       if (!tags || rand() > W.gate) return;
       const r = engine.gateExit({ at: now, fingerprint: observeFingerprint(car.app, rand, W, P) });
@@ -302,7 +429,9 @@ export function createWorld(input = {}) {
   function cruise(car, order, k = 0, from = car.pos || car.gate) {
     car.state = "cruising"; car.mode = car.mode || "cruise";
     if (k >= order.length || now - car.t0 > 1800) { car.state = "gone"; cars.delete(car.id); if (now >= P.warmupSec) M.turnedAway += 1; note({ type: "turned-away", car: car.id }); return; }
-    const z = order[k];
+    const z0 = order[k];
+    // parkLeg: drive along the row's aisle (its centre is in the middle of the spaces)
+    const z = P.parkLeg ? { ...z0, y: z0.y + (z0.spaces[0]?.side ? 1 : -1) * (5.5 / 2 + 3.5) } : z0;
     const t1 = now + 8 + (Math.abs(z.x - from.x) + Math.abs(z.y - from.y)) / P.driveSpeed;
     legTo(car, from, { x: z.x, y: z.y }, t1);
     at(t1, () => {
@@ -311,7 +440,7 @@ export function createWorld(input = {}) {
       // space (the drive left is short, so it is less likely to be taken).
       if (car.isApp && car.trip && car.mode !== "guided" && car.state === "cruising") {
         const r = car.trip.start(now);
-        if (r.kind === "space") { car.late = true; if (now >= P.warmupSec) M.nav.late += 1; follow(car, r, false); return; }
+        if (r.kind === "space") { car.late = true; if (now >= P.warmupSec) { M.nav.late += 1; car.lateCounted = true; } follow(car, r, false); return; }
       }
       let best = -1, bd = Infinity;
       for (const s of z.spaces) {
@@ -320,7 +449,11 @@ export function createWorld(input = {}) {
         const d = walkDist(s, car.dest);
         if (d < bd) { bd = d; best = i; }
       }
-      if (best >= 0) park(car, best);
+      if (best >= 0 && P.parkLeg) {
+        const t2 = now + 4 + (Math.abs(sp[best].x - z.x) + Math.abs(sp[best].y - z.y)) / P.driveSpeed;
+        legTo(car, { x: z.x, y: z.y }, sp[best], t2);
+        at(t2, () => { if (car.state !== "cruising") return; if (occ[best]) { car.pos = { x: sp[best].x, y: sp[best].y }; cruise(car, order, k + 1, car.pos); } else park(car, best); });
+      } else if (best >= 0) park(car, best);
       else cruise(car, order, k + 1, z);
     });
   }
@@ -340,7 +473,7 @@ export function createWorld(input = {}) {
     const count = now >= P.warmupSec;
     if (r.kind === "space") {
       const i = idx.get(r.space.id);
-      if (first && count) M.nav.guided += 1;
+      if (first && count) { M.nav.guided += 1; car.guidedCounted = true; }
       car.guided = true; car.mode = "guided"; car.target = i; car.state = "driving";
       if (first) car.firstTarget = i;
       const from = car.pos || car.gate;
@@ -365,15 +498,15 @@ export function createWorld(input = {}) {
     car.pos = { x: sp[i].x, y: sp[i].y };
     const first = car.firstTarget === i && !car.firstDone;
     if (first) car.firstDone = true;
-    const late = car.late && !car.lateDone;
+    const late = car.late && !car.lateDone && car.lateCounted;
     if (late) car.lateDone = true;
     if (late && now >= P.warmupSec) { if (!occ[i]) M.nav.lateOk += 1; else M.nav.lateTaken += 1; }
     if (!occ[i]) {
-      if (first && now >= P.warmupSec) M.nav.guidedOk += 1;
+      if (first && car.guidedCounted) M.nav.guidedOk += 1;
       park(car, i);
       return;
     }
-    if (first && now >= P.warmupSec) M.nav.guidedTaken += 1;
+    if (first && car.guidedCounted) M.nav.guidedTaken += 1;
     note({ type: "space-taken-on-arrival", car: car.id, space: sp[i].id });
     if (rand() < 0.5) engine.observe({ spaceId: sp[i].id, occupied: true, at: now, source: "driver" });
     if (!car.trip) { cruise(car, zonesFor(car.dest)); return; }
@@ -413,7 +546,8 @@ export function createWorld(input = {}) {
       const car = newCar(-rand() * S.dwellMin * 60, { initial: true });
       car.searchDone = true;
       occ[i] = car; car.state = "parked"; car.space = i; car.pos = { x: sp[i].x, y: sp[i].y };
-      car.leaveAt = rand() * S.dwellMin * 60 * 1.6;
+      // steady: remaining stay of a car found parked = uniform share of a length-biased stay (stationary start)
+      car.leaveAt = S.steady ? rand() * Math.exp(Math.log(S.dwellMin * 60) + 0.125 + 0.5 * rand.normal()) : rand() * S.dwellMin * 60 * 1.6;
       if (S.classWaves && rand() < 0.6) car.leaveAt = 1200 + rand() * 300 + (rand() < 0.5 ? 3600 : 0);
       at(car.leaveAt, () => leave(car));
       if (car.phone) car.phoneSpaces = [{ spaceId: sp[i].id, prob: 0.6 }];
@@ -449,7 +583,13 @@ export function createWorld(input = {}) {
       while (q.size && q.peek().at <= now) q.pop().fn();
       const lam = (S.m(now) * N) / (S.dwellMin * 60);
       for (let k = poisson(lam); k > 0; k -= 1) arrive();
+      if (tracker) trackTick();
       if (scheduler) ptzTick();
+      if (scheduler && now >= P.warmupSec) for (const c of scheduler.cams) {
+        if (c.failed) continue;
+        if (c.tracking) { if (tracker.camState(c.id).tasks.size) M.util.track += 1; else M.util.other += 1; }
+        else if (c.busyUntil > now) M.util.verify += 1; else M.util.idle += 1;
+      }
       if (fixedCams.length && now % Math.max(1, Math.round(P.fixed.periodSec / 2)) === 0) fixedTick(now / Math.round(P.fixed.periodSec / 2));
       if (now % 5 === 0) monitorTrips();
       if (tags && now % 30 === 0) { engine.reconcile(now); tags.purge(now); }
@@ -501,6 +641,23 @@ export function createWorld(input = {}) {
         sureCorrect: M.reid.sure ? M.reid.sureRight / M.reid.sure : null, wrongRelease: M.reid.exitSeen ? M.reid.sureWrong / M.reid.exitSeen : null,
         linkCorrect: M.reid.links ? M.reid.linksRight / M.reid.links : null, movesSeen: M.reid.moves ? M.reid.movesSeen / M.reid.moves : null,
       } : null,
+      tracking: tracker ? (() => {
+        const st = tracker.stats, T = M.track, u = M.util, camT = u.track + u.other + u.verify + u.idle;
+        return {
+          arrivalsTagged: T.arrivalsTagged, tasks: st.tasks,
+          completion: T.arrivalsTagged ? T.right / T.arrivalsTagged : null, // followed in and confirmed in the right space
+          confirmedAny: st.tasks ? st.confirmed / st.tasks : null,
+          confirmCorrect: T.confirms ? T.right / T.confirms : null,
+          confirmDelayMean: mean(T.confirmDelay), confirmDelayP90: pct(T.confirmDelay, 0.9),
+          lostShare: T.arrivalsTagged ? st.lostGate / T.arrivalsTagged : null, lostReasons: st.lostReasons,
+          reacquired: st.lostGate ? st.reacquired / st.lostGate : null, relocated: st.relocated, gaveUp: st.gaveUp, handoffs: st.handoffs, handoffFails: st.handoffFails,
+          swaps: T.swaps, idRecovered: T.recovered, lowIdConfirms: st.lowIdConfirms,
+          maxPending: st.maxPending, maxActive: st.maxActive, maxLost: st.maxLost,
+          pendingWaitMean: mean(st.pendingWait),
+          openAtEnd: tracker.tasks.size,
+        };
+      })() : null,
+      utilization: scheduler ? (() => { const u = M.util, T = u.track + u.other + u.verify + u.idle || 1; return { tracking: u.track / T, searchConfirm: u.other / T, verifying: u.verify / T, idle: u.idle / T }; })() : null,
       cameraWork: { looksPerCamPerMin: ptzCams.length ? M.looks / ptzCams.length / (P.durationSec / 60) : null, readings: M.readings },
     };
   }
@@ -516,7 +673,8 @@ export function createWorld(input = {}) {
     for (const car of cars.values()) if (car.state !== "parked") { const p = posOf(car); if (p) moving.push({ id: car.id, tag: car.tag, x: p.x, y: p.y, mode: car.mode, isApp: car.isApp, target: car.target != null && car.state === "driving" ? sp[car.target] : null, leaving: car.state === "leaving" }); }
     const cams = ptzCams.map((c) => ({ id: c.id, x: c.x, y: c.y, h: c.h, failed: Boolean(c.failed || scheduler?.cams.find((k) => k.id === c.id)?.failed), plan: (() => { const k = scheduler.cams.find((x) => x.id === c.id); return k?.plan && k.plan.doneAt >= now - 1 ? { pan: k.plan.view.pan, zoom: k.plan.view.zoom, hf: k.plan.view.hf, spaces: k.plan.view.spaces.map((s) => s.i), value: k.plan.value } : null; })() }));
     const weights = scheduler ? Array.from(scheduler.computeWeights(now)) : null;
-    return { t: now, spaces, moving, cams, fixed: fixedCams.map((c) => ({ id: c.id, x: c.x, y: c.y, aim: c.aim, hfov: c.hfov1, failed: Boolean(c.failed) })), weights, events: log.slice(-40), engineEvents: engine.events().slice(-20), results: results() };
+    const tracks = tracker ? tracker.list().map((t) => ({ tag: t.tagId, state: t.state, cam: t.cam?.id || null, x: t.pos.x, y: t.pos.y, likely: t.state === "lost" ? tracker.predict(t, now).slice(0, 6).map((o) => o.i) : null })) : null;
+    return { t: now, tracks, trackLog: tracker ? tracker.log.slice(-30) : [], spaces, moving, cams, fixed: fixedCams.map((c) => ({ id: c.id, x: c.x, y: c.y, aim: c.aim, hfov: c.hfov1, failed: Boolean(c.failed) })), weights, events: log.slice(-40), engineEvents: engine.events().slice(-20), results: results() };
   }
 
   return { lot, engine, params: P, step, run, results, snapshot, debug: { cars }, get now() { return now; }, cams: { ptz: ptzCams, fixed: fixedCams }, blind: () => (scheduler ? scheduler.blind() : []) };

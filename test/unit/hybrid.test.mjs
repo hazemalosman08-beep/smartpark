@@ -200,3 +200,78 @@ test("live fusion: a fresh camera 'free' is good enough; an old one fades to unk
   const old = f.update("feed-x", spaces, { now: t0 + 3 * 3600_000 });
   assert.equal(old.get("s2").state === "unknown" || old.get("s2").state === "likely-occupied", true);
 });
+
+// ---- active tracking ----
+import { createVehicleTracker } from "../../src/lib/hybrid/vehicleTracker.js";
+
+function trackSetup(mode = "multi") {
+  const spaces = row(10, 20);
+  const tags = createTagRegistry({ rand: seeded(5) });
+  const engine = createOccupancyEngine({ spaces, prior: 0.5, tags });
+  const sched = createPtzScheduler({ cameras: [{ id: "P1", x: 12, y: 0, h: 15, minCarPx: 30 }], spaces, engine, visibility: () => 0.9 });
+  const tr = createVehicleTracker({ cams: sched.cams, spaces, engine, visibility: () => 0.9, rand: seeded(9), options: { mode } });
+  return { spaces, tags, engine, sched, tr };
+}
+
+test("tracking: a car followed from the gate is tied to its space, then the camera is released", () => {
+  const { spaces, engine, sched, tr } = trackSetup();
+  const tag = engine.gateEntry({ at: 0, fingerprint: fp(0) });
+  tr.arrival({ tagId: tag.id, at: 0, pos: { x: 0, y: 0 } });
+  // drives to space A4 (x 8.1, y 20) in 10 s, then stays
+  const path = (t) => (t <= 10 ? { x: 8.1 * (t / 10), y: 20 * (t / 10) } : { x: 8.1, y: 20 });
+  let confirm = null;
+  for (let t = 1; t <= 40 && !confirm; t += 1) for (const a of tr.step(t, () => ({ seen: true, pos: path(t) }))) if (a.type === "confirm") confirm = { a, t };
+  assert.ok(confirm, "a confirming look is asked for");
+  assert.equal(spaces[confirm.a.spaceIndex].id, "A4");
+  const r = tr.confirmResult(confirm.a.task, confirm.a.spaceIndex, fp(0), confirm.t + 3);
+  assert.ok(r.ok);
+  assert.equal(engine.raw("A4").tagId, tag.id);
+  assert.equal(engine.tags.get(tag.id).confirmedSpace, "A4");
+  assert.equal(tr.tasks.size, 0);
+  tr.step(confirm.t + 10, () => ({ seen: false }));
+  assert.equal(sched.cams[0].tracking, false, "camera goes back to verification");
+});
+
+test("tracking: a lost car is queued, its likely spaces predicted, and found by a later look", () => {
+  const { spaces, engine, tr } = trackSetup("lock");
+  for (const s of spaces) engine.observe({ spaceId: s.id, occupied: s.id !== "A8" && s.id !== "A9", at: 0, source: "ptz" });
+  const tag = engine.gateEntry({ at: 1, fingerprint: fp(4) });
+  tr.arrival({ tagId: tag.id, at: 1, pos: { x: 0, y: 0 } });
+  for (let t = 2; t <= 5; t += 1) tr.step(t, () => ({ seen: true, pos: { x: 3 * (t - 1), y: 2 * (t - 1) } }));
+  for (let t = 6; t <= 14; t += 1) tr.step(t, () => ({ seen: false }));
+  const task = tr.tasks.get(tag.id);
+  assert.equal(task.state, "lost");
+  const pred = tr.predict(task, 14).slice(0, 2).map((o) => spaces[o.i].id).sort();
+  assert.deepEqual(pred, ["A8", "A9"], "the free spaces ahead are the likely ones");
+  assert.ok(tr.extraWeights(14).size > 0, "the scheduler is asked to look there");
+  // a regular look links the car in A9 to the tag: the task is closed as reacquired
+  engine.cameraReading({ spaceId: "A9", occupied: true, at: 30, source: "ptz", fingerprint: fp(4) });
+  tr.step(31, () => ({ seen: false }));
+  assert.equal(tr.tasks.size, 0);
+  assert.equal(tr.stats.reacquired, 1);
+});
+
+test("tracking: a confirming look that matches another followed car fixes the swapped identities", () => {
+  const { engine, tr } = trackSetup();
+  const a = engine.gateEntry({ at: 0, fingerprint: fp(0) }), b = engine.gateEntry({ at: 0, fingerprint: fp(8) });
+  const ta = tr.arrival({ tagId: a.id, at: 0, pos: { x: 5, y: 10 } }), tb = tr.arrival({ tagId: b.id, at: 0, pos: { x: 6, y: 10 } });
+  tr.step(1, (cam, t) => ({ seen: true, pos: t === ta ? { x: 5, y: 10 } : { x: 6, y: 10 } }));
+  // the car followed as `a` is really b (blue): the look at its space sees blue
+  const r = tr.confirmResult(ta, 3, fp(8), 2);
+  assert.ok(r.ok && r.recovered);
+  assert.equal(engine.raw("A4").tagId, b.id);
+  assert.equal(tr.tasks.get(a.id), tb, "the other task now follows a's car");
+});
+
+test("ptz scheduler: periodic tour visits every view in turn; mixed alternates", () => {
+  const spaces = row(30, 20);
+  const engine = createOccupancyEngine({ spaces, prior: 0.5 });
+  for (const policy of ["periodic", "mixed"]) {
+    const s = createPtzScheduler({ cameras: [{ id: "P1", x: 40, y: 0, h: 15, minCarPx: 60 }], spaces, engine, visibility: () => 1, policy });
+    const views = s.cams[0].views.length;
+    assert.ok(views > 1);
+    const seen = new Set();
+    for (let t = 0; t < 400; t += 1) for (const p of s.tick(t)) seen.add(s.cams[0].views.indexOf(p.view));
+    assert.equal(seen.size, views, `${policy}: every view gets looked at`);
+  }
+});
