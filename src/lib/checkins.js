@@ -18,10 +18,11 @@ export function deviceToken(storage = globalThis.localStorage, rand = (b) => cry
   return t;
 }
 
-/** "I parked in this space." Resolves to { ok, until } or null (no server / offline). */
+/** "I parked in this space." Resolves to { ok, until }, { ok: false, error } (limit reached) or null (no server / offline). */
 export async function checkIn(feedId, spaceId, { fetchFn = globalThis.fetch, token = deviceToken() } = {}) {
   try {
     const r = await fetchFn(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, feedId, spaceId }) });
+    if (r.status === 429) return { ok: false, error: (await r.json().catch(() => ({}))).error || "Too many check-ins. Try again later." };
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
@@ -61,4 +62,15 @@ export function withCheckins(statuses, checkins, { overrideAll = false } = {}) {
     out.set(id, { status: "occupied", confidence: 1, vehicle_id: "", source: "app", at: c.at });
   }
   return out;
+}
+
+/** Check-in arrivals per hour of these lot plans: { feedId: { <hour since 1970, UTC>: n } }, or null (no server / offline). */
+export async function fetchHistory(feedIds, { fetchFn = globalThis.fetch } = {}) {
+  const ids = [...new Set(feedIds.filter(Boolean))];
+  if (!ids.length) return {};
+  try {
+    const r = await fetchFn(`${API}?history=${encodeURIComponent(ids.join(","))}`);
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return null;
+    return (await r.json()).history || {};
+  } catch { return null; }
 }

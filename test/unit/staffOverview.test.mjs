@@ -37,3 +37,18 @@ test("photo lot not lined up, estimated lot, missing entrance: listed first, tot
   assert.deepEqual([t.lots, t.spaces, t.needWork], [3, 17, 2]);
   assert.deepEqual(t.bySource, { photo: 1, estimated: 1, camera: 1 });
 });
+
+test("busy times: arrivals by hour in local time, busiest per lot", async () => {
+  const { busyTimes } = await import("../../src/lib/staffOverview.js");
+  const H = 3600_000;
+  // 2026-03-02 (a Monday) 14:00 UTC = 9am in New York (UTC-5).
+  const mon14 = Date.UTC(2026, 2, 2, 14) / H;
+  const now = (mon14 + 24 * 6 + 5) * H; // 6 days later (7 days of data)
+  const b = busyTimes({ "feed-a": { [mon14]: 5, [mon14 + 24]: 2, [mon14 + 1]: 1 }, "feed-b": {} }, now, -300);
+  assert.equal(b.total, 8);
+  assert.equal(b.days, 7);
+  assert.equal(b.byHour[9], 7 / 7);
+  assert.equal(b.byHour[10], 1 / 7);
+  assert.equal(b.perLot["feed-a"].busiest, "Mon 9am–10am");
+  assert.equal(b.perLot["feed-b"].busiest, null);
+});

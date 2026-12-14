@@ -5,6 +5,12 @@
 //                    -> { feeds: { <feedId>: { <spaceId>: { at } } }, now }
 //   POST   /.netlify/functions/checkins   { token, feedId, spaceId }  -> { ok, until }
 //   DELETE /.netlify/functions/checkins   (header x-device-token)     -> { ok }   "I've left"
+//   GET    /.netlify/functions/checkins?history=<lot plan ids>
+//                    -> { history: { <feedId>: { <hour since 1970, UTC>: arrivals } }, now }
+//
+// History: each check-in also adds one to its lot's count for that hour
+// (h/<feed hash>/<hour>), kept HISTORY_DAYS days. Only counts, nothing about
+// who. It shows when drivers arrive, not every car (only those who check in).
 //
 // Privacy: no account, no location. A device is a random token made on the
 // phone, stored here only as a short hash, and never sent back. Only which
@@ -19,6 +25,12 @@
 // so a lot is read with one listing, and two drivers checking in at the same
 // moment can never overwrite each other. d/<device hash> points to the
 // device's current check-in.
+//
+// Abuse limits (someone making up check-ins to hide free spaces): each device
+// may check in at most DEVICE_PER_HOUR times an hour, and each network address
+// at most ADDRESS_PER_HOUR times (generous: phones on one mobile network or one
+// campus Wi-Fi share an address). Counters are kept per hour under
+// r/<kind>/<hash>/<hour>; the address is stored only as a short hash.
 import { getStore } from "@netlify/blobs";
 
 export const HOURS = 12;
@@ -27,6 +39,9 @@ const SPACE = /^[A-Za-z0-9_.:-]{1,60}$/;
 const TOKEN = /^[A-Za-z0-9_-]{24,100}$/;
 const MAX_FEEDS = 60;
 const MAX_PER_FEED = 5000;
+export const DEVICE_PER_HOUR = 6;
+export const ADDRESS_PER_HOUR = 60;
+export const HISTORY_DAYS = 28;
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { "content-type": "application/json", "cache-control": "no-store" },
@@ -59,6 +74,38 @@ async function readFeed(store, feedId, now) {
   return out;
 }
 
+/** The address the request came from (Netlify's header), or "". */
+const addressOf = (req) => (req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+
+/** Counts one more use for this hour; false if the limit is already reached. */
+async function underLimit(store, kind, id, limit, now) {
+  const key = `r/${kind}/${(await sha256(`${kind}:${id}`)).slice(0, 24)}/${Math.floor(now / 3600_000)}`;
+  const cur = await store.get(key, { type: "json" });
+  const n = cur?.n || 0;
+  if (n >= limit) return false;
+  await store.setJSON(key, { n: n + 1 });
+  return true;
+}
+
+const histDir = async (feedId) => `h/${(await sha256(`feed:${feedId}`)).slice(0, 24)}/`;
+
+/** Arrivals per hour of one lot plan for the last HISTORY_DAYS days; older counts are removed. */
+async function readHistory(store, feedId, now) {
+  const dir = await histDir(feedId);
+  const { blobs } = await store.list({ prefix: dir });
+  const oldest = Math.floor(now / 3600_000) - HISTORY_DAYS * 24;
+  const out = {};
+  const gone = [];
+  for (const b of blobs) {
+    const h = Number(b.key.slice(dir.length));
+    if (!Number.isInteger(h)) continue;
+    if (h < oldest) { gone.push(b.key); continue; }
+    out[h] = (await store.get(b.key, { type: "json" }))?.n || 0;
+  }
+  await Promise.all(gone.slice(0, 50).map((k) => store.delete(k)));
+  return out;
+}
+
 async function release(store, token) {
   const dk = await devKey(token);
   const cur = await store.get(dk, { type: "json" });
@@ -69,6 +116,13 @@ async function release(store, token) {
 export async function handle(req, store, now = Date.now()) {
   const url = new URL(req.url);
   try {
+    if (req.method === "GET" && url.searchParams.has("history")) {
+      const feeds = [...new Set((url.searchParams.get("history") || "").split(",").filter((f) => FEED.test(f)))].slice(0, MAX_FEEDS);
+      if (!feeds.length) return json({ error: "feeds needed" }, 400);
+      const out = {};
+      for (const [i, v] of (await Promise.all(feeds.map((f) => readHistory(store, f, now)))).entries()) out[feeds[i]] = v;
+      return json({ history: out, now });
+    }
     if (req.method === "GET") {
       const feeds = [...new Set((url.searchParams.get("feeds") || "").split(",").filter((f) => FEED.test(f)))].slice(0, MAX_FEEDS);
       if (!feeds.length) return json({ error: "feeds needed" }, 400);
@@ -84,6 +138,9 @@ export async function handle(req, store, now = Date.now()) {
       const { token, feedId, spaceId } = body || {};
       if (!TOKEN.test(String(token || ""))) return json({ error: "bad token" }, 400);
       if (!FEED.test(String(feedId || "")) || !SPACE.test(String(spaceId || ""))) return json({ error: "bad space" }, 400);
+      if (!(await underLimit(store, "dev", token, DEVICE_PER_HOUR, now))) return json({ error: "Too many check-ins from this phone. Try again in an hour." }, 429);
+      const addr = addressOf(req);
+      if (addr && !(await underLimit(store, "ip", addr, ADDRESS_PER_HOUR, now))) return json({ error: "Too many check-ins from this network. Try again later." }, 429);
       const dir = await feedDir(feedId);
       const { blobs } = await store.list({ prefix: dir });
       if (blobs.length >= MAX_PER_FEED) return json({ error: "too many check-ins in this lot" }, 429);
@@ -93,6 +150,8 @@ export async function handle(req, store, now = Date.now()) {
       const key = `${dir}${encodeURIComponent(spaceId)}/${now}-${until}-${dev}`;
       await store.setJSON(key, {});
       await store.setJSON(await devKey(token), { key });
+      const hk = `${await histDir(feedId)}${Math.floor(now / 3600_000)}`;
+      await store.setJSON(hk, { n: ((await store.get(hk, { type: "json" }))?.n || 0) + 1 });
       return json({ ok: true, until });
     }
     if (req.method === "DELETE") {

@@ -2,8 +2,8 @@
 // right now and what needs fixing. Built from the lots' own data (not from
 // where the staff member is standing), so it works from an office too.
 //
-// Only "now": how full lots get over the day needs readings stored over time,
-// which the app does not record yet.
+// Over time: only check-in arrivals are stored (per lot, per hour, 28 days),
+// so "busy times" means when drivers who check in arrive, not every car.
 import { feedStatuses, READING_MAX_AGE_MS } from "./campusFeeds.js";
 import { withCheckins } from "./checkins.js";
 
@@ -45,7 +45,7 @@ export function overviewRows(feeds, checkins = {}, now = Date.now()) {
       const age = f.reading?.at ? now - f.reading.at : Infinity;
       if (age > READING_MAX_AGE_MS) problems.push(Number.isFinite(age) ? `Camera silent for ${ago(age)}` : "Camera has not sent a reading");
     }
-    if (f.demo) problems.push("Shows made-up demo cars until a camera or check-ins replace them");
+    if (f.demo) problems.push("Showing made-up demo cars (Preview with cameras is on)");
     const c = f.calibration || {};
     const entrances = (c.entrances?.length || 0) + (!c.entrances?.length && c.entrance ? 1 : 0);
     if (src.key !== "estimated" && !entrances) problems.push("No entrance set: drivers are routed to the lot's edge");
@@ -65,4 +65,38 @@ export function overviewTotals(rows) {
     t.bySource[r.source.key] = (t.bySource[r.source.key] || 0) + 1;
   }
   return t;
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const hourLabel = (h) => `${(h % 12) || 12}${h < 12 ? "am" : "pm"}`;
+
+/**
+ * Busy times from check-in history ({ feedId: { utcHour: n } }), in the
+ * phone's own time zone (offsetMin: minutes to add to UTC, e.g. -300 for New York).
+ * Returns { byHour: [24 averages per day], days, total, perLot: { feedId: { total, busiest } } }.
+ */
+export function busyTimes(history, now = Date.now(), offsetMin = -new Date(now).getTimezoneOffset()) {
+  const nowHour = Math.floor(now / 3600_000);
+  const byHour = new Array(24).fill(0);
+  const perLot = {};
+  let first = nowHour, total = 0;
+  for (const [feedId, hours] of Object.entries(history || {})) {
+    const week = new Map(); // "day-hour" -> arrivals
+    let lotTotal = 0;
+    for (const [h, n] of Object.entries(hours || {})) {
+      const hr = Number(h);
+      if (!Number.isFinite(hr) || !n) continue;
+      first = Math.min(first, hr);
+      const local = new Date((hr * 60 + offsetMin) * 60_000);
+      const hod = local.getUTCHours(), k = `${local.getUTCDay()}-${hod}`;
+      byHour[hod] += n; lotTotal += n;
+      week.set(k, (week.get(k) || 0) + n);
+    }
+    total += lotTotal;
+    let best = null;
+    for (const [k, n] of week) if (!best || n > best.n) best = { k, n };
+    perLot[feedId] = { total: lotTotal, busiest: best ? (() => { const [d, h] = best.k.split("-").map(Number); return `${DAYS[d]} ${hourLabel(h)}–${hourLabel((h + 1) % 24)}`; })() : null };
+  }
+  const days = Math.max(1, Math.ceil((nowHour - first + 1) / 24));
+  return { byHour: byHour.map((n) => n / days), days, total, perLot };
 }

@@ -118,6 +118,8 @@ const NEAR_M = 400; // live free spaces show to drivers this close to a lot
 
 /** A lot made from a staff member's aerial photo, with no camera. */
 const isPhotoLot = (f) => Boolean(f?.calibration?.imageRights) && !f.camera;
+// No camera and no made-up cars: spaces are unknown until drivers check in.
+const noLiveData = (f) => !f.camera && !f.demo && f.id !== "test-feed" && (f.estimated || f.handBuilt || isPhotoLot(f));
 
 function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null }) {
   const pl = feed?.placement || {};
@@ -561,16 +563,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const allFeeds = useMemo(() => {
     const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))];
     // A lot made from a staff photo (no camera): its spaces start unknown; drivers' check-ins fill them in.
-    const real = [...saved, ...builtInsFor(saved)].map((f) => (isPhotoLot(f) && !f.reading?.spaces?.length ? { ...f, reading: readingFrom(f.calibration, new Map(), 0) } : f)); // built into the app (the mosque's) unless one is saved for the same lots
+    const real = [...saved, ...builtInsFor(saved)].map((f) => ((isPhotoLot(f) || (f.handBuilt && !f.camera)) && !f.reading?.spaces?.length ? { ...f, reading: readingFrom(f.calibration, new Map(), 0) } : f)); // built into the app (the mosque's) unless one is saved for the same lots
     // Every other surface lot on the map: spaces laid out automatically (an estimate; check-ins only, no made-up cars).
     const covered = new Set(real.flatMap((f) => [f.lotId, ...(f.lotIds || [])].map(String)));
     return [...real, ...estimatedFeeds(osm, covered, key)];
   }, [feeds, shared, osm, key]);
-  // Lots built by hand with no camera: made-up cars (DEMO), a few change every 5 s.
+  // Lots built by hand with no camera: made-up cars (DEMO) only while "Preview with cameras" is on;
+  // otherwise their spaces are unknown until drivers check in. A few cars change every 5 s.
   const [demos, setDemos] = useState(() => new Map());
-  const handIds = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && !isPhotoLot(f) && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
+  const handIds = !simOn ? "" : allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && !isPhotoLot(f) && ofPlace(f)).map((f) => `${f.id}:${f.calibration?.stalls?.length || 0}`).join(",");
   useEffect(() => {
-    const hand = allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && !isPhotoLot(f) && ofPlace(f));
+    const hand = !simOn ? [] : allFeeds.filter((f) => f.handBuilt && !f.camera && !f.estimated && !isPhotoLot(f) && ofPlace(f));
     // Lots already running keep their cars; new or rebuilt lots get new ones.
     setDemos((prev) => new Map(hand.map((f) => { const d = prev.get(f.id); return [f.id, d && d.statuses.size === (f.calibration?.stalls?.length || 0) ? d : demoFeed(f)]; })));
     if (!hand.length) return undefined;
@@ -591,7 +594,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return { ...f, demo: true, statuses: d.statuses, reading: d.reading };
   }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos, locked?.feedId, locked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const feedOcc = useMemo(() => {
-    const m = feedOccupancy(placeFeeds.filter((f) => !f.estimated && !isPhotoLot(f)).map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
+    const m = feedOccupancy(placeFeeds.filter((f) => !noLiveData(f)).map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
     for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
     for (const f of placeFeeds) if (f.demo && m.has(f.lotId)) m.set(f.lotId, { ...m.get(f.lotId), demo: true });
     return m;
@@ -1094,7 +1097,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     setParked(parkHere({ lat: ll.lat, lon: ll.lon, place: osm.name || "", placeKey: key, lotId: c.lot.lotId, lotName: lotObj?.name || c.lot.feed?.lotName || lotTitle(lotObj), feedId: c.lot.feedId, spaceId: c.space.id, spaceLabel: c.space.label, placeObj: placeObjNow() }));
     setConfirmPark(null);
     // Shared: every driver's map shows this space taken (when the server is there).
-    checkIn(c.lot.feedId, c.space.id).then((r) => { if (r) refreshCheckins(); });
+    checkIn(c.lot.feedId, c.space.id).then((r) => { if (r?.ok) refreshCheckins(); else if (r?.error) setError(`Saved on this phone only: ${r.error}`); });
   };
   const confirmNo = () => setConfirmPark((cf) => (cf.i + 1 < cf.cands.length ? { ...cf, i: cf.i + 1 } : { ...cf, picking: true }));
   const confirmSkip = () => { confirmPark?.fallback?.(); setConfirmPark(null); };
@@ -1699,7 +1702,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 {filters.length > 0 && !trip.options.length && <p className="rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
                 {shownTrip?.target && (
                   <p className="rounded-lg bg-brand-500/15 px-2.5 py-2 text-sm text-brand-50 ring-1 ring-brand-400/40">
-                    Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {shownTrip.chosen.lot.name || "this lot"}: the free space closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). {placeFeeds.find((f) => f.id === shownTrip.target.feedId)?.demo ? "Demo: made-up cars, no camera on this lot yet." : "The camera shows it free now."}
+                    Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {shownTrip.chosen.lot.name || "this lot"}: the {shownTrip.target.unconfirmed ? "space" : "free space"} closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). {placeFeeds.find((f) => f.id === shownTrip.target.feedId)?.demo ? "Demo: made-up cars, no camera on this lot yet." : shownTrip.target.unconfirmed ? "No camera on this lot: no driver has checked in there, but it is not confirmed free." : "The camera shows it free now."}
                   </p>
                 )}
                 {shownTrip?.full && <p className="rounded-lg bg-red-500/10 px-2.5 py-2 text-xs text-red-100 ring-1 ring-red-400/30">{trip.chosen.lot.name || "This lot"} is full right now (live camera). Pick another lot below.</p>}

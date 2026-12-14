@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
-import { overviewRows, overviewTotals } from "@/lib/staffOverview";
+import { busyTimes, overviewRows, overviewTotals } from "@/lib/staffOverview";
+import { fetchHistory } from "@/lib/checkins";
 
 const SOURCE_STYLE = {
   camera: "bg-emerald-500/15 text-emerald-200 ring-emerald-400/30",
@@ -18,6 +19,18 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
   const rows = useMemo(() => overviewRows(feeds, checkins), [feeds, checkins]);
   const totals = useMemo(() => overviewTotals(rows), [rows]);
   const [onlyProblems, setOnlyProblems] = useState(false);
+  // Check-in arrivals over the last 28 days (null: no server here, e.g. a local preview).
+  const ids = feeds.map((f) => f.id).filter((id) => id !== "test-feed").join(",");
+  const [history, setHistory] = useState(undefined);
+  useEffect(() => {
+    let live = true;
+    fetchHistory(ids.split(",")).then((h) => { if (live) setHistory(h); });
+    return () => { live = false; };
+  }, [ids]);
+  const busy = useMemo(() => (history ? busyTimes(history) : null), [history]);
+  const [hover, setHover] = useState(null);
+  const peak = busy ? Math.max(...busy.byHour) : 0;
+  const hl = (h) => `${(h % 12) || 12}${h < 12 ? "am" : "pm"}`;
   const shown = onlyProblems ? rows.filter((r) => r.problems.length) : rows;
   const tile = (value, label) => (
     <div className="rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-white/10">
@@ -42,6 +55,32 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
           {tile(totals.checkedIn, "drivers checked in now")}
           {tile(totals.needWork, "lots need work")}
         </div>
+        <section className="mx-4 mb-3 rounded-xl bg-white/[0.03] px-3 py-2 ring-1 ring-white/10" aria-label="Arrivals by hour">
+          <p className="flex flex-wrap items-baseline gap-x-2 text-xs font-semibold text-white">
+            Arrivals by hour
+            <span className="text-[11px] font-normal text-brand-100/70">
+              {busy ? `drivers who checked in, average per day over the last ${busy.days} day${busy.days === 1 ? "" : "s"} (${busy.total} check-ins)` : history === null ? "needs the app's server (not reachable here)" : "loading…"}
+            </span>
+          </p>
+          {busy && busy.total > 0 ? (
+            <div className="relative mt-2">
+              <div className="flex h-16 items-end gap-[2px]" onMouseLeave={() => setHover(null)}>
+                {busy.byHour.map((v, h) => (
+                  <div key={h} className="flex h-full flex-1 items-end" onMouseEnter={() => setHover(h)} onTouchStart={() => setHover(h)}
+                    role="img" aria-label={`${hl(h)}: ${v.toFixed(1)} arrivals a day`}>
+                    <div className={`w-full rounded-t-[4px] ${hover === h ? "bg-brand-300" : "bg-brand-400/80"}`} style={{ height: `${peak ? Math.max(v ? 4 : 0, (v / peak) * 100) : 0}%` }} />
+                  </div>
+                ))}
+              </div>
+              <div className="mt-1 flex justify-between text-[10px] text-brand-100/60"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div>
+              {hover !== null && (
+                <p className="pointer-events-none absolute -top-1 right-0 rounded bg-black/80 px-2 py-0.5 text-[11px] text-white ring-1 ring-white/15">
+                  {hl(hover)}–{hl((hover + 1) % 24)}: {busy.byHour[hover].toFixed(1)} a day
+                </p>
+              )}
+            </div>
+          ) : busy && <p className="mt-1 text-[11px] text-brand-100/60">No check-ins recorded yet. Busy times show here once drivers start checking in.</p>}
+        </section>
         <div className="flex flex-wrap items-center gap-2 px-4 pb-2 text-[11px] text-brand-100/80">
           {[["camera", "Camera"], ["photo", "Aerial photo"], ["hand", "Built by hand"], ["estimated", "Estimated"]].map(([k, label]) => (
             totals.bySource[k] ? <span key={k} className={`rounded-full px-2 py-0.5 ring-1 ${SOURCE_STYLE[k]}`}>{label}: {totals.bySource[k]}</span> : null
@@ -62,6 +101,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
                   </div>
                   <p className="mt-1 text-xs text-brand-100/80">
                     {r.spaces} spaces · {r.free || r.taken ? <><span className="text-green-300">{r.free} free</span> / <span className="text-red-300">{r.taken} taken</span></> : "status not known"} · {r.checkedIn} checked in
+                    {busy?.perLot[r.feedId]?.busiest && <> · busiest {busy.perLot[r.feedId].busiest}</>}
                   </p>
                   {r.problems.length ? r.problems.map((p) => <p key={p} className="mt-1 flex gap-1.5 text-xs text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{p}</p>)
                     : <p className="mt-1 flex items-center gap-1.5 text-xs text-green-300"><CheckCircle2 className="h-3.5 w-3.5" /> OK</p>}
@@ -71,7 +111,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
           </ul>
           <table className="hidden w-full border-separate border-spacing-y-1 text-left sm:table">
             <thead className="sticky top-0 bg-[#0e1524] text-[11px] uppercase tracking-wide text-brand-200/80">
-              <tr><th className="px-2 py-1">Lot</th><th className="px-2 py-1">Source</th><th className="px-2 py-1 text-right">Spaces</th><th className="px-2 py-1 text-right">Free / taken</th><th className="px-2 py-1 text-right">Check-ins</th><th className="px-2 py-1">Needs</th></tr>
+              <tr><th className="px-2 py-1">Lot</th><th className="px-2 py-1">Source</th><th className="px-2 py-1 text-right">Spaces</th><th className="px-2 py-1 text-right">Free / taken</th><th className="px-2 py-1 text-right">Check-ins</th><th className="px-2 py-1">Busiest</th><th className="px-2 py-1">Needs</th></tr>
             </thead>
             <tbody>
               {shown.map((r) => (
@@ -81,6 +121,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
                   <td className="px-2 py-2 text-right tabular-nums">{r.spaces}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{r.free || r.taken ? <><span className="text-green-300">{r.free}</span> / <span className="text-red-300">{r.taken}</span></> : <span className="text-brand-100/50">not known</span>}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{r.checkedIn}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-xs text-brand-100/80">{busy?.perLot[r.feedId]?.busiest || "—"}</td>
                   <td className="rounded-r-lg px-2 py-2 text-xs">
                     {r.problems.length ? r.problems.map((p) => <p key={p} className="flex gap-1.5 text-amber-200"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{p}</p>)
                       : <p className="flex items-center gap-1.5 text-green-300"><CheckCircle2 className="h-3.5 w-3.5" /> OK</p>}
@@ -93,7 +134,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
         </div>
         <footer className="border-t border-white/10 px-4 py-2 text-[11px] text-brand-100/60">
           Free / taken counts only real data: cameras and drivers&apos; check-ins (never demo cars). Tap a lot to open it on the map and fix it there.
-          How full lots get over the day is not recorded yet.
+          Busy times come only from check-ins, so they show when drivers who use the app arrive, not every car.
         </footer>
       </div>
     </div>
