@@ -136,7 +136,7 @@ export function createWorld(input = {}) {
   const fixedCams = [];
   if (C.fixed) {
     const res = RES[P.fixed.res] || RES["4k"];
-    const placed = input.fixedCameras || placeCameras(lot, { kind: "fixed", count: P.fixed.count ?? 400, height: P.fixed.height, mounts: ["new"], res, hfov1: P.fixed.hfov1, minCarPx: P.fixed.minCarPx, target: P.fixed.target }).cameras;
+    const placed = input.fixedCameras || placeCameras(lot, { kind: "fixed", count: P.fixed.count ?? 400, height: P.fixed.height, mounts: P.fixed.mounts || ["new"], res, hfov1: P.fixed.hfov1, minCarPx: P.fixed.minCarPx, target: P.fixed.target }).cameras;
     for (const c of placed) {
       const cam = { ...c, res, hfov1: c.hfov1 || P.fixed.hfov1 };
       cam.list = [];
