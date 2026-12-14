@@ -7,7 +7,9 @@
 import { builtInLots } from "../../src/lib/builtInLots.js";
 import { buildLaneGraph, deriveLot, normalizeCalibration, routeToStall } from "../../src/lib/vision/lot.js";
 
-export const W = 3840, H = 2160; // 4K camera
+export let W = 3840, H = 2160; // 4K camera (8K: setResolution(7680, 4320))
+/** The picture size every camera made after this call uses (live: importers see the new values). */
+export function setResolution(w, h) { W = w; H = h; }
 
 export function makeRand(seed = 1) {
   let s = seed;
