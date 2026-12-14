@@ -8,6 +8,8 @@ import { makePairCode, receivePhoneCamera } from "@/lib/phoneLink";
 import { DEFAULT_MODEL, detectVehiclesLocal, onDetectorStatus, preloadDetector, setDetectorModel, MODELS } from "@/lib/vision/vehicleDetector";
 import { createTracker } from "@/lib/vision/tracker";
 import { createGateCounter, insideNow, makeGateLine } from "@/lib/vision/gateCounter";
+import { createTagRegistry } from "@/lib/hybrid/tags";
+import { fingerprintFromPixels } from "@/lib/hybrid/appearance";
 import {
   assignVehiclesToStalls, createOccupancy, dedupeStalls, occupancyCounts, groundPoint, guessView, makeStallRow, nextRowLetter, stallIoU,
 } from "@/lib/vision/lot";
@@ -80,6 +82,12 @@ export default function LiveCamera({
   // Gate counting: cars crossing the line staff drew across the entrance.
   const gateRef = useRef({ key: "", counter: null });
   const [gate, setGate] = useState({ in: 0, out: 0, start: 0 });
+  // Entrance tags: each car crossing in gets a random tag and a colour/shape
+  // fingerprint (no plate); crossing out, the closest tag is matched and its
+  // data deleted, but only when the match is clear. Kept in this tab only.
+  const tagsRef = useRef(null);
+  if (!tagsRef.current) tagsRef.current = createTagRegistry();
+  const [tagNote, setTagNote] = useState(null); // { inside, last }
   const [tiling, setTiling] = useState("auto"); // auto | on | off
   const [tool, setTool] = useState(null);
   const [moreTools, setMoreTools] = useState(false);
@@ -433,7 +441,24 @@ export default function LiveCamera({
     if (gateRef.current.key !== gk) { gateRef.current = { key: gk, counter: gl ? createGateCounter(gl) : null }; setGate((g) => ({ ...g, in: 0, out: 0 })); }
     if (gateRef.current.counter && !isStill) {
       const gc = gateRef.current.counter.update(tracks, now);
-      if (gc.events.length) setGate((g) => ({ ...g, in: gc.in, out: gc.out }));
+      if (gc.events.length) {
+        setGate((g) => ({ ...g, in: gc.in, out: gc.out }));
+        let img = null;
+        try { img = el ? imagePixels(el, 640) : null; } catch { img = null; }
+        const reg = tagsRef.current, t0 = now / 1000;
+        let last = null;
+        for (const ev of gc.events) {
+          const tr = tracks.find((x) => x.key === ev.key);
+          const fp = img && tr ? fingerprintFromPixels(img, { x: (tr.x / 100) * img.width, y: (tr.y / 100) * img.height, w: (tr.w / 100) * img.width, h: (tr.h / 100) * img.height }) : null;
+          if (ev.dir === "in") last = `${reg.enter({ at: t0, fingerprint: fp }).id} in`;
+          else {
+            const m = reg.exit({ at: t0, fingerprint: fp });
+            last = m.sure ? `${m.tag.id} out (matched, deleted)` : "a car out (no clear match: no tag released)";
+          }
+        }
+        reg.purge(t0);
+        setTagNote({ inside: reg.size, last });
+      }
     }
     const c = occupancyCounts(cal.stalls, statuses);
     setCounts({ vehicles: tracks.filter((t) => t.state !== "lost").length, occupied: c.taken, free: c.open, ready: true });
@@ -890,6 +915,7 @@ export default function LiveCamera({
               <div className="rounded-lg bg-yellow-400/90 px-3 py-1.5 text-black" title="Cars counted at the gate line since counting started">
                 <div className="text-lg font-bold leading-none">{gate.in}↓ {gate.out}↑</div>
                 <div className="text-[9px] uppercase tracking-wider">in / out · ≈{insideNow(gate.start, gate.in, gate.out, calibration.stalls.length || Infinity)} inside</div>
+                {tagNote && <div className="mt-0.5 max-w-[11rem] text-[9px] leading-tight" title="Temporary tags: colour and shape only, no plates, deleted when the car is matched leaving">{tagNote.inside} tagged · {tagNote.last}</div>}
               </div>
             )}
             <div className="rounded-lg bg-black/75 px-3 py-1.5 text-brand-300">

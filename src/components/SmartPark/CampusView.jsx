@@ -39,6 +39,9 @@ import { makeTestFeed, stepTestFeed } from "@/lib/testFeed"; // TEST FEED
 import { MAPS_APPS, clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot } from "@/lib/parkedCar";
 import { parkingCandidates, polyCentre, spaceAt } from "@/lib/parkConfirm";
 import { checkIn, checkOut, fetchCheckins, withCheckins } from "@/lib/checkins";
+import { createLiveFusion } from "@/lib/hybrid/liveFusion";
+import { createParkDetector } from "@/lib/hybrid/phoneParking";
+import { fetchHolds, heldByOthers, holdSpace, releaseHold } from "@/lib/holds";
 import { Home } from "lucide-react";
 
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -610,7 +613,17 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [atEntrance, setAtEntrance] = useState(false);
   useEffect(() => {
     if (staff || !osm || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
-    const id = navigator.geolocation.watchPosition((p) => setMe({ lat: p.coords.latitude, lon: p.coords.longitude }), () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    // Drove, stopped, then walked: "Did you park here?" Drove off again: "Did you leave?"
+    // (A web page gets GPS speed only: no car Bluetooth or motion sensors, so this is a guess the driver confirms.)
+    let origin = null;
+    const det = createParkDetector({ onEvent: (e) => parkEventRef.current?.(e, origin) });
+    const id = navigator.geolocation.watchPosition((p) => {
+      const c = p.coords;
+      setMe({ lat: c.latitude, lon: c.longitude });
+      origin ??= { lat: c.latitude, lon: c.longitude, k: Math.cos((c.latitude * Math.PI) / 180) };
+      if (!Number.isFinite(c.speed)) return; // no speed from this phone: nothing to tell
+      det.push({ t: p.timestamp / 1000, x: (c.longitude - origin.lon) * 111320 * origin.k, y: (c.latitude - origin.lat) * 110540, speed: c.speed, acc: c.accuracy, heading: Number.isFinite(c.heading) ? c.heading : null });
+    }, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     return () => navigator.geolocation.clearWatch(id);
   }, [staff, Boolean(osm)]); // eslint-disable-line react-hooks/exhaustive-deps
   const meAt = useMemo(() => {
@@ -727,6 +740,30 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     return out;
   }, [osm, placeFeeds, feedOcc, near, checkins, parked?.feedId, parked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Beliefs per space (src/lib/hybrid): camera readings and check-ins fade
+  // with time, so a space counts as free for a trip only if it is very likely
+  // still free when the driver gets there.
+  const fusion = useRef(null);
+  if (!fusion.current) fusion.current = createLiveFusion({ minArriveFree: 0.98 });
+  const beliefs = useMemo(() => {
+    const now = Date.now();
+    for (const ll of liveLots) if (ll.feed?.reading?.at) fusion.current.update(ll.feedId, ll.spaces, { reading: ll.feed.reading, checkins: checkins[ll.feedId], now });
+    return { at: now };
+  }, [liveLots, checkins]);
+  // Soft holds: spaces other SmartPark drivers are on their way to (not reservations).
+  const [holds, setHolds] = useState({});
+  const [holdNote, setHoldNote] = useState(null);
+  const holdFeeds = liveLots.map((l) => l.feedId).join(",");
+  useEffect(() => {
+    if (!trip || !holdFeeds) return undefined;
+    let gone = false;
+    const get = async () => { const h = await fetchHolds(holdFeeds.split(",")); if (!gone && h) setHolds(h); };
+    get();
+    const id = setInterval(get, 15000);
+    return () => { gone = true; clearInterval(id); };
+  }, [Boolean(trip), holdFeeds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const heldOthers = useMemo(() => heldByOthers(holds), [holds]);
+
   // Staff: a lot's entrances, added by tapping the map where cars drive in.
   const [gateFor, setGateFor] = useState(null); // feed id while placing one
   const gatesOfFeed = (f) => { const c = normalizeCalibration(f?.calibration); return c.entrances.length ? c.entrances : c.entrance ? [c.entrance] : []; };
@@ -837,7 +874,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (!near) return { ...trip, target: null, far: true };
     const optionOf = (id) => trip.options.find((o) => o.lot.id === id);
     const usable = (o) => o && o.allowed !== false;
-    let best = null, guess = null; // guess: closest space with no live reading
+    let best = null, guess = null, maybe = null; // guess: closest space with no live reading; maybe: free at the last reading, but not sure to stay free
+    // Rough time to the space: straight-line distance at ~20 km/h, plus parking.
+    const etaTo = (c) => (meAt ? Math.hypot(c.x - meAt.x, c.y - meAt.y) * 1.4 / 5.5 + 20 : 90);
     const centreOf = (sp) => sp.poly.reduce((a, p) => ({ x: a.x + p.x / sp.poly.length, y: a.y + p.y / sp.poly.length }), { x: 0, y: 0 });
     // On the way to a space ("Take me there"): it stays the space while it is free.
     if (trip.locked) {
@@ -854,17 +893,25 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       if (trip.manual ? !ids.includes(trip.chosen.lot.id) : !ids.some((id) => usable(optionOf(id)))) continue;
       for (const sp of ll.spaces) {
         if ((sp.status !== "free" && sp.status !== "unknown") || sp.kind === "accessible" || sp.kind === "reserved") continue;
+        if (heldOthers.has(`${ll.feedId}|${sp.id}`)) continue; // another SmartPark driver is on the way
         const c = centreOf(sp);
         // the map lot the space is in (a lot plan can cover several)
         const inLot = ids.map(optionOf).find((o) => o && pointToPolygon(c, o.lot.outer).d < 3) || optionOf(ll.lotId) || null;
         if (trip.manual ? inLot?.lot.id !== trip.chosen.lot.id && ids.length > 1 : !usable(inLot)) continue;
         const g = pointToPolygon(c, trip.building.outer);
         const cand = { sp, c, ...g, ll, option: inLot || trip.chosen };
-        if (sp.status === "free") { if (!best || g.d < best.d) best = cand; }
-        else if (!guess || g.d < guess.d) guess = cand;
+        if (sp.status === "free") {
+          // Demo lots and lots with no timed reading: the reading as it is.
+          const sure = ll.feed?.demo || !ll.feed?.reading?.at || fusion.current.goodEnough(ll.feedId, sp.id, etaTo(c));
+          if (sure) { if (!best || g.d < best.d) best = cand; }
+          else if (!maybe || g.d < maybe.d) maybe = cand;
+        } else if (!guess || g.d < guess.d) guess = cand;
       }
     }
     // No camera reading right now: still take the driver to the closest space.
+    // Free at the last look but not sure to stay free: still a space, said honestly.
+    const unsure = !best && Boolean(maybe);
+    if (unsure) best = maybe;
     const unconfirmed = !best && Boolean(guess);
     if (unconfirmed) best = guess;
     if (!best) {
@@ -873,8 +920,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     }
     const walkMeters = Math.round(best.d * 1.3);
     const chosen = { ...best.option, from: best.c, to: best.at, distance: Math.round(best.d), walkMeters, walkMinutes: Math.max(1, Math.round(walkMeters / 1.3 / 60)), space: best.sp.label };
-    return { ...trip, chosen, options: trip.options.map((o) => (o.lot.id === chosen.lot.id ? chosen : o)), target: { spaceId: best.sp.id, label: best.sp.label, feedId: best.ll.feedId, lotId: best.ll.lotId, unconfirmed } };
-  }, [trip, liveLots, near]);
+    return { ...trip, chosen, options: trip.options.map((o) => (o.lot.id === chosen.lot.id ? chosen : o)), target: { spaceId: best.sp.id, label: best.sp.label, feedId: best.ll.feedId, lotId: best.ll.lotId, unconfirmed, unsure,
+      arrive: unsure ? fusion.current.arriveChance(best.ll.feedId, best.sp.id, etaTo(best.c)) : null, eta: Math.round(etaTo(best.c)),
+      row: String(best.sp.label || "").replace(/\d+/g, ""), rowFree: unsure ? best.ll.spaces.filter((x) => x.status === "free" && String(x.label || "").replace(/\d+/g, "") === String(best.sp.label || "").replace(/\d+/g, "")).length : 0 } };
+  }, [trip, liveLots, near, beliefs, heldOthers, meAt]);
   // "Take me there": into the guide screen of that space's lot, routed to it.
   const [insideTrip, setInsideTrip] = useState(null);
   // "Did you park here?" { cands: [{ lot, space, d }], i (the guess shown), picking (tap the map), accuracy, fallback (save without a space) }
@@ -890,7 +939,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const d = gates.map((e) => { const c = toCampus(e, ll.placement); return Math.hypot(c.x - meAt.x, c.y - meAt.y); });
       startAt = d.indexOf(Math.min(...d));
     }
-    setInsideTrip({ targetId: t.spaceId, label: t.label, test: !reallyNear, startAt, unconfirmed: Boolean(t.unconfirmed) });
+    setInsideTrip({ targetId: t.spaceId, label: t.label, test: !reallyNear, startAt, unconfirmed: Boolean(t.unconfirmed || t.unsure) });
+    // Tell other SmartPark drivers this space is taken by someone on the way (a soft hold, not a reservation).
+    setHoldNote(null);
+    if (!ll?.feed?.demo) holdSpace(t.feedId, t.spaceId, (t.eta || 90) + 120).then((r) => {
+      if (r?.taken) { setHolds((h) => ({ ...h, [t.feedId]: { ...(h[t.feedId] || {}), [t.spaceId]: { until: r.until || Date.now() + 300000, mine: false } } })); setHoldNote(`Another SmartPark driver is already heading to space ${t.label}. Go back to get another space.`); }
+      else if (r?.ok) setHoldNote(`Space ${t.label} is held for you among SmartPark drivers for ${Math.round(((t.eta || 90) + 120) / 60)} min. This is not a reservation: drivers without SmartPark can still take it.`);
+    });
     setTrip((x) => (x ? { ...x, locked: { spaceId: t.spaceId, feedId: t.feedId }, fly: false } : x));
     setInsideId(t.feedId);
     return true;
@@ -1163,6 +1218,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     const id = setTimeout(() => setPendingAsk(null), Math.max(0, pendingAsk.until - Date.now()));
     return () => clearTimeout(id);
   }, [pendingAsk, osm, liveLots]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The phone's own guess (GPS speed): parked → ask which space; drove off → offer "I've left".
+  const [leftAsk, setLeftAsk] = useState(false);
+  const parkEventRef = useRef(null);
+  parkEventRef.current = (e, origin) => {
+    if (!origin) return;
+    if (e.type === "parked" && !parked && !confirmPark) setPendingAsk({ lat: origin.lat + e.at.y / 110540, lon: origin.lon + e.at.x / (111320 * origin.k), accuracy: Math.max(5, e.acc || 10), until: Date.now() + 20000 });
+    if (e.type === "left" && parked) setLeftAsk(true);
+  };
   // "I've left": forget the car here and free its space for every driver.
   const leaveCar = () => {
     const had = parked?.spaceId;
@@ -1739,7 +1802,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 {filters.length > 0 && !trip.options.length && <p className="rounded-lg bg-white/[0.03] px-2.5 py-2 text-xs text-neutral-400">{filterHint(filters)}</p>}
                 {shownTrip?.target && (
                   <p className="rounded-lg bg-brand-500/15 px-2.5 py-2 text-sm text-brand-50 ring-1 ring-brand-400/40">
-                    Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {shownTrip.chosen.lot.name || "this lot"}: the {shownTrip.target.unconfirmed ? "space" : "free space"} closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). {placeFeeds.find((f) => f.id === shownTrip.target.feedId)?.demo ? "Demo: made-up cars, no camera on this lot yet." : shownTrip.target.unconfirmed ? "No camera on this lot: no driver has checked in there, but it is not confirmed free." : "The camera shows it free now."}
+                    Park in space <b className="text-green-300">{shownTrip.target.label}</b> in {shownTrip.chosen.lot.name || "this lot"}: the {shownTrip.target.unconfirmed ? "space" : shownTrip.target.unsure ? "probably free space" : "free space"} closest to {trip.building.name} ({shownTrip.chosen.walkMinutes} min walk). {placeFeeds.find((f) => f.id === shownTrip.target.feedId)?.demo ? "Demo: made-up cars, no camera on this lot yet." : shownTrip.target.unconfirmed ? "No camera on this lot: no driver has checked in there, but it is not confirmed free." : shownTrip.target.unsure ? `It was free at the last camera look, but SmartPark can't confirm it will still be free when you arrive (about ${Math.round((shownTrip.target.arrive || 0) * 100)}% likely).${shownTrip.target.rowFree > 1 && shownTrip.target.row ? ` Row ${shownTrip.target.row} has about ${shownTrip.target.rowFree} spaces that looked free.` : ""}` : "The camera shows it free now."}
                   </p>
                 )}
                 {shownTrip?.full && <p className="rounded-lg bg-red-500/10 px-2.5 py-2 text-xs text-red-100 ring-1 ring-red-400/30">{trip.chosen.lot.name || "This lot"} is full right now (live camera). Pick another lot below.</p>}
@@ -1934,6 +1997,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           <div className="min-h-0 flex-1 overflow-auto">
             <AerialDrop initial={{ blob: photoEdit.blob, calibration: photoEdit.feed.calibration }} onReady={(r) => r && setPhotoEdit((pe) => (pe ? { ...pe, cal: r.calibration } : pe))} />
           </div>
+        </div>
+      )}
+      {leftAsk && parked && (
+        <div className="fixed inset-x-3 z-[60] mx-auto flex max-w-md items-center gap-2 rounded-2xl bg-neutral-900/95 px-4 py-3 text-sm text-white shadow-2xl ring-1 ring-white/15"
+          style={{ top: "calc(env(safe-area-inset-top) + 76px)" }} role="status">
+          <span className="flex-1">Looks like you're driving again. Did you leave {parked.spaceLabel ? `space ${parked.spaceLabel}` : "your spot"}?</span>
+          <button type="button" onClick={() => { leaveCar(); setLeftAsk(false); }} className="shrink-0 rounded-full bg-brand-500 px-3 py-1.5 text-xs font-semibold">I've left</button>
+          <button type="button" onClick={() => setLeftAsk(false)} className="shrink-0 rounded-full px-3 py-1.5 text-xs ring-1 ring-white/20">No</button>
         </div>
       )}
       {cornersFor && (
@@ -2188,7 +2259,12 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings}
-          trip={insideTrip} onBack={() => { const done = insideTrip && insideFeed ? { feedId: insideFeed.id, spaceId: insideTrip.targetId } : null; if (done && !parked) askWhichSpace({ at: reallyNear ? meAt : null, guided: done }); setInsideId(null); setInsideTrip(null); setAtEntrance(false); setTrip((x) => (x?.locked ? { ...x, locked: null, fly: false } : x)); }} />}
+          trip={insideTrip} onBack={() => { const done = insideTrip && insideFeed ? { feedId: insideFeed.id, spaceId: insideTrip.targetId } : null; if (done && !parked) askWhichSpace({ at: reallyNear ? meAt : null, guided: done }); setInsideId(null); setInsideTrip(null); setAtEntrance(false); setTrip((x) => (x?.locked ? { ...x, locked: null, fly: false } : x)); if (holdNote) releaseHold(); setHoldNote(null); }} />}
+        {insideFeed && insideTrip && holdNote && (
+          <button type="button" onClick={() => setHoldNote(null)} className="fixed inset-x-3 bottom-[max(12px,env(safe-area-inset-bottom))] z-[70] mx-auto max-w-md rounded-xl bg-neutral-900/95 px-3 py-2 text-left text-xs text-neutral-100 shadow-2xl ring-1 ring-white/15">
+            {holdNote} <span className="text-neutral-400">(tap to hide)</span>
+          </button>
+        )}
         <p style={useSheet ? { bottom: `calc(${PEEK} + 6px)` } : undefined} className="absolute bottom-2 right-3 max-w-[90%] rounded bg-black/40 px-1.5 text-right text-[10px] sm:text-[11px] text-neutral-300 lg:bg-transparent lg:px-0 lg:text-neutral-400">
           Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">{ATTRIBUTION}</a>
           <span className="ml-2 text-neutral-500" title="App version">v {(() => { const v = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev"; return useSheet ? v.split(" ")[0] : v; })()}</span>

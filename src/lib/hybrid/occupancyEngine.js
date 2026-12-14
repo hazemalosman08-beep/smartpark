@@ -26,6 +26,8 @@ export const STATES = ["verified-available", "likely-available", "assigned", "un
 export const DEFAULT_SOURCES = {
   fixed: { sens: 0.98, spec: 0.98, direct: true },
   ptz: { sens: 0.98, spec: 0.98, direct: true },
+  // the app's camera page: a reading already smoothed over many frames (an assumption, not measured)
+  "camera-smoothed": { sens: 0.995, spec: 0.995, direct: true },
   driver: { sens: 0.97, spec: 0.9, direct: true }, // a driver's "I parked here"
 };
 // "The car known to be in this space left": P(it really was that car).
@@ -46,12 +48,13 @@ export function createOccupancyEngine({
   verified = { free: 0.03, occupied: 0.97 },
   likely = { free: 0.2, occupied: 0.8 },
   tags = null, // createTagRegistry(), optional
+  startAt = 0, // when the prior holds (seconds; the app passes "now")
 } = {}) {
   const S = new Map();
   for (const s of spaces) {
     S.set(s.id, {
       id: s.id, x: s.x, y: s.y, zone: s.zone ?? null, lat: s.lat ?? null, lon: s.lon ?? null,
-      p: prior, at: 0, obsAt: -Infinity, source: null, conf: 0, tagId: null,
+      p: prior, at: startAt, obsAt: -Infinity, source: null, conf: 0, tagId: null,
       hold: null, observedOcc: null, lastFlipAt: -Infinity,
     });
   }

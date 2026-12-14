@@ -183,3 +183,20 @@ test("navigator: verified space chosen and held; others skip it; zone guidance w
   const z = chooseSpace(e, spaces, { ...opts, now: 20000, by: "u3" });
   assert.notEqual(z.kind, "space");
 });
+
+test("live fusion: a fresh camera 'free' is good enough; an old one fades to unknown", async () => {
+  const { createLiveFusion } = await import("../../src/lib/hybrid/liveFusion.js");
+  const f = createLiveFusion();
+  const spaces = [{ id: "s1", label: "A1" }, { id: "s2", label: "A2" }, { id: "s3", label: "B1" }];
+  const t0 = 1_700_000_000_000;
+  const r = f.update("feed-x", spaces, { reading: { at: t0, spaces: [["s1", "f"], ["s2", "o"], ["s3", "u"]] }, checkins: {}, now: t0 + 2000 });
+  assert.equal(r.get("s1").state, "verified-available");
+  assert.equal(r.get("s2").state, "verified-occupied");
+  assert.equal(r.get("s3").state, "unknown");
+  assert.equal(f.goodEnough("feed-x", "s1", 20, t0 + 2000), true);
+  assert.equal(f.goodEnough("feed-x", "s3", 20, t0 + 2000), false);
+  const later = f.update("feed-x", spaces, { checkins: { s1: { at: t0 + 60_000 } }, now: t0 + 61_000 });
+  assert.notEqual(later.get("s1").state, "verified-available"); // a driver checked in there
+  const old = f.update("feed-x", spaces, { now: t0 + 3 * 3600_000 });
+  assert.equal(old.get("s2").state === "unknown" || old.get("s2").state === "likely-occupied", true);
+});
