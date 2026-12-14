@@ -23,6 +23,11 @@ const METRICS = {
   exitSure: (r) => r.reid?.sureShare, exitCorrect: (r) => r.reid?.sureCorrect, wrongRelease: (r) => r.reid?.wrongRelease, linkCorrect: (r) => r.reid?.linkCorrect, movesSeen: (r) => r.reid?.movesSeen,
   ptz: (r) => r.cameras.ptz, fixed: (r) => r.cameras.fixed, newPoles: (r) => r.cost.newPoles, capex: (r) => r.cost.capex, tco: (r) => r.cost.tco,
   fill: (r) => r.occupancy.meanFill, sec: (r) => r.sec,
+  latencyP50: (r) => r.latency.p50,
+  trackCompletion: (r) => r.tracking?.completion, trackCorrect: (r) => r.tracking?.confirmCorrect, trackLost: (r) => r.tracking?.lostShare,
+  trackReacquired: (r) => r.tracking?.reacquired, confirmDelay: (r) => r.tracking?.confirmDelayMean, maxPending: (r) => r.tracking?.maxPending,
+  maxLost: (r) => r.tracking?.maxLost, openAtEnd: (r) => r.tracking?.openAtEnd,
+  utilTracking: (r) => r.utilization?.tracking, utilSearch: (r) => r.utilization?.searchConfirm, utilVerify: (r) => r.utilization?.verifying, utilIdle: (r) => r.utilization?.idle,
 };
 export function summarize(plan) {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +41,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   if (process.argv.includes("--json")) console.log(JSON.stringify(s, null, 1));
   else {
     const f = (c, pct = true) => (c ? (pct ? `${(c.mean * 100).toFixed(1)}±${(((c.hi - c.lo) / 2) * 100).toFixed(1)}` : `${c.mean.toFixed(0)}`) : "-");
-    for (const g of s) console.log(Object.values(g.tags).join(" "), `| acc ${f(g.accuracy)} occ ${f(g.occupiedCorrect)} avail ${f(g.availableCorrect)} unk ${f(g.unknownShare)} falseAvail ${f(g.falseAvailable)} | guided ${f(g.guidedShare)} okOnArrival ${f(g.availableOnArrival)} toOccupied ${f(g.directedToOccupied)} | search app ${f(g.searchApp, false)}s other ${f(g.searchOther, false)}s | exitCorrect ${f(g.exitCorrect)} link ${f(g.linkCorrect)} | cams ptz ${f(g.ptz, false)} fixed ${f(g.fixed, false)} poles ${f(g.newPoles, false)} tco ${f(g.tco, false)}`);
+    const tracking = process.argv.includes("--tracking");
+    for (const g of s) if (tracking) console.log(Object.values(g.tags).join(" "), `| acc ${f(g.accuracy)} avail ${f(g.availableCorrect)} falseAvail ${f(g.falseAvailable)} | okOnArrival ${f(g.availableOnArrival)} toOcc ${f(g.directedToOccupied)} | lat50 ${f(g.latencyP50, false)}s | track done ${f(g.trackCompletion)} right ${f(g.trackCorrect)} lost ${f(g.trackLost)} reacq ${f(g.trackReacquired)} delay ${f(g.confirmDelay, false)}s maxWait ${f(g.maxPending, false)} maxLost ${f(g.maxLost, false)} | ptz use track ${f(g.utilTracking)} search ${f(g.utilSearch)} verify ${f(g.utilVerify)} idle ${f(g.utilIdle)} | tco ${f(g.tco, false)}`);
+    else for (const g of s) console.log(Object.values(g.tags).join(" "), `| acc ${f(g.accuracy)} occ ${f(g.occupiedCorrect)} avail ${f(g.availableCorrect)} unk ${f(g.unknownShare)} falseAvail ${f(g.falseAvailable)} | guided ${f(g.guidedShare)} okOnArrival ${f(g.availableOnArrival)} toOccupied ${f(g.directedToOccupied)} | search app ${f(g.searchApp, false)}s other ${f(g.searchOther, false)}s | exitCorrect ${f(g.exitCorrect)} link ${f(g.linkCorrect)} | cams ptz ${f(g.ptz, false)} fixed ${f(g.fixed, false)} poles ${f(g.newPoles, false)} tco ${f(g.tco, false)}`);
   }
 }

@@ -77,6 +77,7 @@ export function createVehicleTracker({ cams, spaces, engine, visibility, rand = 
     tasks: 0, gateTasks: 0, lostGate: 0, relocated: 0, confirmed: 0, confirmedDirect: 0, lost: 0, lostReasons: {}, reacquired: 0, gaveUp: 0, departed: 0,
     handoffs: 0, handoffFails: 0, idRecovered: 0, lowIdConfirms: 0, confirmTimes: [], pendingWait: [], maxPending: 0, maxActive: 0, maxLost: 0,
     camSec: { track: 0, search: 0, confirm: 0 }, camSecTotal: 0,
+    lostSet: new WeakSet(), // gate tasks lost at least once (counted)
   };
   const log = [];
   const counts = (t) => t.since >= O.countFrom;
@@ -136,7 +137,7 @@ export function createVehicleTracker({ cams, spaces, engine, visibility, rand = 
   function lose(t, now, why) {
     detach(t);
     t.state = "lost"; t.lostAt = now; t.lastSearch = -Infinity;
-    if (counts(t)) { stats.lost += 1; if (t.via === "gate" && !t.wasLost) stats.lostGate += 1; stats.lostReasons[why] = (stats.lostReasons[why] || 0) + 1; }
+    if (counts(t)) { stats.lost += 1; if (t.via === "gate" && !stats.lostSet.has(t)) { stats.lostGate += 1; stats.lostSet.add(t); } stats.lostReasons[why] = (stats.lostReasons[why] || 0) + 1; }
     if (t.via === "gate") t.wasLost = true;
     note({ type: "track-lost", at: now, tag: t.tagId, why });
   }
@@ -304,7 +305,7 @@ export function createVehicleTracker({ cams, spaces, engine, visibility, rand = 
       const tag = tags.get(t.tagId);
       if (!tag) { finish(t, now, "departed"); continue; }
       if (tag.confirmedSpace && tag.lastSeenAt >= t.lostAt) {
-        if (counts(t)) { if (t.via === "gate") { if (!t.reacq) stats.reacquired += 1; } else stats.relocated += 1; stats.confirmed += 1; }
+        if (counts(t)) { if (t.via === "gate") { if (!t.reacq && stats.lostSet.has(t)) stats.reacquired += 1; } else stats.relocated += 1; stats.confirmed += 1; }
         const i = spaces.findIndex((s) => s.id === tag.confirmedSpace);
         finish(t, now, "reacquired", i);
         continue;
@@ -367,7 +368,7 @@ export function createVehicleTracker({ cams, spaces, engine, visibility, rand = 
       // nothing readable there (hidden at that moment, or the car had not really stopped): look for it again around here
       const why = readable === false ? "confirm-unreadable" : "confirm-empty";
       t.state = "lost"; t.lostAt = now; t.lastSearch = -Infinity; t.pos = { x: spaces[spaceIndex].x, y: spaces[spaceIndex].y }; t.vel = { x: 0, y: 0 };
-      if (counts(t)) { stats.lost += 1; if (t.via === "gate" && !t.wasLost) stats.lostGate += 1; stats.lostReasons[why] = (stats.lostReasons[why] || 0) + 1; }
+      if (counts(t)) { stats.lost += 1; if (t.via === "gate" && !stats.lostSet.has(t)) { stats.lostGate += 1; stats.lostSet.add(t); } stats.lostReasons[why] = (stats.lostReasons[why] || 0) + 1; }
       if (t.via === "gate") t.wasLost = true;
       return { ok: false };
     }
@@ -429,7 +430,7 @@ export function createVehicleTracker({ cams, spaces, engine, visibility, rand = 
     const cs = camState.get(cam.id);
     cs.searchUntil = 0;
     attach(t, cam, now);
-    if (t.via === "gate" && !t.reacq) { if (counts(t)) stats.reacquired += 1; t.reacq = true; }
+    if (t.via === "gate" && !t.reacq) { if (counts(t) && stats.lostSet.has(t)) stats.reacquired += 1; t.reacq = true; }
     note({ type: "track-reacquired-moving", at: now, tag: t.tagId });
     return true;
   }
