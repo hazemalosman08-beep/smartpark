@@ -8,6 +8,7 @@ import FindMyCar from './pages/FindMyCar';
 import PhoneCamera from './pages/PhoneCamera';
 import Account from './pages/Account';
 import Privacy from './pages/Privacy';
+import HybridSim from './pages/HybridSim';
 
 function App() {
   return (
@@ -20,6 +21,7 @@ function App() {
           <Route path="/phone-camera" element={<PhoneCamera />} />
           <Route path="/account" element={<Account />} />
           <Route path="/privacy" element={<Privacy />} />
+          <Route path="/hybrid-sim" element={<HybridSim />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Router>

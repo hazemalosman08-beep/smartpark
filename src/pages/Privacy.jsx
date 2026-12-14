@@ -26,6 +26,14 @@ const SECTIONS = [
     "Aerial pictures and camera pictures stay on the device that added them. Only the spaces found in them, and whether each is free or taken, are used.",
     "When a phone is used as a lot camera, its video goes straight to the staff computer (peer to peer). A public connection service (PeerJS) and address helpers (Google and Cloudflare STUN) see the two devices' network addresses to connect them, never the video.",
   ]],
+  ["Entrance cameras and tags", [
+    "Where a lot counts cars at its entrance, each car crossing in gets a random tag (like T-4KQ7Z) with its colour, size and shape, so the space it parks in can be told apart when it leaves. Number plates are not read.",
+    "Tags stay in the memory of the staff device running the camera. When a car leaving is matched to its tag with confidence, the tag is deleted; tags not matched are deleted after 3 hours.",
+  ]],
+  ["Spaces held while you drive there", [
+    "When SmartPark sends you to a space, it tells other SmartPark drivers that space is taken for a few minutes so they are sent elsewhere. This is not a reservation: drivers without SmartPark can still park there.",
+    "The hold carries the lot, the space and your phone's random code in scrambled form, and ends by itself after at most 15 minutes or when you leave the guide.",
+  ]],
   ["Directions", [
     "Directions open in the maps app you choose (for example Apple Maps, Google Maps or Waze). That app receives the destination; its own privacy policy applies.",
   ]],
