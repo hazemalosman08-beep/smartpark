@@ -597,6 +597,8 @@ export class LotScene {
       // Gray: not checked yet or changing right now (unverified).
       const tone = !st || st.changing || st.status === "unknown" ? t.unknown : st.status === "occupied" ? t.taken : s.kind === "reserved" ? t.reserved : t.free;
       c.set(tone);
+      // "plain": no information, the space looks like it does to a driver (paint on asphalt).
+      if (st?.status === "plain") c.set(t.ground).lerp(new THREE.Color(t.line), 0.1);
       // Free spaces are a soft tint; taken ones stand out under their car.
       if (tone === t.free) c.lerp(new THREE.Color(t.ground), this.themeName === "dark" ? 0.45 : 0.35);
       for (let k = 0; k < 4; k += 1) col.setXYZ(i * 4 + k, c.r, c.g, c.b);
@@ -795,7 +797,7 @@ export class LotScene {
     const lotLen = route?.length > 1 ? route.reduce((s, p, i) => (i ? s + Math.hypot(p.x - route[i - 1].x, p.y - route[i - 1].y) : 0), 0) : 0;
     if (ego) {
       egoPose = { x: ego.x * this.m, z: ego.y * this.m, heading: ego.heading ?? 0 };
-      remaining = lotLen * this.m;
+      remaining = (Number.isFinite(ego.remaining) ? ego.remaining : lotLen) * this.m;
       this.ghostCar.group.visible = false;
     } else if (route?.length > 1 && !live) {
       // Route preview: a car drives the route at lot speed, then starts over.

@@ -14,7 +14,7 @@ const paintFor = (id) => {
  * a tracked car holds it) plus every tracked car that is not in a space,
  * gliding between tracker positions. Nothing moves unless the tracker says so.
  */
-export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0, insetBottom = 0 }) {
+export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], cars: carsOverride = null, guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0, insetBottom = 0 }) {
   const canvasRef = useRef(null);
   const engine = useRef(null);
   const progressRef = useRef(onProgress);
@@ -45,6 +45,8 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
   useEffect(() => {
     const e = engine.current;
     if (!e) return;
+    // The caller can say exactly which cars are where (a simulation's truth).
+    if (carsOverride) { e.setCars(carsOverride); return; }
     const cars = [];
     const placed = new Set();
     const byId = new Map(tracks.map((t) => [t.vehicle_id, t]));
@@ -64,7 +66,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
       cars.push({ key: t.vehicle_id, x: t.ground.x, y: t.ground.y, heading: t.heading ?? undefined, color: t.color || paintFor(t.vehicle_id), you: t.vehicle_id === driverId });
     }
     e.setCars(cars);
-  }, [lot, statuses, tracks, driverId]);
+  }, [lot, statuses, tracks, driverId, carsOverride]);
 
   const route = guidance?.route;
   const target = guidance?.target;
@@ -79,7 +81,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
     if (!driver?.ground) { engine.current?.setEgo(null); return; }
     const r = route || [];
     const heading = Number.isFinite(driver.heading) ? driver.heading : r.length > 1 ? Math.atan2(r[1].y - r[0].y, r[1].x - r[0].x) : 0;
-    engine.current?.setEgo({ x: driver.ground.x, y: driver.ground.y, heading });
+    engine.current?.setEgo({ x: driver.ground.x, y: driver.ground.y, heading, remaining: driver.remaining });
   }, [driver, route]);
 
   // The 2D and free views take the fingers; the others let the page scroll.

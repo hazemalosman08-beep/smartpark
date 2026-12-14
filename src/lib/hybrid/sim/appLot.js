@@ -3,7 +3,8 @@
 import { deriveLot } from "../../vision/lot.js";
 import { AISLE, LANE, SPACE_L, SPACE_W } from "./lotGen.js";
 
-export function simLotToApp(lot) {
+/** opts.building: also draw the main building (the door drivers walk to). The result has toApp(p): sim metres to the drawn lot. */
+export function simLotToApp(lot, { building = false } = {}) {
   const half = SPACE_W / 2, L = SPACE_L / 2;
   const stalls = lot.spaces.map((s) => {
     // side 0 faces the aisle above (front edge up), side 1 the aisle below
@@ -26,10 +27,16 @@ export function simLotToApp(lot) {
   const t = (p) => (turn ? { x: lot.W - p.x, y: lot.H - p.y } : { x: p.x, y: p.y });
   for (const s of stalls) s.poly = s.poly.map(t);
   for (const l of lanes) l.points = l.points.map(t);
-  return deriveLot({
+  const d = lot.dests[0];
+  const extra = building && d ? {
+    building: { ...t({ x: d.x, y: d.y > lot.H / 2 ? d.y - 10 : d.y + 10 }), name: d.id },
+    footprints: [{ id: "main", points: [{ x: d.x - d.w / 2, y: d.y - 10 }, { x: d.x + d.w / 2, y: d.y - 10 }, { x: d.x + d.w / 2, y: d.y + 10 }, { x: d.x - d.w / 2, y: d.y + 10 }].map(t) }],
+  } : {};
+  const out = deriveLot({
     ground: { quad: [{ x: 0, y: 0 }, { x: lot.W, y: 0 }, { x: lot.W, y: lot.H }, { x: 0, y: lot.H }], width: lot.W, length: lot.H },
-    stalls, lanes, entrances: lot.gates.map(t), entrance: t(gate),
+    stalls, lanes, entrances: lot.gates.map(t), entrance: t(gate), ...extra,
   });
+  return Object.assign(out, { toApp: t, turned: turn });
 }
 
 /** The engine's state of each space as the app's statuses (free / occupied / unknown). */

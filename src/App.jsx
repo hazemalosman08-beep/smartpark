@@ -10,6 +10,7 @@ import Account from './pages/Account';
 import Privacy from './pages/Privacy';
 import HybridSim from './pages/HybridSim';
 import EntranceSign from './pages/EntranceSign';
+import DriveCompare from './pages/DriveCompare';
 
 function App() {
   return (
@@ -24,6 +25,7 @@ function App() {
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/hybrid-sim" element={<HybridSim />} />
           <Route path="/sign" element={<EntranceSign />} />
+          <Route path="/drive" element={<DriveCompare />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Router>
