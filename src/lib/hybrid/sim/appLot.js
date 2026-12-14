@@ -20,6 +20,11 @@ export function simLotToApp(lot, { building = false } = {}) {
   for (let c = 1; c < lot.sectionsAcross; c += 1) xs.push(LANE + c * (lot.perRow * SPACE_W + LANE) - LANE / 2);
   xs.forEach((x, i) => lanes.push({ id: `lane-${i}`, points: [{ x, y: LANE / 2 }, { x, y: lot.H - LANE / 2 }] }));
   const gate = lot.gates[0];
+  // the road in from outside, 60 m straight out of each gate
+  for (const [i, g] of lot.gates.entries()) {
+    const out = g.y <= 0 ? { x: 0, y: -1 } : g.y >= lot.H ? { x: 0, y: 1 } : g.x <= 0 ? { x: -1, y: 0 } : { x: 1, y: 0 };
+    lanes.push({ id: `road-${i}`, points: [{ x: g.x, y: g.y }, { x: g.x + out.x * 60, y: g.y + out.y * 60 }] });
+  }
   // The 3D view looks up the map from its bottom edge. Turn the lot half way
   // round when the entrance is at the top, so the screen shows the lot the
   // way a driver coming in sees it (their left is the screen's left).

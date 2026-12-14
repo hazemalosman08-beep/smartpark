@@ -347,11 +347,11 @@ export class LotScene {
 
   setMode(mode) {
     if (mode === "top" && this.mode !== "top") this.top = null;
-    const relabel = (mode === "top") !== (this.mode === "top");
+    const relabel = (mode === "top") !== (this.mode === "top") || (mode === "cockpit") !== (this.mode === "cockpit");
     this.mode = mode;
     if (relabel && this.data.lot) { this.buildStatic(); this.buildMarker(); }
     // Straight down with a long lens: a flat map, with the 3D lot's look.
-    const fov = mode === "top" ? TOP_FOV : mode === "cockpit" ? 62 : 45;
+    const fov = mode === "top" ? TOP_FOV : mode === "cockpit" ? 55 : 45;
     if (this.camera.fov !== fov) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     this.controls.enabled = mode === "free";
     if (mode === "free") {
@@ -534,7 +534,8 @@ export class LotScene {
 
     // Entrance and buildings (destinations).
     const gates = gatesOf(lot);
-    for (const [i, gate] of gates.entries()) this.addPin(gate, gates.length > 1 ? `ENTRANCE ${i + 1}` : "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3, priority: 70 });
+    // From the driver's seat the entrance is the road itself: no pin standing in it.
+    if (this.mode !== "cockpit") for (const [i, gate] of gates.entries()) this.addPin(gate, gates.length > 1 ? `ENTRANCE ${i + 1}` : "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3, priority: 70 });
     for (const bld of this.embedded ? [] : lot.buildings || []) {
       const dest = this.data.destinationId ? bld.id === this.data.destinationId : bld === lot.buildings[0];
       this.addPin(bld, bld.name.toUpperCase(), { bg: dest ? "#f59e0b" : "#78716c", fg: dest ? "#1c1917" : "#fff", height: footprints.some((f) => inside(bld, f.outer)) ? BUILDING_HEIGHT + 3 : 4, priority: dest ? 90 : 40 });
@@ -757,12 +758,27 @@ export class LotScene {
     return { pos: p.clone().addScaledVector(dir, -back).setY(up), look: p.clone().addScaledVector(dir, ahead) };
   }
 
-  // From the driver's seat: eyes 1.2 m up, looking down the road (ego.look turns the head).
+  // From the driver's seat (left-hand drive): eyes 1.15 m up, 0.37 m left of the
+  // car's middle, a little behind its centre; ego.look turns the head.
   cockpitView(ego) {
     const h = ego.heading + (ego.look || 0);
-    const p = new THREE.Vector3(ego.x, 0, ego.z);
-    const pos = p.clone().addScaledVector(new THREE.Vector3(Math.cos(ego.heading), 0, Math.sin(ego.heading)), 0.3).setY(1.2);
-    return { pos, look: pos.clone().addScaledVector(new THREE.Vector3(Math.cos(h), 0, Math.sin(h)), 25).setY(0.8) };
+    const dx = Math.cos(ego.heading), dz = Math.sin(ego.heading);
+    const pos = new THREE.Vector3(ego.x - dx * 0.2 + dz * 0.37, 1.15, ego.z - dz * 0.2 - dx * 0.37);
+    return { pos, look: pos.clone().addScaledVector(new THREE.Vector3(Math.cos(h), 0, Math.sin(h)), 30).setY(0.75) };
+  }
+
+  /** true: no easing anywhere (cars and camera jump to where they are told), for frame-by-frame capture. */
+  setSnap(on) { this.snap = Boolean(on); }
+
+  /** Draw the whole lot from the bird view once, at w x h, and return the canvas (for a picture of it). */
+  renderStill(w, h) {
+    if (!this.data.lot) return null;
+    this.resize(w, h);
+    this.fitBird(true);
+    for (const car of this.cars.values()) { car.x = car.tx; car.z = car.tz; car.h = car.th; }
+    this.frame(0);
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement;
   }
 
   /**
@@ -804,7 +820,7 @@ export class LotScene {
     const time = this.clock.elapsedTime;
     if (!this.data.lot) { if (!this.embedded) this.renderer.render(this.scene, this.camera); return; }
     // Cars glide to their latest tracked positions.
-    const k = 1 - Math.exp(-dt * 5);
+    const k = this.snap ? 1 : 1 - Math.exp(-dt * 5);
     if (this.carMeshes) {
       const { body, dark, shadow } = this.carMeshes;
       const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
@@ -890,7 +906,8 @@ export class LotScene {
     } else {
       const want = this.mode === "top" ? this.topView() : this.mode === "cockpit" && egoPose ? this.cockpitView(egoPose) : this.mode === "driver" && egoPose ? this.driverView(egoPose, remaining) : this.birdView();
       // The 2D view follows the fingers closely; the driver's own eyes move with the car.
-      const kc = 1 - Math.exp(-dt * (this.mode === "top" ? 18 : this.mode === "cockpit" ? 9 : this.mode === "driver" ? 3 : 2.2));
+      // From the seat the eyes are fixed to the car: no easing (it would lag on bends).
+      const kc = this.snap || this.mode === "cockpit" ? 1 : 1 - Math.exp(-dt * (this.mode === "top" ? 18 : this.mode === "driver" ? 3 : 2.2));
       this.cam.pos.lerp(want.pos, kc);
       this.cam.look.lerp(want.look, kc);
       this.camera.position.copy(this.cam.pos);

@@ -14,7 +14,7 @@ const paintFor = (id) => {
  * a tracked car holds it) plus every tracked car that is not in a space,
  * gliding between tracker positions. Nothing moves unless the tracker says so.
  */
-export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], cars: carsOverride = null, props = null, guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0, insetBottom = 0 }) {
+export default function Guide3D({ lot, features, scene, rect, statuses, tracks = [], cars: carsOverride = null, props = null, snap = false, guidance, destinationId, theme = "dark", mode = "bird", onProgress, resetKey = 0, insetBottom = 0 }) {
   const canvasRef = useRef(null);
   const engine = useRef(null);
   const progressRef = useRef(onProgress);
@@ -40,6 +40,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
   useEffect(() => { engine.current?.setStatuses(statuses); }, [statuses]);
   useEffect(() => { engine.current?.setMode(mode); }, [mode]);
   useEffect(() => { engine.current?.setProps(props || []); }, [props]);
+  useEffect(() => { engine.current?.setSnap(snap); }, [snap]);
   useEffect(() => { if (resetKey) engine.current?.resetView(); }, [resetKey]);
 
   const driverId = guidance?.driver?.vehicle_id || null;
