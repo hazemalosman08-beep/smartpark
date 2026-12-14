@@ -152,7 +152,7 @@ if (!isMainThread) {
   const xs = stalls.map((s) => s.c.x), ys = stalls.map((s) => s.c.y);
   for (let x = Math.min(...xs); x <= Math.max(...xs); x += AIM_STEP) for (let y = Math.min(...ys); y <= Math.max(...ys); y += AIM_STEP)
     if (stalls.some((s) => Math.hypot(s.c.x - x, s.c.y - y) < 8)) aims.push({ x, y });
-  const maxAim = Math.max(75, HGT * 3);
+  const maxAim = Number(get("max-aim", 160)); // aim points up to this far from the pole (m)
 
   // ---- per pole spot, its options (in parallel) ----
   const T = Math.max(1, cpus().length);
