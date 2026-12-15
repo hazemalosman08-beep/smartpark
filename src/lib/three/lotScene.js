@@ -411,7 +411,9 @@ export class LotScene {
         this.groundTexture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
         this.groundUrl = url;
       }
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(rect.w * this.m, rect.h * this.m), new THREE.MeshBasicMaterial({ map: this.groundTexture }));
+      // see: a photo being lined up on the map, see-through so the lot under it shows.
+      const see = sceneImages.see;
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(rect.w * this.m, rect.h * this.m), new THREE.MeshBasicMaterial({ map: this.groundTexture, transparent: Boolean(see), opacity: see ? 0.6 : 1, depthWrite: !see }));
       plane.rotation.x = -Math.PI / 2;
       plane.position.set(cx, 0, cz);
       g.add(plane);

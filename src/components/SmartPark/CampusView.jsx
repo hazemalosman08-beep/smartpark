@@ -124,7 +124,7 @@ const isPhotoLot = (f) => Boolean(f?.calibration?.imageRights) && !f.camera;
 // No camera and no made-up cars: spaces are unknown until drivers check in.
 const noLiveData = (f) => !f.camera && !f.demo && f.id !== "test-feed" && (f.estimated || f.handBuilt || isPhotoLot(f));
 
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null, onEditPhoto = null }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null, onEditPhoto = null, onAlign = null }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   // A lot built on another device: everyone sees it; only that device edits it.
@@ -185,16 +185,25 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
       )}
       {staff && mine && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
+          {onAlign && feed.aligning && (
+            <p className="mb-2 rounded-md bg-amber-400/15 px-2 py-1.5 text-left text-[11px] text-amber-100 ring-1 ring-amber-300/30">
+              Your photo is on the map. Line it up with the lot (Turn, ↺ ↻, Bigger/Smaller, arrows), then press <b>Done</b>. After that only the spaces show.
+            </p>
+          )}
           {onCorners && (
             <button onClick={onCorners} className="mb-2 w-full rounded-md bg-brand-500 px-2 py-1.5 text-xs font-semibold text-white hover:bg-brand-400">Line up: tap the photo's 2 top corners on the map</button>
           )}
           <p className="mb-1">{onCorners ? "Then fine-tune:" : "Line the spaces up with the lot:"}</p>
           <div className="flex flex-wrap justify-center gap-1">
             {[["Turn", { rot: ((pl.rot || 0) + 1) % 4 }], ["Flip", { flip: !pl.flip }], ["Smaller", { size: (pl.size || 1) / 1.1 }], ["Bigger", { size: (pl.size || 1) * 1.1 }],
+              ...(onAlign ? [["↺ 2°", { tilt: (pl.tilt || 0) - 2 }], ["↻ 2°", { tilt: (pl.tilt || 0) + 2 }], ["↺ ½°", { tilt: (pl.tilt || 0) - 0.5 }], ["↻ ½°", { tilt: (pl.tilt || 0) + 0.5 }]] : []),
               ["↑", { dy: (pl.dy || 0) - 4 }], ["↓", { dy: (pl.dy || 0) + 4 }], ["←", { dx: (pl.dx || 0) - 4 }], ["→", { dx: (pl.dx || 0) + 4 }]].map(([t, patch]) => (
               <button key={t} onClick={() => place(patch)} className="rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">{t}</button>
             ))}
           </div>
+          {onAlign && (feed.aligning
+            ? <button onClick={() => onAlign(false)} className="mt-2 w-full rounded-md bg-green-500 px-2 py-1.5 text-xs font-semibold text-white hover:bg-green-400">Done: keep the spaces here</button>
+            : <button onClick={() => onAlign(true)} className="mt-2 w-full rounded-md px-2 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Line up again with the photo</button>)}
         </div>
       )}
       {staff && mine && feed?.handBuilt && onGate && (
@@ -823,7 +832,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     onUpdateFeed?.(f, { calibration: { ...f.calibration, stalls: cal.stalls } });
     setGateDone(`${f.lotName || "The lot"}: ${cal.stalls.length} spaces saved ✓`);
   };
-  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f), ...(isPhotoLot(f) ? { onEditPhoto: editPhoto } : {}) } : {});
+  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f), ...(isPhotoLot(f) ? { onEditPhoto: editPhoto, onAlign: (on) => onUpdateFeed(f, { aligning: on }) } : {}) } : {});
   const groundFor = () => (gateFor ? (pt) => gateRef.current?.(pt) : cornersFor ? (pt) => cornerRef.current?.(pt) : null);
   useEffect(() => { if (engine.current) engine.current.onGround = groundFor(); }, [gateFor, cornersFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gateDone, setGateDone] = useState("");
@@ -2260,7 +2269,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </div>
         )}
         {liveLots.map((l) => (
-          <FeedGuide key={l.feedId} engine={engine} feed={l.feed} lot={l.plan} statuses={l.statuses} placement={l.placement}
+          <FeedGuide key={l.feedId} engine={engine} feed={l.feed} lot={l.plan} statuses={l.statuses} placement={l.placement} showPhoto={staff && Boolean(l.feed.aligning)}
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings}

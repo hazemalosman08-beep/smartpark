@@ -246,7 +246,8 @@ export default function Home() {
     if (!f) return;
     if (blob) await feedPictures.save(f.id, blob);
     const { stage, aerialCal, cameraCal, aerialGeo, ...rest } = f; // eslint-disable-line no-unused-vars
-    const lot = { ...rest, calibration: withFeedId(cal, f.id), handBuilt: true, aerial: true, geo, camera: null, reading: null, updatedAt: new Date().toISOString(), share: "saving" };
+    // aligning: the photo shows on the map until staff line it up and press Done.
+    const lot = { ...rest, calibration: withFeedId(cal, f.id), handBuilt: true, aerial: true, geo, aligning: !geo, camera: null, reading: null, updatedAt: new Date().toISOString(), share: "saving" };
     setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), lot]);
     setFeedSetup(null);
     shareLot(lot);

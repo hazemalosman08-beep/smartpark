@@ -8,6 +8,8 @@
 // a camera's picture can face any way.
 
 const SPACE_WIDTH_M = 2.5;
+// Staff fine turn (degrees, on top of the quarter turns), for lining a photo up.
+const tiltOf = (adjust) => ((adjust?.tilt || 0) * Math.PI) / 180;
 
 function hull(pts) {
   const p = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
@@ -60,7 +62,7 @@ export function placementFor(stalls, lotOuter, adjust = {}, { fill = null } = {}
   const scale = Math.min(real, fit) * (adjust.size || 1);
   return {
     pcx: a.cx, pcy: a.cy, cx: b.cx + (adjust.dx || 0), cy: b.cy + (adjust.dy || 0),
-    angle: b.angle - a.angle + ((adjust.rot || 0) * Math.PI) / 2, scale, sx: scale, sy: scale, flip: Boolean(adjust.flip),
+    angle: b.angle - a.angle + ((adjust.rot || 0) * Math.PI) / 2 + tiltOf(adjust), scale, sx: scale, sy: scale, flip: Boolean(adjust.flip),
   };
 }
 
@@ -74,7 +76,7 @@ function fillPlacement(fill, lotOuter, adjust) {
   const sx = ((along ? b.long : b.short) / fill.w) * k, sy = ((along ? b.short : b.long) / fill.h) * k;
   return {
     pcx: fill.w / 2, pcy: fill.h / 2, cx: b.cx + (adjust.dx || 0), cy: b.cy + (adjust.dy || 0),
-    angle: b.angle + (q * Math.PI) / 2, scale: Math.sqrt(sx * sy), sx, sy, flip: Boolean(adjust.flip),
+    angle: b.angle + (q * Math.PI) / 2 + tiltOf(adjust), scale: Math.sqrt(sx * sy), sx, sy, flip: Boolean(adjust.flip),
   };
 }
 
@@ -308,7 +310,7 @@ export function autoToPlacement(auto, bounds, adjust = {}) {
   const k = (adjust.size || 1) * auto.mpu;
   return {
     pcx: auto.pcx, pcy: auto.pcy, cx: (auto.lon - lon0) * kx + (adjust.dx || 0), cy: -(auto.lat - lat0) * ky + (adjust.dy || 0),
-    angle: auto.angle + ((adjust.rot || 0) * Math.PI) / 2, flip: Boolean(auto.flip) !== Boolean(adjust.flip), scale: k, sx: k, sy: k,
+    angle: auto.angle + ((adjust.rot || 0) * Math.PI) / 2 + tiltOf(adjust), flip: Boolean(auto.flip) !== Boolean(adjust.flip), scale: k, sx: k, sy: k,
   };
 }
 

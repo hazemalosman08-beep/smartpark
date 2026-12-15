@@ -14,14 +14,15 @@ const paintFor = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + 
  * hands it to the campus 3D map with the spaces' statuses, the parked cars,
  * where it sits on the map, and the route to the chosen space.
  */
-export default function FeedGuide({ engine, feed, lot, statuses, placement, targetId }) {
+export default function FeedGuide({ engine, feed, lot, statuses, placement, targetId, showPhoto = false }) {
   const [picture, setPicture] = useState(null);
   // A lot made from an aerial photo (no camera): on the map only its spaces are
-  // drawn, on the map's own lot surface, like a lot built by hand. The photo
-  // redrawn as ground covered the lot and hid spaces.
+  // drawn, on the map's own lot surface, like a lot built by hand. While staff
+  // line it up (showPhoto) the photo itself is shown under them, as it is.
   const photoOnly = Boolean(feed.calibration?.imageRights) && !feed.camera;
+  const rawPhoto = photoOnly && showPhoto;
   useEffect(() => {
-    if (photoOnly) { setPicture(null); return undefined; }
+    if (photoOnly && !rawPhoto) { setPicture(null); return undefined; }
     let url = null, gone = false, tries = 0, timer = null;
     // Just saved: the picture may still be being written; try again shortly.
     const load = () => feedPictures.load(feed.id).then(async (blob) => {
@@ -35,7 +36,7 @@ export default function FeedGuide({ engine, feed, lot, statuses, placement, targ
     });
     load();
     return () => { gone = true; clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
-  }, [feed.id, photoOnly]);
+  }, [feed.id, photoOnly, rawPhoto]);
   const [warped, setWarped] = useState(null);
   useEffect(() => {
     if (!picture || !lot.rectified) { setWarped(null); return undefined; }
@@ -49,8 +50,11 @@ export default function FeedGuide({ engine, feed, lot, statuses, placement, targ
     if (lot.rectified) return warped;
     return { href: picture.url, x: 0, y: 0, w: 100 * (aspect || picture.width / picture.height), h: 100 };
   }, [picture, lot, warped, aspect]);
-  const { scene, features, rect } = useScene(backdrop, lot);
-  const sceneImages = useMemo(() => (scene ? { dark: scene.dark, light: scene.light } : null), [scene]);
+  const styled = useScene(rawPhoto ? null : backdrop, lot);
+  const rawRect = useMemo(() => (rawPhoto && backdrop ? { x: backdrop.x, y: backdrop.y, w: backdrop.w, h: backdrop.h } : null), [rawPhoto, backdrop]);
+  const rawImages = useMemo(() => (rawRect ? { dark: backdrop.href, light: backdrop.href, see: true } : null), [rawRect, backdrop]);
+  const { scene, features, rect } = rawPhoto ? { scene: null, features: null, rect: rawRect } : styled;
+  const sceneImages = useMemo(() => (rawImages || (scene ? { dark: scene.dark, light: scene.light } : null)), [rawImages, scene]);
   const graph = useMemo(() => buildLaneGraph(lot.lanes), [lot]);
   const cars = useMemo(() => lot.stalls.filter((s) => statuses.get(s.id)?.status === "occupied")
     .map((s) => ({ key: `stall:${s.id}`, x: s.centroid.x, y: s.centroid.y, heading: s.heading, color: paintFor(s.id) })), [lot, statuses]);
