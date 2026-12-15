@@ -9,6 +9,7 @@ import { detectVehiclesLocal } from "@/lib/vision/vehicleDetector";
 import { detectSatelliteSpaces } from "@/lib/vision/spaceModel";
 import { mergeSpaces } from "@/lib/vision/hybrid";
 import { fillLotAuto, labelNew, roughCapacity, templatesFrom } from "@/lib/vision/latticeFill";
+import { combineSpaces, detectLayout, layoutToStalls } from "@/lib/vision/parkingLayoutAdapter";
 
 // Spaces seen from above, found the same way as from a camera picture: the
 // parked cars (car detector) plus the painted lines (general finder). The
@@ -48,6 +49,8 @@ export async function findSpaces(img, mask = null) {
     x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height);
     x.globalCompositeOperation = "source-over";
   }
+  // The parking layout module searches the same picture in a worker meanwhile.
+  const layoutSearch = detectLayout(x.getImageData(0, 0, c.width, c.height), mask).catch(() => null);
   const sat = findSatelliteStalls(x.getImageData(0, 0, c.width, c.height));
   const satStalls = sat.stalls.map((st) => ({ ...st, label: `${st.row}${st.index}`, id: `${st.row}${st.index}-${Math.random().toString(36).slice(2, 7)}`, auto: true }));
   // Parked cars (boxes in % of the picture, so the same on the scaled canvas).
@@ -66,6 +69,12 @@ export async function findSpaces(img, mask = null) {
       // Spaces from the earlier finders turned or sized unlike the lot's own pattern are dropped.
       if (fill.stalls.length) best = { ...best, stalls: [...fill.kept, ...labelNew(fill.stalls, fill.kept)] };
     }
+  } catch { /* the result so far stands */ }
+  // The layout module's rows: the fuller of the two results is kept, and the
+  // other fills its gaps (spaces turned the same way, not overlapping).
+  try {
+    const layout = layoutToStalls(await layoutSearch);
+    if (layout.length) best = { ...best, stalls: combineSpaces(best.stalls, layout, c.width / c.height).stalls };
   } catch { /* the result so far stands */ }
   // A trained satellite model (if deployed) adds the spaces the rules missed.
   try {
@@ -303,7 +312,7 @@ export default function AerialDrop({ onReady, initial = null }) {
             {found && !cropping && (
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
                 {cropped && meta.current?.mask?.length >= 3 && <path d={`M0,0H100V100H0Z M${meta.current.mask.map((q) => `${q.x},${q.y}`).join(" L")}Z`} fill="rgba(0,0,0,0.5)" fillRule="evenodd" />}
-                {found.calibration.stalls.map((s) => <polygon key={s.id} points={s.poly.map((q) => `${q.x},${q.y}`).join(" ")} fill={s.auto === false ? "rgba(56,189,248,0.3)" : "rgba(34,197,94,0.25)"} stroke={s.auto === false ? "#38bdf8" : "#4ade80"} strokeWidth="0.2" />)}
+                {found.calibration.stalls.map((s) => <polygon key={s.id} points={s.poly.map((q) => `${q.x},${q.y}`).join(" ")} fill={s.auto === false ? "rgba(56,189,248,0.3)" : s.inferred ? "rgba(251,191,36,0.25)" : "rgba(34,197,94,0.25)"} stroke={s.auto === false ? "#38bdf8" : s.inferred ? "#fbbf24" : "#4ade80"} strokeWidth="0.2" strokeDasharray={s.inferred ? "0.6 0.4" : undefined} />)}
               </svg>
             )}
             {found && !cropping && tool && (
@@ -404,7 +413,7 @@ export default function AerialDrop({ onReady, initial = null }) {
           : error ? <span className="text-rose-200">{error}</span>
           : found && note ? <><b>{found.calibration.stalls.length}</b> spaces. {note}</>
           : found && initial ? <><b>{found.calibration.stalls.length}</b> spaces. Fix any mistakes with the tools above, then press <b>Save</b>.</>
-          : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, fix any mistakes below, then press <b>Next</b>.</>
+          : found ? <>Found <b>{found.calibration.stalls.length}</b> spaces{found.calibration.stalls.some((s) => s.inferred) ? <> (<span className="text-amber-300">{found.calibration.stalls.filter((s) => s.inferred).length} dashed yellow</span> were guessed across a faded line: check them)</> : null}. Use <b>Crop to the lot</b> so only the lot is searched and it fills the lot on the map exactly, fix any mistakes below, then press <b>Next</b>.</>
           : null}
       </p>
     </div>
