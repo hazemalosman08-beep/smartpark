@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
 import { READING_MAX_AGE_MS, readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
-import { buildingAt, distToLot, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
+import { buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
 import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, mergeDrafts, osmIdOf, saveStore, spaceKind, toGeoJson, visibleRecords } from "@/lib/world/lotDrafts";
 
@@ -207,6 +207,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   // ---- Tap a building: its closest parking ----
   const [campusBuildings, setCampusBuildings] = useState([]);
   useEffect(() => { fetch(`${BASE}campus.json`).then((r) => r.json()).then((c) => setCampusBuildings(c.buildings || [])).catch(() => {}); }, []);
+  const campusHeights = useMemo(() => campusBuildingHeights(campusBuildings), [campusBuildings]);
   const lotsRef = useRef([]);
   lotsRef.current = worldLots;
   useEffect(() => {
@@ -217,16 +218,20 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       const lots = lotsRef.current;
       if (lots.some((l) => l.ring?.length >= 4 && inRing(at, l.ring))) return; // a lot: World selects it
       let b = buildingAt(campusBuildings, at);
-      if (!b) {
+      if (b) {
+        const i = campusBuildings.findIndex((x) => x[1] === b.ring);
+        b.height = campusHeights[i] ?? 10;
+      } else {
         const f = api.map.queryRenderedFeatures(e.point).find((x) => /building/i.test(x.sourceLayer || x.layer?.id || ""));
-        if (f) b = { name: f.properties?.name || "", centre: at };
+        const ring = f?.geometry?.type === "Polygon" ? f.geometry.coordinates[0] : f?.geometry?.type === "MultiPolygon" ? f.geometry.coordinates[0][0] : null;
+        if (f) b = { name: f.properties?.name || "", centre: at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
-      setNear({ name: b.name || "This building", list: nearestLots(lots, b.centre, 4) });
+      setNear({ name: b.name || "This building", list: nearestLots(lots, b.centre, 4), shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
     };
     api.map.on("click", onClick);
     return () => api.map.off("click", onClick);
-  }, [state, campusBuildings]);
+  }, [state, campusBuildings, campusHeights]);
 
   // ---- Directions in the phone's maps app (asked the first time, then remembered) ----
   const [mapsApp, setMapsApp] = useState(() => pref("smartpark.mapsApp"));
@@ -357,9 +362,15 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     // Made in World's own window: its MapLibre does not take objects from this one.
     const win = frameRef.current?.contentWindow;
     if (win) data = win.JSON.parse(JSON.stringify(data));
-    const ids = ["sp-near-glow", "sp-near-line", "sp-near-dot"];
+    // The tapped building in yellow: drawn just outside its own walls and roof.
+    const shape = near.shape;
+    let bdata = shape?.ring?.length >= 4 ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [growRing(shape.ring, 0.7)] } } : null;
+    if (bdata && win) bdata = win.JSON.parse(JSON.stringify(bdata));
+    const ids = ["sp-bldg", "sp-near-glow", "sp-near-line", "sp-near-dot"];
     const add = () => {
       try {
+        if (bdata && !map.getSource("sp-bldg")) map.addSource("sp-bldg", { type: "geojson", data: bdata });
+        if (bdata && !map.getLayer("sp-bldg")) map.addLayer(win ? win.JSON.parse(JSON.stringify({ id: "sp-bldg", type: "fill-extrusion", source: "sp-bldg", paint: { "fill-extrusion-color": "#facc15", "fill-extrusion-height": shape.height + 0.8, "fill-extrusion-base": shape.base || 0, "fill-extrusion-opacity": 0.95 } })) : null);
         if (!map.getSource("sp-near")) map.addSource("sp-near", { type: "geojson", data });
         const poly = data.geometry.type === "Polygon";
         if (poly && !map.getLayer("sp-near-glow")) map.addLayer({ id: "sp-near-glow", type: "line", source: "sp-near", paint: { "line-color": "#3b82f6", "line-width": 12, "line-opacity": 0.35, "line-blur": 4 } });
@@ -367,12 +378,12 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         if (!poly && !map.getLayer("sp-near-dot")) map.addLayer({ id: "sp-near-dot", type: "circle", source: "sp-near", paint: { "circle-radius": 14, "circle-color": "rgba(59,130,246,0.25)", "circle-stroke-color": "#3b82f6", "circle-stroke-width": 4 } });
       } catch { /* style still loading: added on its next styledata */ }
     };
-    try { if (map.getSource("sp-near")) map.getSource("sp-near").setData(data); } catch { /* none yet */ }
+    try { if (map.getSource("sp-near")) map.getSource("sp-near").setData(data); if (bdata && map.getSource("sp-bldg")) map.getSource("sp-bldg").setData(bdata); } catch { /* none yet */ }
     add();
     map.on("styledata", add); // World swaps styles (3D map / satellite): add it again
     return () => {
       map.off("styledata", add);
-      try { for (const id of ids) if (map.getLayer(id)) map.removeLayer(id); if (map.getSource("sp-near")) map.removeSource("sp-near"); } catch { /* map gone */ }
+      try { for (const id of ids) if (map.getLayer(id)) map.removeLayer(id); for (const src of ["sp-near", "sp-bldg"]) if (map.getSource(src)) map.removeSource(src); } catch { /* map gone */ }
     };
   }, [state, near]);
 

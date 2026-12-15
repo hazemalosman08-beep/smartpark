@@ -99,3 +99,33 @@ export function lotPoint(lot) {
   const p = Array.isArray(lot?.pos) ? lot.pos : lot?.ring?.length >= 4 ? centre(lot.ring.slice(0, -1)) : null;
   return p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? { lat: p[1], lon: p[0] } : null;
 }
+
+/**
+ * Heights (m) World's 3D scene gives its campus buildings, in campus.json order
+ * (null for those it does not draw). Mirrors the supplied build: buildings more
+ * than 730 m east-west or 275 m north-south of the campus centre are left out;
+ * T Wallace and the Library are 14 m; the rest 8, 10 or 12 m from a fixed
+ * random sequence (seed 1321), one draw per drawn building.
+ */
+export const CAMPUS_CENTRE = [-83.37013, 42.49282];
+export function campusBuildingHeights(buildings = [], centre = CAMPUS_CENTRE) {
+  const merc = ([lon, lat]) => [(lon + 180) / 360, (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2];
+  const o = merc(centre), unit = 1 / (40075016.68557849 * Math.cos((centre[1] * Math.PI) / 180));
+  let r = 1321;
+  const rand = () => (r = (Math.imul(1664525, r) + 1013904223) >>> 0) / 4294967296;
+  return buildings.map(([name, ring]) => {
+    if (!Array.isArray(ring) || ring.length < 4) return null;
+    const m = merc(ring[0]);
+    if (Math.abs((m[0] - o[0]) / unit) > 730 || Math.abs((m[1] - o[1]) / unit) > 275) return null;
+    return /T Wallace|Library/.test(name || "") ? 14 : 8 + Math.floor(rand() * 3) * 2;
+  });
+}
+
+/** A ring pushed out from its middle by `m` metres (to draw just outside a building's own walls). */
+export function growRing(ring, m = 0.4) {
+  const c = centre(ring.slice(0, -1));
+  return ring.map((q) => {
+    const d = distM(c, q);
+    return d ? [c[0] + (q[0] - c[0]) * (1 + m / d), c[1] + (q[1] - c[1]) * (1 + m / d)] : q;
+  });
+}

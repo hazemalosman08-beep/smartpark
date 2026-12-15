@@ -56,3 +56,15 @@ test("Park here distance and the directions point of a lot", async () => {
   assert.ok(Math.abs(c.lat - 0.0005) < 1e-9 && Math.abs(c.lon - 0.0005) < 1e-9);
   assert.equal(lotPoint({}), null);
 });
+
+test("yellow building: heights as World draws campus buildings, and a slightly larger outline", async () => {
+  const { campusBuildingHeights, growRing, distM } = await import("../../src/lib/world/worldHost.js");
+  const h = campusBuildingHeights(campus.buildings);
+  const of = (n) => h[campus.buildings.findIndex((b) => b[0] === n)];
+  assert.equal(of("K Building King Library"), 14);
+  assert.ok([8, 10, 12].includes(of("H Building")));
+  assert.equal(h.length, campus.buildings.length);
+  const ring = campus.buildings.find((b) => b[0] === "H Building")[1];
+  const big = growRing(ring, 0.7);
+  assert.ok(Math.abs(distM(ring[0], big[0]) - 0.7) < 0.05);
+});
