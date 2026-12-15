@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Image as ImageIcon, Map as MapIcon, Navigation, Radio } from "lucide-react";
-import TopBar from "@/components/SmartPark/TopBar";
+import TopBar, { ROLES } from "@/components/SmartPark/TopBar";
 import LiveCamera from "@/components/SmartPark/LiveCamera";
 import LotView from "@/components/SmartPark/LotView";
 import DriverView from "@/components/SmartPark/DriverView";
@@ -534,7 +534,8 @@ export default function Home({ initialTab = "world" }) {
           This device can now edit that lot (Staff → Camera lots). <button onClick={() => setEditGranted(null)} className="ml-2 underline">OK</button>
         </div>
       )}
-      <TopBar tab={tab} setTab={setTab} status={status} />
+      {/* On the map, SmartPark World's own header carries Drivers / Staff and the other screens. */}
+      {tab !== "world" && tab !== "explore" && <TopBar tab={tab} setTab={setTab} status={status} />}
       {building && (
         <LotBuilder onClose={() => setBuilding(false)} initial={building.feed?.calibration?.handBuilt || (building === true && calibration.handBuilt) || null} lotName={building.lot?.name || ""}
           shape={building.lot ? shapeOf(building.osm, building.lot) : null}
@@ -635,7 +636,8 @@ export default function Home({ initialTab = "world" }) {
       {(tab === "explore" || tab === "world") && (
         <main className="flex flex-1 flex-col">
           <Suspense fallback={<p className="p-6 text-sm text-neutral-400">Loading the world map…</p>}>
-            <WorldExplore key={tab} feeds={feeds} staff={tab === "explore"} />
+            <WorldExplore key={tab} feeds={feeds} staff={tab === "explore"} tabs={tab === "explore" ? ROLES.staff.filter((t) => t.key !== "explore") : []}
+              onRole={(r) => setTab(r === "staff" ? "explore" : "world")} onTab={setTab} />
           </Suspense>
         </main>
       )}

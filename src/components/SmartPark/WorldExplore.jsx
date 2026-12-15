@@ -1,6 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
-import { READING_MAX_AGE_MS } from "@/lib/campusFeeds";
+import { READING_MAX_AGE_MS, readingFromSpaces } from "@/lib/campusFeeds";
+import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
+import { buildingAt, distToLot, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
+import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
 import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, mergeDrafts, osmIdOf, saveStore, spaceKind, toGeoJson, visibleRecords } from "@/lib/world/lotDrafts";
 
 // SmartPark World (public/smartpark-world, the supplied build) inside the app.
@@ -10,17 +14,34 @@ import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, 
 //   Nothing becomes approved (with permanent ids) until staff press Approve,
 //   and an approved lot is never overwritten by a later preview or restore.
 // index.html named outright: a dev server would answer the bare folder with the app's own page.
-const SRC = `${import.meta.env.BASE_URL || "/"}smartpark-world/index.html`;
+const BASE = `${import.meta.env.BASE_URL || "/"}smartpark-world/`;
+const SRC = `${BASE}index.html`;
+const LiveLotView = lazy(() => import("@/components/SmartPark/LiveLotView"));
 const KIND = { mapped: "OpenStreetMap outline", traced: "traced from a photo", manual: "drawn by hand", detected: "detected" };
 const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual: "manual", inferred: "inferred (hidden)" };
+
+const NEAR_M = 400; // "Park here" fires this close to the lot (the same distance as the old campus map)
+const ARMED_KEY = "smartpark.parkHere";
+const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
+const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* blocked */ } };
+// World's own "Park here" record ({ source: "world", lotId, name, pos, ring, at }); older records were for the old map.
+const readArmed = () => { try { const a = JSON.parse(localStorage.getItem(ARMED_KEY) || "null"); return a?.source === "world" ? a : null; } catch { return null; } };
+const appleDevice = () => typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && typeof document !== "undefined" && "ontouchend" in document;
 
 const countKinds = (spaces = []) => spaces.reduce((m, s) => ({ ...m, [s.kind]: (m[s.kind] || 0) + 1 }), {});
 const kindsText = (spaces, includeInferred) => Object.entries(countKinds(spaces))
   .filter(([k]) => includeInferred || k !== "inferred")
   .map(([k, n]) => `${n} ${SPACE_KIND[k] || k}`).join(" · ") || "no spaces";
 
-export default function WorldExplore({ feeds = [], staff = true }) {
+export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRole, onTab }) {
   const hostRef = useRef(null);
+  const frameRef = useRef(null);
+  const navigate = useNavigate();
+  const [lotsKey, setLotsKey] = useState(""); // World's lots in view changed
+  const [shared, setShared] = useState([]); // camera lots saved on the server
+  const [readings, setReadings] = useState({}); // their latest readings
+  const [near, setNear] = useState(null); // { name, list } after a tap on a building
+  const [inside, setInside] = useState(null); // the camera lot open in the live view
   const [state, setState] = useState("loading"); // loading | ready | error
   const [error, setError] = useState("");
   const [lot, setLot] = useState(null); // the selected World lot
@@ -64,22 +85,239 @@ export default function WorldExplore({ feeds = [], staff = true }) {
       });
     } catch (e) { setState("error"); setError(e.message); return undefined; }
     const timer = setTimeout(() => { if (!apiRef.current && !gone) { setState("error"); setError("The world map did not start (took over 45 s). Check your connection and reload."); } }, 45000);
+    frameRef.current = viewer.frame;
     viewer.ready.then((api) => { if (gone) return; apiRef.current = api; clearTimeout(timer); setState("ready"); })
       .catch((e) => { if (!gone) { clearTimeout(timer); setState("error"); setError(e.message || "The world map could not start."); } });
-    return () => { gone = true; clearTimeout(timer); apiRef.current = null; viewer.destroy(); };
+    return () => { gone = true; clearTimeout(timer); apiRef.current = null; frameRef.current = null; viewer.destroy(); };
   }, []);
 
-  // Live status only from this app's own cameras, only for an approved lot
-  // that is the same map lot the camera was linked to.
+  // ---- Drivers / Staff and the app's other screens, in World's own header ----
+  const navRef = useRef({});
+  navRef.current = { onRole, onTab, navigate };
+  useEffect(() => {
+    const doc = frameRef.current?.contentDocument;
+    const brand = doc?.getElementById("brand");
+    if (state !== "ready" || !brand) return undefined;
+    const box = doc.createElement("div");
+    box.id = "sp-host-nav";
+    box.style.cssText = "display:flex;align-items:center;gap:6px;flex-shrink:0;margin-left:10px;font:500 12px/1 Inter,system-ui,sans-serif";
+    const pill = doc.createElement("div");
+    pill.setAttribute("role", "tablist");
+    pill.setAttribute("aria-label", "Who is using the app");
+    pill.style.cssText = "display:flex;padding:2px;border-radius:999px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)";
+    for (const [r, label] of [["driver", "Drivers"], ["staff", "Staff"]]) {
+      const b = doc.createElement("button");
+      const on = (r === "staff") === staff;
+      b.type = "button"; b.textContent = label; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(on));
+      b.style.cssText = `border:0;cursor:pointer;border-radius:999px;padding:6px 11px;font:inherit;${on ? "background:#fff;color:#0a0a0a" : "background:transparent;color:#d4d4d4"}`;
+      b.onclick = () => { if (!on) navRef.current.onRole?.(r); };
+      pill.append(b);
+    }
+    box.append(pill);
+    const sel = doc.createElement("select");
+    sel.setAttribute("aria-label", "More");
+    sel.style.cssText = "max-width:110px;border:0;border-radius:10px;padding:7px 8px;font:inherit;color:#e5e5e5;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);cursor:pointer";
+    const items = [["", "More"], ...tabs.map((t) => [`tab:${t.key}`, t.label]), ["go:/find", "Find my car"], ["go:/account", "Account"]];
+    for (const [v, label] of items) { const o = doc.createElement("option"); o.value = v; o.textContent = label; o.style.color = "#111"; sel.append(o); }
+    sel.onchange = () => {
+      const v = sel.value; sel.value = "";
+      if (v.startsWith("tab:")) navRef.current.onTab?.(v.slice(4));
+      else if (v.startsWith("go:")) navRef.current.navigate(v.slice(3));
+    };
+    box.append(sel);
+    brand.after(box);
+    return () => box.remove();
+  }, [state, staff, tabs.map((t) => t.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- World's lots in view (they change as the map moves or a place loads) ----
+  useEffect(() => {
+    const api = apiRef.current;
+    if (state !== "ready" || !api) return undefined;
+    const update = () => setLotsKey([...api.campus, ...api.lots].map((l) => l.id).join(","));
+    update();
+    api.map.on("moveend", update);
+    return () => api.map.off("moveend", update);
+  }, [state]);
+  const worldLots = useMemo(() => {
+    const api = apiRef.current;
+    if (!api) return [];
+    const seen = new Set();
+    return [...api.campus, ...api.lots].filter((l) => !seen.has(l.id) && seen.add(l.id));
+  }, [lotsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- Live cameras: this app's camera lots (this device's and those saved
+  // for every driver) on the same map lots, with their latest readings ----
+  const mapIds = useMemo(() => worldLots.map((l) => osmIdOf(l.id, l.source)).filter(Boolean).sort().join(","), [worldLots]);
+  useEffect(() => {
+    if (!mapIds) return undefined;
+    let gone = false;
+    const get = () => fetchSharedLots("", mapIds.split(",")).then((l) => { if (!gone) setShared(l.filter((x) => x.cameraLot)); }).catch(() => {});
+    get();
+    const id = setInterval(get, 120000);
+    return () => { gone = true; clearInterval(id); };
+  }, [mapIds]);
+  const cameraIds = shared.map((f) => f.id).sort().join(",");
+  useEffect(() => {
+    if (!cameraIds) return undefined;
+    let gone = false;
+    const get = async () => {
+      if (document.visibilityState !== "visible") return;
+      const r = await fetchReadings(cameraIds.split(","));
+      if (!gone && r?.readings) setReadings(r.readings);
+    };
+    get();
+    const id = setInterval(get, 5000);
+    return () => { gone = true; clearInterval(id); };
+  }, [cameraIds]);
+  const liveFeeds = useMemo(() => {
+    const mine = feeds.filter((f) => f.camera && f.reading?.total);
+    const theirs = shared.filter((f) => !mine.some((m) => m.id === f.id)).map((f) => (readings[f.id] ? { ...f, reading: readingFromSpaces(readings[f.id].spaces, readings[f.id].at) } : f));
+    return [...mine, ...theirs];
+  }, [feeds, shared, readings]);
+  const liveMap = useMemo(() => liveOnWorld(worldLots, liveFeeds, Date.now(), READING_MAX_AGE_MS), [worldLots, liveFeeds]);
+
+  // Live badges on World's map, kept on their lots as the map moves.
+  useEffect(() => {
+    const api = apiRef.current;
+    const doc = frameRef.current?.contentDocument;
+    const mapEl = doc?.getElementById("map");
+    if (state !== "ready" || !api || !mapEl || !liveMap.size) return undefined;
+    const layer = doc.createElement("div");
+    layer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden";
+    const marks = [];
+    for (const [id, v] of liveMap) {
+      const l = worldLots.find((x) => x.id === id);
+      if (!l?.pos) continue;
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.title = `Live camera: ${l.name || "lot"}`;
+      b.textContent = `● ${v.free} free / ${v.total}`;
+      b.style.cssText = `position:absolute;transform:translate(-50%,-150%);pointer-events:auto;cursor:pointer;border:0;border-radius:999px;padding:5px 9px;font:600 12px/1 Inter,system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4);${v.stale ? "background:#78350f;color:#fde68a" : "background:#16a34a;color:#fff"}`;
+      b.onclick = () => api.select(l, true);
+      layer.append(b);
+      marks.push([b, l.pos]);
+    }
+    mapEl.append(layer);
+    const place = () => { for (const [b, pos] of marks) { const pt = api.map.project(pos); b.style.left = `${pt.x}px`; b.style.top = `${pt.y}px`; } };
+    place();
+    api.map.on("move", place);
+    return () => { api.map.off("move", place); layer.remove(); };
+  }, [state, liveMap, worldLots]);
+
+  // ---- Tap a building: its closest parking ----
+  const [campusBuildings, setCampusBuildings] = useState([]);
+  useEffect(() => { fetch(`${BASE}campus.json`).then((r) => r.json()).then((c) => setCampusBuildings(c.buildings || [])).catch(() => {}); }, []);
+  const lotsRef = useRef([]);
+  lotsRef.current = worldLots;
+  useEffect(() => {
+    const api = apiRef.current;
+    if (state !== "ready" || !api) return undefined;
+    const onClick = (e) => {
+      const at = [e.lngLat.lng, e.lngLat.lat];
+      const lots = lotsRef.current;
+      if (lots.some((l) => l.ring?.length >= 4 && inRing(at, l.ring))) return; // a lot: World selects it
+      let b = buildingAt(campusBuildings, at);
+      if (!b) {
+        const f = api.map.queryRenderedFeatures(e.point).find((x) => /building/i.test(x.sourceLayer || x.layer?.id || ""));
+        if (f) b = { name: f.properties?.name || "", centre: at };
+      }
+      if (!b) { setNear(null); return; }
+      setNear({ name: b.name || "This building", list: nearestLots(lots, b.centre, 4) });
+    };
+    api.map.on("click", onClick);
+    return () => api.map.off("click", onClick);
+  }, [state, campusBuildings]);
+
+  // ---- Directions in the phone's maps app (asked the first time, then remembered) ----
+  const [mapsApp, setMapsApp] = useState(() => pref("smartpark.mapsApp"));
+  const [askMaps, setAskMaps] = useState(null); // { at, mode } waiting for the choice
+  const dirUrl = (at, mode = "driving", app = mapsApp) => directionsUrl(at, { app: app || (appleDevice() ? "apple" : "google"), mode, appleDevice: appleDevice() });
+
+  // ---- "Park here": SmartPark waits, then notifies the phone once the driver
+  // is close and opens the lot (its live camera view when it has one).
+  // Kept on this phone, so reopening SmartPark keeps waiting. ----
+  const [armed, setArmedState] = useState(readArmed);
+  const setArmed = (v) => { setArmedState(v); try { if (v) localStorage.setItem(ARMED_KEY, JSON.stringify(v)); else localStorage.removeItem(ARMED_KEY); } catch { /* blocked */ } };
+  const [arrived, setArrived] = useState(null); // { name, text } shown in the app on arrival
+  const startParkHere = async (l) => {
+    if (!l) return;
+    if (typeof Notification !== "undefined" && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* old browsers */ } }
+    setArrived(null);
+    setArmed({ source: "world", lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() });
+  };
+  const notifyArrived = async (text) => {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    if (typeof document !== "undefined" && document.visibilityState === "visible") return; // already looking at SmartPark
+    const opts = { body: text, tag: "smartpark-arrived", renotify: true, icon: "/icons/icon-192.png", data: { url: "/" } };
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      if (reg) await reg.showNotification("You're here: SmartPark is guiding you", opts);
+      else new Notification("You're here: SmartPark is guiding you", opts);
+    } catch { /* not allowed */ }
+  };
+  const [me, setMe] = useState(null); // [lon, lat] from the phone's GPS, only while waiting
+  useEffect(() => {
+    if (!armed || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
+    const id = navigator.geolocation.watchPosition((p) => setMe([p.coords.longitude, p.coords.latitude]), () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    return () => navigator.geolocation.clearWatch(id);
+  }, [Boolean(armed)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const armedAway = armed && me ? distToLot(me, armed) : null;
+  useEffect(() => {
+    if (!armed || armedAway === null || armedAway > NEAR_M) return;
+    const l = worldLots.find((x) => x.id === armed.lotId);
+    const lv = l ? liveMap.get(l.id) : null;
+    setArmed(null);
+    if (l) apiRef.current?.select(l, true);
+    const text = lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${armed.name} (live camera).` : `Tap to open: you're at ${armed.name}. No live camera here, so free spaces aren't known.`;
+    setArrived({ name: armed.name, text: text.replace(/^Tap to open: /, "") });
+    if (lv) setInside(lv.feed); // the guide: the lot's live view
+    notifyArrived(text);
+  }, [armed, armedAway, worldLots, liveMap]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // World's own lot panel: its "Drive here" (a drive simulator) becomes
+  // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
+  const actRef = useRef({});
+  actRef.current = { mapsApp, dirUrl, setAskMaps, startParkHere, lot };
+  useEffect(() => {
+    const doc = frameRef.current?.contentDocument;
+    if (state !== "ready" || !doc?.body) return undefined;
+    const style = doc.createElement("style");
+    style.textContent = "#drive{display:none!important}";
+    doc.head.append(style);
+    const swap = () => {
+      for (const b of doc.querySelectorAll("button.go")) {
+        if (b.dataset.sp || !/Drive here/.test(b.textContent)) continue;
+        const current = () => apiRef.current?.selected || actRef.current.lot;
+        const at = lotPoint(current());
+        const a = doc.createElement("a");
+        a.className = "go"; a.dataset.sp = "1"; a.target = "_blank"; a.rel = "noreferrer";
+        a.style.cssText = "box-sizing:border-box;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:6px";
+        const icon = b.querySelector("svg, i");
+        if (icon) a.append(icon);
+        a.append(doc.createTextNode("Take me here"));
+        a.href = at ? actRef.current.dirUrl(at) : "#";
+        a.onclick = (e) => {
+          const p = lotPoint(current());
+          if (!p) { e.preventDefault(); return; }
+          a.href = actRef.current.dirUrl(p);
+          if (!actRef.current.mapsApp) { e.preventDefault(); actRef.current.setAskMaps({ at: p, mode: "driving" }); }
+        };
+        const park = doc.createElement("button");
+        park.type = "button"; park.className = "alt"; park.dataset.sp = "1";
+        park.textContent = "Park here";
+        park.title = "SmartPark waits and tells you when you're close";
+        park.onclick = () => actRef.current.startParkHere(current());
+        b.replaceWith(a, park);
+      }
+    };
+    swap();
+    const obs = new MutationObserver(swap);
+    obs.observe(doc.body, { childList: true, subtree: true });
+    return () => { obs.disconnect(); style.remove(); };
+  }, [state]);
+
   const record = lot ? store.records[`smartpark-world:${lot.id}`] : null;
-  const live = useMemo(() => {
-    if (!lot || record?.status !== "approved") return null;
-    const osmId = osmIdOf(lot.id, lot.source);
-    if (!osmId) return null;
-    const f = feeds.find((x) => x.camera && x.reading?.total && (x.lotId === osmId || (x.lotIds || []).includes(osmId)));
-    if (!f) return null;
-    return { free: f.reading.free, total: f.reading.total, stale: Date.now() - f.reading.at > READING_MAX_AGE_MS };
-  }, [lot, record, feeds]);
+  const live = lot ? liveMap.get(lot.id) || null : null;
 
   const records = useMemo(() => visibleRecords(store, { includeInferred: true }).filter((r) => r.source === "smartpark-world"), [store]);
   const pending = records.filter((r) => r.status === "draft");
@@ -94,8 +332,69 @@ export default function WorldExplore({ feeds = [], staff = true }) {
 
   return (
     <div className="flex flex-1 flex-col">
-      <div className="relative w-full" style={{ height: "max(480px, calc(100dvh - 96px))" }}>
+      <div className="relative w-full" style={{ height: "max(480px, 100dvh)" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
+        {near && (
+          <div className="absolute right-3 top-[76px] z-10 w-[min(320px,calc(100%-24px))] rounded-xl bg-[#101826]/95 p-3 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:top-[128px]" role="dialog" aria-label="Closest parking">
+            <div className="flex items-start gap-2">
+              <p className="min-w-0 flex-1"><span className="block text-[11px] uppercase tracking-[0.18em] text-neutral-500">Closest parking to</span><span className="block truncate font-semibold text-white">{near.name}</span></p>
+              <button type="button" onClick={() => setNear(null)} aria-label="Close" className="rounded px-1.5 text-neutral-400 hover:bg-white/10">✕</button>
+            </div>
+            {near.list.length ? near.list.map(({ lot: l, d }, i) => {
+              const lv = liveMap.get(l.id);
+              return (
+                <React.Fragment key={l.id}>
+                <button type="button" onClick={() => { apiRef.current?.select(l, true); setNear(null); }}
+                  className="mt-1.5 flex w-full items-center gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-left hover:bg-white/10">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-500 text-[11px] font-bold text-white">{i + 1}</span>
+                  <span className="min-w-0 flex-1"><span className="block truncate">{l.name || "Unnamed lot"}</span>
+                    <span className="block text-[11px] text-neutral-400">{lv ? `${lv.free} free of ${lv.total} (live camera)` : "occupancy unknown"}</span></span>
+                  <span className="shrink-0 text-right text-[11px] text-neutral-400">{walkMin(d)} min walk<br />{Math.round(d)} m</span>
+                </button>
+                {i === 0 && (
+                  <div className="mt-1 flex gap-1.5 pl-7">
+                    <a href={lotPoint(l) ? dirUrl(lotPoint(l)) : "#"} target="_blank" rel="noreferrer"
+                      onClick={(e) => { if (!mapsApp) { e.preventDefault(); if (lotPoint(l)) setAskMaps({ at: lotPoint(l), mode: "driving" }); } }}
+                      className="rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">Take me here</a>
+                    <button type="button" onClick={() => { startParkHere(l); setNear(null); }} className="rounded-md px-2.5 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Park here</button>
+                  </div>
+                )}
+                </React.Fragment>
+              );
+            }) : <p className="mt-1 text-xs text-neutral-400">No parking lots mapped near here.</p>}
+            <p className="mt-1.5 text-[10px] text-neutral-500">Straight-line distance; walking time is an estimate.</p>
+          </div>
+        )}
+        {(armed || arrived) && (
+          <div className="absolute inset-x-3 bottom-3 z-10 mx-auto flex max-w-md items-center gap-2 rounded-xl bg-[#101826]/95 px-3 py-2 text-sm text-neutral-200 shadow-2xl ring-1 ring-brand-400/40" role="status">
+            {armed ? (
+              <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here is on · {armed.name}</span>
+                <span className="block text-xs text-neutral-400">{armedAway === null ? "Waiting for your location…" : `Waiting until you're close… (${armedAway < 1000 ? `${Math.round(armedAway)} m` : `${(armedAway / 1000).toFixed(1)} km`} away)`} We&apos;ll notify you when you get there.</span></p>
+            ) : (
+              <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">You&apos;re at {arrived.name}</span><span className="block text-xs text-neutral-400">{arrived.text}</span></p>
+            )}
+            <button type="button" onClick={() => (armed ? setArmed(null) : setArrived(null))} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">{armed ? "Cancel" : "OK"}</button>
+          </div>
+        )}
+        {askMaps && (
+          <div role="dialog" aria-label="Open directions in" className="absolute inset-x-3 bottom-3 z-20 mx-auto max-w-sm rounded-2xl bg-[#0e1524]/95 p-4 text-white shadow-2xl ring-1 ring-brand-400/40">
+            <div className="flex items-start justify-between">
+              <p className="text-base font-semibold">Open directions in</p>
+              <button type="button" onClick={() => setAskMaps(null)} aria-label="Close" className="text-neutral-400 hover:text-white">✕</button>
+            </div>
+            <p className="mt-1 text-sm text-neutral-300">We&apos;ll remember your choice.</p>
+            <div className="mt-3 flex flex-col gap-2">
+              {MAPS_APPS.filter((m) => !m.appleOnly || appleDevice()).map((m) => (
+                <a key={m.id} href={dirUrl(askMaps.at, askMaps.mode, m.id)} target="_blank" rel="noreferrer"
+                  onClick={() => { savePref("smartpark.mapsApp", m.id); setMapsApp(m.id); setAskMaps(null); }}
+                  className="flex items-center justify-between rounded-xl px-4 py-2.5 text-sm font-semibold ring-1 ring-white/15 hover:bg-white/5">
+                  <span>{m.label}</span>
+                  {m.note && <span className="text-xs font-normal text-neutral-400">{m.note}</span>}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
         {state !== "ready" && (
           <div className={`absolute inset-x-3 top-3 z-10 mx-auto max-w-md rounded-lg px-3 py-2 text-sm shadow-lg ${state === "error" ? "bg-rose-950/95 text-rose-100 ring-1 ring-rose-400/40" : "bg-[#101826]/95 text-neutral-200 ring-1 ring-white/10"}`} role={state === "error" ? "alert" : "status"}>
             {state === "error" ? <>World map: {error}</> : "Loading the world map…"}
@@ -116,8 +415,12 @@ export default function WorldExplore({ feeds = [], staff = true }) {
               <p className="mt-1 text-xs text-neutral-400">Spaces drawn: {(lot.spaces || []).length} ({kindsText((lot.spaces || []).map((f) => ({ kind: spaceKind(f.properties?.source) })), showInferred)}). Not an official count.</p>
               <p className="mt-1 text-xs">
                 {live ? <span className={live.stale ? "text-amber-200" : "text-green-300"}>Live from this lot&apos;s camera: {live.free} free of {live.total}{live.stale ? " (reading is old)" : ""}</span>
-                  : <span className="text-neutral-400">Occupancy unknown{!staff ? " (no live camera on this lot yet; see Live camera lots)" : record?.status === "approved" ? " (no camera linked to this lot)" : " (approve the lot first; then a camera on the same map lot can report it)"}.</span>}
+                  : <span className="text-neutral-400">Occupancy unknown (no live camera on this lot yet).</span>}
               </p>
+              {!staff && mapsApp && (
+                <p className="mt-1 text-[11px] text-neutral-500">&quot;Take me here&quot; opens {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp} · <button type="button" onClick={() => { savePref("smartpark.mapsApp", ""); setMapsApp(""); }} className="text-brand-300 underline">Change</button></p>
+              )}
+              {live && <button type="button" onClick={() => setInside(live.feed)} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">See the live lot</button>}
               {bay && <p className="mt-1 rounded bg-white/5 px-2 py-1 text-xs text-neutral-300">Space {bay.properties?.id} · {bay.properties?.source || "source not given"} · status {bay.properties?.status || "unknown"}{bay.properties?.reviewRequired ? " · needs review" : ""}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {staff && <button type="button" onClick={openReview} disabled={state !== "ready"} className="rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-400 disabled:opacity-40">Scan / review this lot</button>}
@@ -156,6 +459,13 @@ export default function WorldExplore({ feeds = [], staff = true }) {
           </div>
         )}
       </section>
+      {inside && (
+        <Suspense fallback={null}>
+          <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
+            <LiveLotView feed={inside} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
+          </div>
+        </Suspense>
+      )}
     </div>
   );
 

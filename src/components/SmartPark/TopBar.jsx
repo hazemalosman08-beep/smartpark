@@ -6,11 +6,8 @@ import { getAccount, onAccountChange } from "@/lib/account";
 
 // Two audiences (to become two apps): drivers, and the complex's staff, who
 // set up cameras and attach their live feeds to the lots.
-const ROLES = {
-  driver: [
-    { key: "world", label: "Map", icon: Globe2 },
-    { key: "campus", label: "Live camera lots", icon: Building2 },
-  ],
+export const ROLES = {
+  driver: [{ key: "world", label: "Map", icon: Globe2 }],
   staff: [
     { key: "explore", label: "Map", icon: Globe2 },
     { key: "staff", label: "Camera lots", icon: Building2 },
