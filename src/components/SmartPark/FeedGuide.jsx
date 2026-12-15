@@ -14,7 +14,7 @@ const paintFor = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + 
  * hands it to the campus 3D map with the spaces' statuses, the parked cars,
  * where it sits on the map, and the route to the chosen space.
  */
-export default function FeedGuide({ engine, feed, lot, statuses, placement, targetId, showPhoto = false }) {
+export default function FeedGuide({ engine, feed, lot, statuses, placement, targetId, showPhoto = false, onPhotoMissing = null }) {
   const [picture, setPicture] = useState(null);
   // A lot made from an aerial photo (no camera): on the map only its spaces are
   // drawn, on the map's own lot surface, like a lot built by hand. While staff
@@ -27,7 +27,8 @@ export default function FeedGuide({ engine, feed, lot, statuses, placement, targ
     // Just saved: the picture may still be being written; try again shortly.
     const load = () => feedPictures.load(feed.id).then(async (blob) => {
       if (gone) return;
-      if (!blob) { if (tries++ < 10) timer = setTimeout(load, 800); return; }
+      if (!blob) { if (tries++ < 10) timer = setTimeout(load, 800); else onPhotoMissing?.(feed.id, true); return; }
+      onPhotoMissing?.(feed.id, false);
       url = URL.createObjectURL(blob);
       const img = new Image();
       img.src = url;

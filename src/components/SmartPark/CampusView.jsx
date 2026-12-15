@@ -130,7 +130,7 @@ const photoOutline = (f, stalls) => {
 // No camera and no made-up cars: spaces are unknown until drivers check in.
 const noLiveData = (f) => !f.camera && !f.demo && f.id !== "test-feed" && (f.estimated || f.handBuilt || isPhotoLot(f));
 
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null, onEditPhoto = null, onAlign = null, onNewPhoto = null }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null, onEditPhoto = null, onAlign = null, onNewPhoto = null, photoMissing = false }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   // A lot built on another device: everyone sees it; only that device edits it.
@@ -191,7 +191,12 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
       )}
       {staff && mine && feed?.reading?.spaces?.length > 0 && (
         <div className="mt-2 rounded-lg bg-black/25 p-2 text-[11px] text-brand-100/80">
-          {onAlign && feed.aligning && (
+          {onAlign && feed.aligning !== false && photoMissing && (
+            <p className="mb-2 rounded-md bg-red-500/15 px-2 py-1.5 text-left text-[11px] text-red-100 ring-1 ring-red-300/30">
+              The photo isn't on this device (it stays on the phone or computer it was uploaded from). Press <b>Use a new photo</b> to add it here.
+            </p>
+          )}
+          {onAlign && feed.aligning !== false && !photoMissing && (
             <p className="mb-2 rounded-md bg-amber-400/15 px-2 py-1.5 text-left text-[11px] text-amber-100 ring-1 ring-amber-300/30">
               Your photo is on the map. Line it up with the lot (Turn, ↺ ↻, Bigger/Smaller, arrows), then press <b>Done</b>. After that only the spaces show.
             </p>
@@ -214,7 +219,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
               <span className="w-10 shrink-0 text-right tabular-nums">{(pl.tilt || 0).toFixed(1)}°</span>
             </label>
           )}
-          {onAlign && (feed.aligning
+          {onAlign && (feed.aligning !== false
             ? <button onClick={() => onAlign(false)} className="mt-2 w-full rounded-md bg-green-500 px-2 py-1.5 text-xs font-semibold text-white hover:bg-green-400">Done: keep the spaces here</button>
             : <button onClick={() => onAlign(true)} className="mt-2 w-full rounded-md px-2 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Line up again with the photo</button>)}
         </div>
@@ -837,6 +842,14 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   };
   // Staff: fix the spaces of a lot saved from an aerial photo (the photo is kept on the device that added it).
   const [photoEdit, setPhotoEdit] = useState(null); // { feed, blob, cal, fresh, geo }
+  // Photo lots whose picture is not stored on this device (uploaded elsewhere).
+  const [missingPhotos, setMissingPhotos] = useState(() => new Set());
+  const setPhotoMissing = useCallback((id, missing) => setMissingPhotos((prev) => {
+    if (prev.has(id) === missing) return prev;
+    const next = new Set(prev);
+    if (missing) next.add(id); else next.delete(id);
+    return next;
+  }), []);
   // A new photo for the lot: its spaces are found again, then it is lined up on the map again.
   const newPhoto = (f) => { setPicked(null); setPhotoEdit({ feed: f, blob: null, cal: null, fresh: true }); };
   const editPhoto = async (f) => {
@@ -857,7 +870,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     onUpdateFeed?.(f, { calibration: { ...f.calibration, stalls: cal.stalls } });
     setGateDone(`${f.lotName || "The lot"}: ${cal.stalls.length} spaces saved ✓`);
   };
-  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f), ...(isPhotoLot(f) ? { onEditPhoto: editPhoto, onNewPhoto: newPhoto, onAlign: (on) => onUpdateFeed(f, { aligning: on }) } : {}) } : {});
+  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f), ...(isPhotoLot(f) ? { onEditPhoto: editPhoto, onNewPhoto: newPhoto, onAlign: (on) => onUpdateFeed(f, { aligning: on }), photoMissing: missingPhotos.has(f.id) } : {}) } : {});
   const groundFor = () => (gateFor ? (pt) => gateRef.current?.(pt) : cornersFor ? (pt) => cornerRef.current?.(pt) : null);
   useEffect(() => { if (engine.current) engine.current.onGround = groundFor(); }, [gateFor, cornersFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gateDone, setGateDone] = useState("");
@@ -2295,7 +2308,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           </div>
         )}
         {liveLots.map((l) => (
-          <FeedGuide key={l.feedId} engine={engine} feed={l.feed} lot={l.plan} statuses={l.statuses} placement={l.placement} showPhoto={staff && Boolean(l.feed.aligning)}
+          <FeedGuide key={l.feedId} engine={engine} feed={l.feed} lot={l.plan} statuses={l.statuses} placement={l.placement} showPhoto={staff && l.feed.aligning !== false} onPhotoMissing={setPhotoMissing}
             targetId={shownTrip?.chosen?.lot.id === l.lotId ? shownTrip?.target?.spaceId : null} />
         ))}
         {insideFeed && <LiveLotView feed={insideFeed} lotName={osm?.parking.find((p) => p.id === insideFeed.lotId)?.name || insideFeed.lotName} surroundings={insideBuildings}
