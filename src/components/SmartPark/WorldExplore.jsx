@@ -239,12 +239,44 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [armed, setArmedState] = useState(readArmed);
   const setArmed = (v) => { setArmedState(v); try { if (v) localStorage.setItem(ARMED_KEY, JSON.stringify(v)); else localStorage.removeItem(ARMED_KEY); } catch { /* blocked */ } };
   const [arrived, setArrived] = useState(null); // { name, text } shown in the app on arrival
+  const [checking, setChecking] = useState(""); // lot name while "Park here" checks where the driver is
+  // Where the phone is right now: [lon, lat], or null (no GPS, refused or too slow).
+  const locateOnce = () => new Promise((done) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) { done(null); return; }
+    navigator.geolocation.getCurrentPosition((q) => done([q.coords.longitude, q.coords.latitude]), () => done(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+  });
+  // "Park here": already in range, straight into the lot. Not yet: directions in
+  // the maps app, and SmartPark waits to notify the phone when it gets there.
   const startParkHere = async (l) => {
     if (!l) return;
-    if (typeof Notification !== "undefined" && Notification.permission === "default") { try { await Notification.requestPermission(); } catch { /* old browsers */ } }
+    const rec = { source: "world", lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
+    const to = lotPoint(l);
+    // The maps app opens now, while the tap still counts (a browser blocks it after waiting for GPS);
+    // it is closed again if the driver turns out to be here already.
+    let tab = null;
+    if (to && mapsApp) { try { tab = window.open("", "_blank"); } catch { tab = null; } }
     setArrived(null);
-    setArmed({ source: "world", lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() });
+    setChecking(rec.name);
+    const asked = typeof Notification !== "undefined" && Notification.permission === "default" ? Notification.requestPermission().catch(() => {}) : null;
+    const here = await locateOnce();
+    await asked;
+    setChecking("");
+    if (here && distToLot(here, rec) <= NEAR_M) { try { tab?.close(); } catch { /* gone */ } arrive(rec, false); return; }
+    setArmed(rec);
+    if (!to) { try { tab?.close(); } catch { /* gone */ } return; }
+    if (!mapsApp) { setAskMaps({ at: to, mode: "driving" }); return; }
+    if (tab) { try { tab.opener = null; tab.location.href = dirUrl(to); } catch { /* blocked */ } }
+    // No tab (blocked): the banner's Directions link opens it.
   };
+  function arrive(a, notify = true) {
+    const l = worldLots.find((x) => x.id === a.lotId);
+    const lv = l ? liveMap.get(l.id) : null;
+    if (l) apiRef.current?.select(l, true);
+    const text = lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${a.name} (live camera).` : `Tap to open: you're at ${a.name}. No live camera here, so free spaces aren't known.`;
+    setArrived({ name: a.name, text: text.replace(/^Tap to open: /, "") });
+    if (lv) setInside(lv.feed); // the guide: the lot's live view
+    if (notify) notifyArrived(text);
+  }
   const notifyArrived = async (text) => {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     if (typeof document !== "undefined" && document.visibilityState === "visible") return; // already looking at SmartPark
@@ -264,14 +296,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const armedAway = armed && me ? distToLot(me, armed) : null;
   useEffect(() => {
     if (!armed || armedAway === null || armedAway > NEAR_M) return;
-    const l = worldLots.find((x) => x.id === armed.lotId);
-    const lv = l ? liveMap.get(l.id) : null;
     setArmed(null);
-    if (l) apiRef.current?.select(l, true);
-    const text = lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${armed.name} (live camera).` : `Tap to open: you're at ${armed.name}. No live camera here, so free spaces aren't known.`;
-    setArrived({ name: armed.name, text: text.replace(/^Tap to open: /, "") });
-    if (lv) setInside(lv.feed); // the guide: the lot's live view
-    notifyArrived(text);
+    arrive(armed);
   }, [armed, armedAway, worldLots, liveMap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // World's own lot panel: its "Drive here" (a drive simulator) becomes
@@ -318,6 +344,38 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     return () => { obs.disconnect(); style.remove(); };
   }, [state, staff]);
 
+  // The closest lot to the tapped building, outlined in blue on World's map.
+  useEffect(() => {
+    const api = apiRef.current;
+    const best = near?.list?.[0]?.lot;
+    if (state !== "ready" || !api || !best) return undefined;
+    const map = api.map;
+    let data = best.ring?.length >= 4
+      ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [best.ring] } }
+      : Array.isArray(best.pos) ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: best.pos } } : null;
+    if (!data) return undefined;
+    // Made in World's own window: its MapLibre does not take objects from this one.
+    const win = frameRef.current?.contentWindow;
+    if (win) data = win.JSON.parse(JSON.stringify(data));
+    const ids = ["sp-near-glow", "sp-near-line", "sp-near-dot"];
+    const add = () => {
+      try {
+        if (!map.getSource("sp-near")) map.addSource("sp-near", { type: "geojson", data });
+        const poly = data.geometry.type === "Polygon";
+        if (poly && !map.getLayer("sp-near-glow")) map.addLayer({ id: "sp-near-glow", type: "line", source: "sp-near", paint: { "line-color": "#3b82f6", "line-width": 12, "line-opacity": 0.35, "line-blur": 4 } });
+        if (poly && !map.getLayer("sp-near-line")) map.addLayer({ id: "sp-near-line", type: "line", source: "sp-near", paint: { "line-color": "#3b82f6", "line-width": 4 } });
+        if (!poly && !map.getLayer("sp-near-dot")) map.addLayer({ id: "sp-near-dot", type: "circle", source: "sp-near", paint: { "circle-radius": 14, "circle-color": "rgba(59,130,246,0.25)", "circle-stroke-color": "#3b82f6", "circle-stroke-width": 4 } });
+      } catch { /* style still loading: added on its next styledata */ }
+    };
+    try { if (map.getSource("sp-near")) map.getSource("sp-near").setData(data); } catch { /* none yet */ }
+    add();
+    map.on("styledata", add); // World swaps styles (3D map / satellite): add it again
+    return () => {
+      map.off("styledata", add);
+      try { for (const id of ids) if (map.getLayer(id)) map.removeLayer(id); if (map.getSource("sp-near")) map.removeSource("sp-near"); } catch { /* map gone */ }
+    };
+  }, [state, near]);
+
   const record = lot ? store.records[`smartpark-world:${lot.id}`] : null;
   const live = lot ? liveMap.get(lot.id) || null : null;
 
@@ -337,7 +395,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       <div className="relative w-full" style={{ height: "max(480px, 100dvh)" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
         {near && (
-          <div className="absolute right-3 top-[76px] z-10 w-[min(320px,calc(100%-24px))] rounded-xl bg-[#101826]/95 p-3 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:top-[128px]" role="dialog" aria-label="Closest parking">
+          <div className={`absolute right-3 z-10 w-[min(320px,calc(100%-24px))] rounded-xl bg-[#101826]/95 p-3 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 ${armed || arrived ? "bottom-8 max-lg:bottom-24" : "bottom-8"}`} role="dialog" aria-label="Closest parking">
             <div className="flex items-start gap-2">
               <p className="min-w-0 flex-1"><span className="block text-[11px] uppercase tracking-[0.18em] text-neutral-500">Closest parking to</span><span className="block truncate font-semibold text-white">{near.name}</span></p>
               <button type="button" onClick={() => setNear(null)} aria-label="Close" className="rounded px-1.5 text-neutral-400 hover:bg-white/10">✕</button>
@@ -367,15 +425,22 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
             <p className="mt-1.5 text-[10px] text-neutral-500">Straight-line distance; walking time is an estimate.</p>
           </div>
         )}
-        {(armed || arrived) && (
+        {(armed || arrived || checking) && (
           <div className="absolute inset-x-3 bottom-3 z-10 mx-auto flex max-w-md items-center gap-2 rounded-xl bg-[#101826]/95 px-3 py-2 text-sm text-neutral-200 shadow-2xl ring-1 ring-brand-400/40" role="status">
-            {armed ? (
+            {checking && !armed ? (
+              <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here · {checking}</span><span className="block text-xs text-neutral-400">Checking where you are…</span></p>
+            ) : armed ? (
               <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here is on · {armed.name}</span>
                 <span className="block text-xs text-neutral-400">{armedAway === null ? "Waiting for your location…" : `Waiting until you're close… (${armedAway < 1000 ? `${Math.round(armedAway)} m` : `${(armedAway / 1000).toFixed(1)} km`} away)`} We&apos;ll notify you when you get there.</span></p>
             ) : (
               <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">You&apos;re at {arrived.name}</span><span className="block text-xs text-neutral-400">{arrived.text}</span></p>
             )}
-            <button type="button" onClick={() => (armed ? setArmed(null) : setArrived(null))} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">{armed ? "Cancel" : "OK"}</button>
+            {armed && lotPoint(armed) && (
+              <a href={dirUrl(lotPoint(armed))} target="_blank" rel="noreferrer"
+                onClick={(e) => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: lotPoint(armed), mode: "driving" }); } }}
+                className="shrink-0 rounded-md bg-green-600 px-2 py-1 text-xs font-semibold text-white hover:bg-green-500">Directions</a>
+            )}
+            {!(checking && !armed) && <button type="button" onClick={() => (armed ? setArmed(null) : setArrived(null))} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">{armed ? "Cancel" : "OK"}</button>}
           </div>
         )}
         {askMaps && (
