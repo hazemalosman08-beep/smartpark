@@ -16,7 +16,12 @@ const paintFor = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + 
  */
 export default function FeedGuide({ engine, feed, lot, statuses, placement, targetId }) {
   const [picture, setPicture] = useState(null);
+  // A lot made from an aerial photo (no camera): on the map only its spaces are
+  // drawn, on the map's own lot surface, like a lot built by hand. The photo
+  // redrawn as ground covered the lot and hid spaces.
+  const photoOnly = Boolean(feed.calibration?.imageRights) && !feed.camera;
   useEffect(() => {
+    if (photoOnly) { setPicture(null); return undefined; }
     let url = null, gone = false, tries = 0, timer = null;
     // Just saved: the picture may still be being written; try again shortly.
     const load = () => feedPictures.load(feed.id).then(async (blob) => {
@@ -30,7 +35,7 @@ export default function FeedGuide({ engine, feed, lot, statuses, placement, targ
     });
     load();
     return () => { gone = true; clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
-  }, [feed.id]);
+  }, [feed.id, photoOnly]);
   const [warped, setWarped] = useState(null);
   useEffect(() => {
     if (!picture || !lot.rectified) { setWarped(null); return undefined; }

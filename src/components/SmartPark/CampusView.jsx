@@ -722,7 +722,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const pl = handPl || cornerPl || (geoBox && fill
         ? { pcx: fill.w / 2, pcy: fill.h / 2, cx: (geoBox.minX + geoBox.maxX) / 2 + (f.placement?.dx || 0), cy: (geoBox.minY + geoBox.maxY) / 2 + (f.placement?.dy || 0), angle: 0, flip: false,
           sx: (geoBox.maxX - geoBox.minX) / fill.w, sy: (geoBox.maxY - geoBox.minY) / fill.h, scale: Math.sqrt(((geoBox.maxX - geoBox.minX) / fill.w) * ((geoBox.maxY - geoBox.minY) / fill.h)) }
-        : placementFor(stalls, lot.outer, f.placement || {}, { fill }));
+        // A photo lot without a camera (often a tilted crop): its spaces, at their real
+        // size, turned along the lot's long side; stretching the picture's box skews them.
+        : placementFor(stalls, lot.outer, f.placement || {}, { fill: isPhotoLot(f) ? null : fill }));
       const stale = feedOcc.get(f.lotId)?.stale || !near; // far away: the spaces, no live status
       // Check-ins fill in the spaces no camera sees (a demo's made-up cars give way to them);
       // this phone's own parked space counts at once, before the server answers.

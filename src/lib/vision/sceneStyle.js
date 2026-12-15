@@ -37,16 +37,19 @@ export function classifyScene(data, W, H) {
   const N = W * H;
   const cls = new Uint8Array(N); // 0 none, 1 pave, 2 grass, 3 tree, 4 earth, 5 paint, 6 built
   const lum = new Float32Array(N);
+  for (let i = 0; i < N; i += 1) lum[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  // Paint is a thin line brighter than the ground around it, not just a bright
+  // pixel: light concrete (as bright as paint on asphalt) is pavement.
+  const around = boxBlur(lum, W, H, Math.max(4, Math.round(Math.max(W, H) / 200)));
   for (let i = 0; i < N; i += 1) {
     const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
-    const L = 0.299 * r + 0.587 * g + 0.114 * b;
-    lum[i] = L;
+    const L = lum[i];
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
     const sat = mx ? (mx - mn) / mx : 0;
     if (data[i * 4 + 3] < 128 || mx < 8) cls[i] = 0; // outside the picture (warp edges)
     else if (g > r + 6 && g > b + 6) cls[i] = L < 70 ? 3 : 2;
     else if (r > b + 22 && g > b + 8 && r - g < 45 && sat > 0.18) cls[i] = 4;
-    else if (sat < 0.16 || (b > r && sat < 0.3)) cls[i] = L > 175 ? 5 : 1;
+    else if (sat < 0.16 || (b > r && sat < 0.3)) cls[i] = L > 120 && L - around[i] > 14 ? 5 : 1;
     else if (b > r + 40 && b > g + 15) cls[i] = 5; // blue paint (accessible spaces)
     else if (r > 150 && g > 120 && b < r * 0.55 && Math.abs(r - g) < 70) cls[i] = 5; // yellow paint (crossings, kerbs)
     else cls[i] = 6;
