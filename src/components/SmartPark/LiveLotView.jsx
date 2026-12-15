@@ -64,7 +64,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   return (
     <div className="absolute inset-0 z-20 flex flex-col bg-[#0b111b]">
       <div className="flex flex-wrap items-center gap-2 border-b border-neutral-800 px-3 py-2 text-sm">
-        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-neutral-200 ring-1 ring-white/10 hover:bg-white/5"><ArrowLeft className="h-4 w-4" /> Campus map</button>
+        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-neutral-200 ring-1 ring-white/10 hover:bg-white/5"><ArrowLeft className="h-4 w-4" /> Camera lots map</button>
         <span className="font-semibold text-white">{lotName || feed.lotName || "Parking lot"}</span>
         {trip?.label && <span className="rounded-md bg-green-500/20 px-2 py-0.5 text-xs font-semibold text-green-200 ring-1 ring-green-400/40">Your space: {trip.label}</span>}
         {r && <span className={`text-xs ${feed.demo || feed.test ? "text-fuchsia-300" : "text-green-300"}`}>{feed.demo ? "● DEMO" : feed.test ? "● TEST" : "● LIVE"} · {r.free} of {r.total} free</span>}

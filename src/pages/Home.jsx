@@ -72,7 +72,7 @@ function onShapeMap(osm, lot, cal) {
 }
 const here = (osm, f) => f.place === placeKey(osm) || osm.parking.some((p) => p.id === f.lotId);
 
-export default function Home({ initialTab = "campus" }) {
+export default function Home({ initialTab = "world" }) {
   const [tab, setTab] = useState(initialTab);
   // Opened with a lot's edit link (from the staff's other device): this device may edit that lot too.
   const [editGranted, setEditGranted] = useState(() => {
@@ -531,7 +531,7 @@ export default function Home({ initialTab = "campus" }) {
     <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
       {editGranted && (
         <div role="status" className="fixed inset-x-3 top-3 z-[2000] mx-auto max-w-md rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-emerald-950 shadow-2xl">
-          This device can now edit that lot (Staff → Campus map). <button onClick={() => setEditGranted(null)} className="ml-2 underline">OK</button>
+          This device can now edit that lot (Staff → Camera lots). <button onClick={() => setEditGranted(null)} className="ml-2 underline">OK</button>
         </div>
       )}
       <TopBar tab={tab} setTab={setTab} status={status} />
@@ -632,10 +632,10 @@ export default function Home({ initialTab = "campus" }) {
           onSave={saveFeedLink}
         />
       )}
-      {tab === "explore" && (
+      {(tab === "explore" || tab === "world") && (
         <main className="flex flex-1 flex-col">
           <Suspense fallback={<p className="p-6 text-sm text-neutral-400">Loading the world map…</p>}>
-            <WorldExplore feeds={feeds} staff />
+            <WorldExplore key={tab} feeds={feeds} staff={tab === "explore"} />
           </Suspense>
         </main>
       )}
@@ -695,9 +695,9 @@ export default function Home({ initialTab = "campus" }) {
                 ? <span className="text-[11px] text-green-300">On the campus map: {planOnMap(calibration).placeName || "saved"}{planOnMap(calibration).share === "shared" ? " · saved for every phone" : planOnMap(calibration).share === "local" ? " · this device only (server not reached)" : ""}</span>
                 : <button onClick={() => {
                     const osm = placeRef.current;
-                    if (!osm) { window.alert("Open the place on the Campus map first (search for it there); then come back and press this again."); setTab("staff"); return; }
+                    if (!osm) { window.alert("Open the place on the Camera lots map first (search for it there); then come back and press this again."); setTab("staff"); return; }
                     const fit = fitOnMap(osm, calibration);
-                    if (!fit) { window.alert(`This lot doesn't fit any parking on the map of ${osm.name || "the place open"}. Open the right place on the Campus map first.`); return; }
+                    if (!fit) { window.alert(`This lot doesn't fit any parking on the map of ${osm.name || "the place open"}. Open the right place on the Camera lots map first.`); return; }
                     if (!fitsPlace(fit) && !window.confirm(`This lot doesn't match the map of ${osm.name || "the place open"} well: ${Math.round(fit.fit * 100)}% of its spaces sit on mapped parking${fit.buildingFit === null ? "" : ` and ${Math.round(fit.buildingFit * 100)}% of its buildings on mapped buildings`}. Put it there anyway? (You can turn and move it on the Staff map.)`)) return;
                     putPlanOnMap(osm, calibration);
                   }} className="rounded-md bg-brand-500 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-brand-400">Show on the campus map</button>)}

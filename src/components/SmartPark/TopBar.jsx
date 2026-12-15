@@ -7,16 +7,19 @@ import { getAccount, onAccountChange } from "@/lib/account";
 // Two audiences (to become two apps): drivers, and the complex's staff, who
 // set up cameras and attach their live feeds to the lots.
 const ROLES = {
-  driver: [{ key: "campus", label: "Campus map", icon: Building2 }],
+  driver: [
+    { key: "world", label: "Map", icon: Globe2 },
+    { key: "campus", label: "Live camera lots", icon: Building2 },
+  ],
   staff: [
-    { key: "staff", label: "Campus map", icon: Building2 },
-    { key: "explore", label: "Explore", icon: Globe2 },
+    { key: "explore", label: "Map", icon: Globe2 },
+    { key: "staff", label: "Camera lots", icon: Building2 },
     { key: "camera", label: "Cameras", icon: Camera },
     { key: "lot", label: "Lot plan", icon: Map },
     { key: "driver", label: "Guide screen", icon: MonitorSmartphone },
   ],
 };
-export const roleOf = (tab) => (tab === "campus" ? "driver" : "staff");
+export const roleOf = (tab) => (tab === "campus" || tab === "world" ? "driver" : "staff");
 
 export default function TopBar({ tab, setTab, status }) {
   const role = roleOf(tab);
@@ -30,7 +33,7 @@ export default function TopBar({ tab, setTab, status }) {
           <h1 className="hidden text-[15px] font-semibold tracking-tight text-white min-[400px]:block">SmartPark</h1>
         </div>
         <div className="ml-1 flex rounded-full bg-white/[0.05] p-0.5 text-xs font-medium ring-1 ring-white/[0.08]" role="tablist" aria-label="Who is using the app">
-          {[["driver", "Drivers", "campus"], ["staff", "Staff", "staff"]].map(([r, label, first]) => (
+          {[["driver", "Drivers", "world"], ["staff", "Staff", "explore"]].map(([r, label, first]) => (
             <button key={r} role="tab" aria-selected={role === r} onClick={() => role !== r && setTab(first)}
               className={`rounded-full px-3 py-1 transition-colors ${role === r ? "bg-white text-neutral-950" : "text-neutral-300 hover:text-white"}`}>{label}</button>
           ))}
@@ -50,10 +53,10 @@ export default function TopBar({ tab, setTab, status }) {
           )}
         </div>
       </div>
-      {role === "staff" && (
+      {(
         <div className="flex items-center gap-3 overflow-x-auto px-3 pb-2 sm:px-4">
           <nav className="flex shrink-0 items-center gap-1" aria-label="Views">
-            {ROLES.staff.map((t) => (
+            {ROLES[role].map((t) => (
               <button key={t.key} onClick={() => setTab(t.key)} aria-current={tab === t.key ? "page" : undefined}
                 className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
                   tab === t.key ? "bg-brand-500/15 text-brand-200 ring-1 ring-brand-400/40" : "text-neutral-400 hover:bg-white/5 hover:text-white"}`}>
@@ -61,7 +64,7 @@ export default function TopBar({ tab, setTab, status }) {
               </button>
             ))}
           </nav>
-          {status && <span className="whitespace-nowrap text-[11px] text-neutral-500">{status}</span>}
+          {role === "staff" && status && <span className="whitespace-nowrap text-[11px] text-neutral-500">{status}</span>}
         </div>
       )}
     </header>

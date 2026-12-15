@@ -116,7 +116,7 @@ export default function WorldExplore({ feeds = [], staff = true }) {
               <p className="mt-1 text-xs text-neutral-400">Spaces drawn: {(lot.spaces || []).length} ({kindsText((lot.spaces || []).map((f) => ({ kind: spaceKind(f.properties?.source) })), showInferred)}). Not an official count.</p>
               <p className="mt-1 text-xs">
                 {live ? <span className={live.stale ? "text-amber-200" : "text-green-300"}>Live from this lot&apos;s camera: {live.free} free of {live.total}{live.stale ? " (reading is old)" : ""}</span>
-                  : <span className="text-neutral-400">Occupancy unknown{record?.status === "approved" ? " (no camera linked to this lot)" : " (approve the lot first; then a camera on the same map lot can report it)"}.</span>}
+                  : <span className="text-neutral-400">Occupancy unknown{!staff ? " (no live camera on this lot yet; see Live camera lots)" : record?.status === "approved" ? " (no camera linked to this lot)" : " (approve the lot first; then a camera on the same map lot can report it)"}.</span>}
               </p>
               {bay && <p className="mt-1 rounded bg-white/5 px-2 py-1 text-xs text-neutral-300">Space {bay.properties?.id} · {bay.properties?.source || "source not given"} · status {bay.properties?.status || "unknown"}{bay.properties?.reviewRequired ? " · needs review" : ""}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
