@@ -8,7 +8,7 @@ import LiveLotView from "@/components/SmartPark/LiveLotView";
 import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
 import StaffOverview from "@/components/SmartPark/StaffOverview";
-import { autoPlaceHand, autoToPlacement, buildingsAround, fromCampus, handMetresPerUnit, placementFor, placementFromCorners, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
+import { autoPlaceHand, autoToPlacement, buildingsAround, fitInsidePlacement, fromCampus, handMetresPerUnit, placementFor, placementFromCorners, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { planToMetres, shapePlanToMetres } from "@/lib/vision/lotBuilder";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
@@ -121,10 +121,16 @@ const NEAR_M = 400; // live free spaces show to drivers this close to a lot
 
 /** A lot made from a staff member's aerial photo, with no camera. */
 const isPhotoLot = (f) => Boolean(f?.calibration?.imageRights) && !f.camera;
+// The lot's outline in its plan: the crop drawn round it in the photo (% of the
+// picture), else the corners of its spaces.
+const photoOutline = (f, stalls) => {
+  const o = f.calibration?.outline, w = 100 * (f.calibration?.aspect || 1.5);
+  return o?.length >= 3 ? o.map((q) => ({ x: (q.x / 100) * w, y: q.y })) : stalls.flatMap((st) => st.poly);
+};
 // No camera and no made-up cars: spaces are unknown until drivers check in.
 const noLiveData = (f) => !f.camera && !f.demo && f.id !== "test-feed" && (f.estimated || f.handBuilt || isPhotoLot(f));
 
-function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null, onEditPhoto = null, onAlign = null }) {
+function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, onRemove, onClose, onInside, onPlace, onPark, parkedHere, driveLink = null, docked = false, gates = 0, placingGate = false, onGate = null, onGateRemove = null, onCorners = null, onEditPhoto = null, onAlign = null, onNewPhoto = null }) {
   const pl = feed?.placement || {};
   const place = (patch) => onPlace(feed, { ...pl, ...patch });
   // A lot built on another device: everyone sees it; only that device edits it.
@@ -201,6 +207,13 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
               <button key={t} onClick={() => place(patch)} className="rounded bg-[#0b1630] px-2 py-1 text-white ring-1 ring-white/10 hover:bg-black">{t}</button>
             ))}
           </div>
+          {onAlign && (
+            <label className="mt-2 flex items-center gap-2 text-left">
+              <span className="shrink-0">Tilt</span>
+              <input type="range" min={-90} max={90} step={0.5} value={pl.tilt || 0} onChange={(e) => place({ tilt: Number(e.target.value) })} className="min-w-0 flex-1 accent-brand-400" aria-label="Tilt the photo" />
+              <span className="w-10 shrink-0 text-right tabular-nums">{(pl.tilt || 0).toFixed(1)}°</span>
+            </label>
+          )}
           {onAlign && (feed.aligning
             ? <button onClick={() => onAlign(false)} className="mt-2 w-full rounded-md bg-green-500 px-2 py-1.5 text-xs font-semibold text-white hover:bg-green-400">Done: keep the spaces here</button>
             : <button onClick={() => onAlign(true)} className="mt-2 w-full rounded-md px-2 py-1.5 text-xs text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Line up again with the photo</button>)}
@@ -246,7 +259,10 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
       )}
       {staff && feed && mine && !feed.estimated && (
         <div className="mt-2.5 flex gap-1.5">
-          {isPhotoLot(feed) ? (onEditPhoto && <button onClick={() => onEditPhoto(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>)
+          {isPhotoLot(feed) ? (onEditPhoto && <>
+              <button onClick={() => onEditPhoto(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>
+              {onNewPhoto && <button onClick={() => onNewPhoto(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Use a new photo</button>}
+            </>)
             : feed.handBuilt && !feed.camera ? (
             <button onClick={() => onBuild?.(feed)} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0b1630] px-2 py-1.5 text-xs text-white ring-1 ring-white/10 hover:bg-black">Edit the spaces</button>
           ) : (
@@ -731,9 +747,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const pl = handPl || cornerPl || (geoBox && fill
         ? { pcx: fill.w / 2, pcy: fill.h / 2, cx: (geoBox.minX + geoBox.maxX) / 2 + (f.placement?.dx || 0), cy: (geoBox.minY + geoBox.maxY) / 2 + (f.placement?.dy || 0), angle: 0, flip: false,
           sx: (geoBox.maxX - geoBox.minX) / fill.w, sy: (geoBox.maxY - geoBox.minY) / fill.h, scale: Math.sqrt(((geoBox.maxX - geoBox.minX) / fill.w) * ((geoBox.maxY - geoBox.minY) / fill.h)) }
-        // A photo lot without a camera (often a tilted crop): its spaces, at their real
-        // size, turned along the lot's long side; stretching the picture's box skews them.
-        : placementFor(stalls, lot.outer, f.placement || {}, { fill: isPhotoLot(f) ? null : fill }));
+        // A photo lot without a camera (often a tilted crop): the outline drawn round
+        // the lot in the photo (else its spaces) fitted inside the map lot, then lined up by staff.
+        : isPhotoLot(f) ? fitInsidePlacement(photoOutline(f, stalls), lot.outer, f.placement || {})
+        : placementFor(stalls, lot.outer, f.placement || {}, { fill }));
       const stale = feedOcc.get(f.lotId)?.stale || !near; // far away: the spaces, no live status
       // Check-ins fill in the spaces no camera sees (a demo's made-up cars give way to them);
       // this phone's own parked space counts at once, before the server answers.
@@ -819,20 +836,28 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (lot) engine.current?.flyToLot(lot);
   };
   // Staff: fix the spaces of a lot saved from an aerial photo (the photo is kept on the device that added it).
-  const [photoEdit, setPhotoEdit] = useState(null); // { feed, blob, cal }
+  const [photoEdit, setPhotoEdit] = useState(null); // { feed, blob, cal, fresh, geo }
+  // A new photo for the lot: its spaces are found again, then it is lined up on the map again.
+  const newPhoto = (f) => { setPicked(null); setPhotoEdit({ feed: f, blob: null, cal: null, fresh: true }); };
   const editPhoto = async (f) => {
     const blob = await feedPictures.load(f.id).catch(() => null);
-    if (!blob) { setGateDone("The aerial picture of this lot is on the device it was added from. Edit its spaces there."); return; }
+    if (!blob) { setGateDone("The aerial picture of this lot is on the device it was added from. Edit its spaces there, or press Use a new photo."); return; }
     setPicked(null);
     setPhotoEdit({ feed: f, blob, cal: f.calibration });
   };
-  const savePhotoEdit = () => {
-    const { feed: f, cal } = photoEdit;
+  const savePhotoEdit = async () => {
+    const { feed: f, cal, fresh, blob, geo } = photoEdit;
     setPhotoEdit(null);
+    if (fresh) {
+      if (blob) await feedPictures.save(f.id, blob);
+      onUpdateFeed?.(f, { calibration: { ...cal, handBuilt: f.calibration?.handBuilt }, geo: geo || null, placement: {}, auto: null, aligning: !geo });
+      setGateDone(`${f.lotName || "The lot"}: new photo, ${cal.stalls.length} spaces ✓ Line it up on the map, then press Done.`);
+      return;
+    }
     onUpdateFeed?.(f, { calibration: { ...f.calibration, stalls: cal.stalls } });
     setGateDone(`${f.lotName || "The lot"}: ${cal.stalls.length} spaces saved ✓`);
   };
-  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f), ...(isPhotoLot(f) ? { onEditPhoto: editPhoto, onAlign: (on) => onUpdateFeed(f, { aligning: on }) } : {}) } : {});
+  const cornerProps = (f) => (f?.aerial && !f.estimated && onUpdateFeed ? { onCorners: () => startCorners(f), ...(isPhotoLot(f) ? { onEditPhoto: editPhoto, onNewPhoto: newPhoto, onAlign: (on) => onUpdateFeed(f, { aligning: on }) } : {}) } : {});
   const groundFor = () => (gateFor ? (pt) => gateRef.current?.(pt) : cornersFor ? (pt) => cornerRef.current?.(pt) : null);
   useEffect(() => { if (engine.current) engine.current.onGround = groundFor(); }, [gateFor, cornersFor]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gateDone, setGateDone] = useState("");
@@ -2004,12 +2029,13 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       {photoEdit && (
         <div className="fixed inset-0 z-[70] flex flex-col bg-[#0e1524] text-brand-50" role="dialog" aria-label="Edit the spaces">
           <header className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
-            <p className="min-w-0 flex-1 truncate font-semibold text-white">Edit the spaces · {photoEdit.feed.lotName || "Parking lot"}</p>
+            <p className="min-w-0 flex-1 truncate font-semibold text-white">{photoEdit.fresh ? "New photo" : "Edit the spaces"} · {photoEdit.feed.lotName || "Parking lot"}</p>
             <button onClick={() => setPhotoEdit(null)} className="rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5">Cancel</button>
             <button onClick={savePhotoEdit} disabled={!photoEdit.cal?.stalls?.length} className="rounded-md bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-40">Save ({photoEdit.cal?.stalls?.length || 0} spaces)</button>
           </header>
           <div className="min-h-0 flex-1 overflow-auto">
-            <AerialDrop initial={{ blob: photoEdit.blob, calibration: photoEdit.feed.calibration }} onReady={(r) => r && setPhotoEdit((pe) => (pe ? { ...pe, cal: r.calibration } : pe))} />
+            <AerialDrop key={photoEdit.fresh ? "new" : "edit"} initial={photoEdit.fresh ? null : { blob: photoEdit.blob, calibration: photoEdit.feed.calibration }}
+              onReady={(r) => setPhotoEdit((pe) => (!pe ? pe : r ? { ...pe, cal: r.calibration, ...(pe.fresh ? { blob: r.blob, geo: r.geo } : {}) } : pe.fresh ? { ...pe, cal: null } : pe))} />
           </div>
         </div>
       )}

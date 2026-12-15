@@ -80,6 +80,39 @@ function fillPlacement(fill, lotOuter, adjust) {
   };
 }
 
+/**
+ * A lot's own outline in its plan (the crop drawn round the lot in the photo,
+ * or the hull of its spaces) fitted INSIDE the map lot's outline: turned to
+ * the lot (of the four quarter turns, the one that covers the lot best) and
+ * scaled as big as fits. Staff adjustments go on top.
+ */
+export function fitInsidePlacement(outline, lotOuter, adjust = {}) {
+  const a = orientedRect(outline), b = orientedRect(lotOuter);
+  const xs = lotOuter.map((p) => p.x), ys = lotOuter.map((p) => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const N = 40, cells = [];
+  for (let i = 0; i < N; i += 1) for (let j = 0; j < N; j += 1) cells.push({ x: x0 + ((i + 0.5) / N) * (x1 - x0), y: y0 + ((j + 0.5) / N) * (y1 - y0) });
+  const inLot = cells.map((q) => insidePoly(q, lotOuter));
+  const tried = [];
+  for (let k = 0; k < 4; k += 1) {
+    const along = k % 2 === 0;
+    const scale = along ? Math.min(b.long / a.long, b.short / a.short) : Math.min(b.short / a.long, b.long / a.short);
+    const pl = { pcx: a.cx, pcy: a.cy, cx: b.cx, cy: b.cy, angle: b.angle - a.angle + (k * Math.PI) / 2, scale, sx: scale, sy: scale, flip: false };
+    const shape = outline.map((q) => toCampus(q, pl));
+    let both = 0, either = 0;
+    cells.forEach((q, i) => { const o = insidePoly(q, shape); if (o && inLot[i]) both += 1; if (o || inLot[i]) either += 1; });
+    const score = either ? both / either : 0;
+    tried.push({ score, pl });
+  }
+  // A lot's rows look alike either way round: of the turns that fit about as
+  // well, the least turned (a satellite picture is north-up, like the map).
+  const top = Math.max(...tried.map((t) => t.score));
+  const turn = (t) => Math.abs(Math.atan2(Math.sin(t.pl.angle), Math.cos(t.pl.angle)));
+  const best = tried.filter((t) => t.score >= top - 0.05).sort((x, y) => turn(x) - turn(y))[0];
+  const pl = best.pl, k = adjust.size || 1;
+  return { ...pl, cx: pl.cx + (adjust.dx || 0), cy: pl.cy + (adjust.dy || 0), angle: pl.angle + ((adjust.rot || 0) * Math.PI) / 2 + tiltOf(adjust),
+    scale: pl.scale * k, sx: pl.scale * k, sy: pl.scale * k, flip: Boolean(adjust.flip), fit: best.score };
+}
 /** A plan point -> campus metres. */
 export function toCampus(p, pl) {
   let x = (p.x - pl.pcx) * (pl.sx ?? pl.scale);

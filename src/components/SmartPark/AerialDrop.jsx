@@ -220,7 +220,9 @@ export default function AerialDrop({ onReady, initial = null }) {
       history.current = []; setTool(null); setNote("");
       // The staff member's statement about the picture goes with the lot (the picture itself stays on this device).
       const imageRights = { source, agreed: true, version: RIGHTS_VERSION, at: new Date().toISOString() };
-      const calibration = normalizeCalibration({ ...EMPTY_CALIBRATION, stalls: result.stalls, lanes: result.lanes, entrance: result.entrance || null, view: "overhead", aspect: img.naturalWidth / img.naturalHeight, imageRights });
+      const calibration = normalizeCalibration({ ...EMPTY_CALIBRATION, stalls: result.stalls, lanes: result.lanes, entrance: result.entrance || null, view: "overhead", aspect: img.naturalWidth / img.naturalHeight, imageRights,
+        // The crop drawn round the lot (% of this picture): fitted inside the map lot.
+        ...(meta.current?.mask?.length >= 3 ? { outline: meta.current.mask } : {}) });
       setFound({ calibration });
       onReady({ blob: file, calibration, geo: meta.current?.geo || null });
     } catch (err) {
