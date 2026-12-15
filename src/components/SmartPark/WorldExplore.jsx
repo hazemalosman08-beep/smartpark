@@ -282,7 +282,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const doc = frameRef.current?.contentDocument;
     if (state !== "ready" || !doc?.body) return undefined;
     const style = doc.createElement("style");
-    style.textContent = "#drive{display:none!important}";
+    // Drivers: no scanning or layout tools (staff only): the scan button, outline editing,
+    // the scan dialog and the lot panel's tool buttons (all but Park here).
+    style.textContent = `#drive{display:none!important}${staff ? "" : "#autoScan,#outline,#edit,#review,#detail button.alt:not([data-sp]){display:none!important}"}`;
     doc.head.append(style);
     const swap = () => {
       for (const b of doc.querySelectorAll("button.go")) {
@@ -314,7 +316,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const obs = new MutationObserver(swap);
     obs.observe(doc.body, { childList: true, subtree: true });
     return () => { obs.disconnect(); style.remove(); };
-  }, [state]);
+  }, [state, staff]);
 
   const record = lot ? store.records[`smartpark-world:${lot.id}`] : null;
   const live = lot ? liveMap.get(lot.id) || null : null;
