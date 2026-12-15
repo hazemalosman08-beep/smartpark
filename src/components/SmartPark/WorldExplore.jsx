@@ -22,6 +22,8 @@ const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual:
 
 const NEAR_M = 400; // "Park here" fires this close to the lot (the same distance as the old campus map)
 const ARMED_KEY = "smartpark.parkHere";
+// OpenStreetMap access values a driver can't just park in (labels as World's panel words them).
+const RESTRICTED = { private: "Private", no: "Restricted", customers: "Customers", permit: "Permit" };
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* blocked */ } };
 // World's own "Park here" record ({ source: "world", lotId, name, pos, ring, at }); older records were for the old map.
@@ -227,7 +229,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         if (f) b = { name: f.properties?.name || "", centre: at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
-      setNear({ name: b.name || "This building", list: nearestLots(lots, b.centre, 4), shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
+      // Lots drivers may use come first; private or permit-only ones after, marked.
+      const list = nearestLots(lots, b.centre, 8).sort((x, y) => Boolean(RESTRICTED[x.lot.access]) - Boolean(RESTRICTED[y.lot.access])).slice(0, 4);
+      setNear({ name: b.name || "This building", list, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
     };
     api.map.on("click", onClick);
     return () => api.map.off("click", onClick);
@@ -349,6 +353,16 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     return () => { obs.disconnect(); style.remove(); };
   }, [state, staff]);
 
+  // On a phone, World's own lot panel steps aside while the closest-parking card is open.
+  useEffect(() => {
+    const doc = frameRef.current?.contentDocument;
+    if (state !== "ready" || !near || !doc?.head) return undefined;
+    const st = doc.createElement("style");
+    st.textContent = "@media (max-width: 760px) { #panel { display: none !important } }";
+    doc.head.append(st);
+    return () => st.remove();
+  }, [state, Boolean(near)]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // The closest lot to the tapped building, outlined in blue on World's map.
   useEffect(() => {
     const api = apiRef.current;
@@ -381,6 +395,16 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     try { if (map.getSource("sp-near")) map.getSource("sp-near").setData(data); if (bdata && map.getSource("sp-bldg")) map.getSource("sp-bldg").setData(bdata); } catch { /* none yet */ }
     add();
     map.on("styledata", add); // World swaps styles (3D map / satellite): add it again
+    // Building and its closest lot both in view, clear of the card. (World already pads
+    // the map for its own panel, which the card takes the place of on a phone; this adds to it.)
+    try {
+      const pts = [...(shape?.ring || []), ...(best.ring || (best.pos ? [best.pos] : []))];
+      if (pts.length) {
+        const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+        const phone = (frameRef.current?.clientWidth || 999) < 640;
+        map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: phone ? { top: 40, bottom: 30, left: 30, right: 40 } : { top: 60, bottom: 60, left: 60, right: 360 }, maxZoom: 17.5, duration: 700 });
+      }
+    } catch { /* map busy */ }
     return () => {
       map.off("styledata", add);
       try { for (const id of ids) if (map.getLayer(id)) map.removeLayer(id); for (const src of ["sp-near", "sp-bldg"]) if (map.getSource(src)) map.removeSource(src); } catch { /* map gone */ }
@@ -406,21 +430,23 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       <div className="relative w-full" style={{ height: "max(480px, 100dvh)" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
         {near && (
-          <div className={`absolute right-3 z-10 w-[min(320px,calc(100%-24px))] rounded-xl bg-[#101826]/95 p-3 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 ${armed || arrived ? "bottom-8 max-lg:bottom-24" : "bottom-8"}`} role="dialog" aria-label="Closest parking">
-            <div className="flex items-start gap-2">
-              <p className="min-w-0 flex-1"><span className="block text-[11px] uppercase tracking-[0.18em] text-neutral-500">Closest parking to</span><span className="block truncate font-semibold text-white">{near.name}</span></p>
+          <div className={`absolute z-10 overflow-auto rounded-xl bg-[#101826] p-2.5 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[42dvh] sm:right-3 sm:w-[320px] ${armed || arrived ? "bottom-24 lg:bottom-8" : "bottom-2 sm:bottom-8"}`} role="dialog" aria-label="Closest parking">
+            <div className="flex items-center gap-2">
+              <p className="min-w-0 flex-1 truncate"><span className="text-[11px] text-neutral-400">Closest parking to </span><span className="font-semibold text-white">{near.name}</span></p>
               <button type="button" onClick={() => setNear(null)} aria-label="Close" className="rounded px-1.5 text-neutral-400 hover:bg-white/10">✕</button>
             </div>
             {near.list.length ? near.list.map(({ lot: l, d }, i) => {
               const lv = liveMap.get(l.id);
+              const shut = RESTRICTED[l.access];
               return (
                 <React.Fragment key={l.id}>
                 <button type="button" onClick={() => { apiRef.current?.select(l, true); setNear(null); }}
-                  className="mt-1.5 flex w-full items-center gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-left hover:bg-white/10">
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-500 text-[11px] font-bold text-white">{i + 1}</span>
-                  <span className="min-w-0 flex-1"><span className="block truncate">{l.name || "Unnamed lot"}</span>
-                    <span className="block text-[11px] text-neutral-400">{lv ? `${lv.free} free of ${lv.total} (live camera)` : "occupancy unknown"}</span></span>
-                  <span className="shrink-0 text-right text-[11px] text-neutral-400">{walkMin(d)} min walk<br />{Math.round(d)} m</span>
+                  className={`mt-1 flex w-full items-center gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-left hover:bg-white/10 ${i > 2 ? "max-sm:hidden" : ""}`}>
+                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${shut ? "bg-neutral-600" : "bg-blue-500"}`}>{i + 1}</span>
+                  <span className="min-w-0 flex-1 truncate">{l.name || "Unnamed lot"}
+                    {shut && <span className="ml-1.5 rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300">{shut}</span>}
+                    {lv && <span className="ml-1.5 text-[11px] text-green-300">{lv.free} free / {lv.total}</span>}</span>
+                  <span className="shrink-0 text-[11px] text-neutral-400">{Math.round(d)} m · {walkMin(d)} min</span>
                 </button>
                 {i === 0 && (
                   <div className="mt-1 flex gap-1.5 pl-7">
@@ -433,7 +459,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 </React.Fragment>
               );
             }) : <p className="mt-1 text-xs text-neutral-400">No parking lots mapped near here.</p>}
-            <p className="mt-1.5 text-[10px] text-neutral-500">Straight-line distance; walking time is an estimate.</p>
+            <p className="mt-1 text-[10px] text-neutral-500">Straight-line distance, estimated walk. Free spaces show only where a lot has a live camera.</p>
           </div>
         )}
         {(armed || arrived || checking) && (
