@@ -6,7 +6,7 @@
 // and the spaces closest to the building's door can be accessible.
 // Sizes are real: a space 2.6 x 5.2 m, lanes 7 m wide.
 import { makeStallRow, normalizeCalibration } from "./lot.js";
-import { inPolygon, layoutLot, layoutToCalibration, longAxis } from "./autoLayout.js";
+import { inPolygon, layoutLot, longAxis } from "./autoLayout.js";
 
 const SW = 2.6; // space width (m)
 const SD = 5.2; // space depth (m)
@@ -182,58 +182,129 @@ export function buildLot({ sections = null, counts = [], stretch = false, buildi
 }
 
 /**
- * "Build it inside the lot's shape": rows of spaces laid inside the lot's
- * real outline from the map (metres), steered by staff.
- *  shape: { outer, holes?, buildings?: [{ outer, name }] } (map metres)
- *  turn: degrees added to the automatic row direction (the lot's long side)
- *  shift: metres the rows slide across the lot (null = where most fit)
- *  width / depth / lane: space and lane sizes in metres
- *  removed: [{ x, y }] map metres: spaces staff tapped away (islands, trees)
- *  entrance: { x, y } map metres where cars drive in (null = the end of the first lane)
- *  accessible: how many spaces nearest the door are accessible
- * Returns a lot plan whose handBuilt.onMap says exactly where it sits on the
- * map (centre in map metres, angle, metres per plan unit), or null.
+ * "Build it inside the lot's shape": the lot's real outline from the map
+ * (metres), with rows of spaces staff move, stretch, flip, add and delete.
+ * Everything is worked out in the plan's own metres (u along the rows, v
+ * across them), turned to the lot's long side plus `turn` degrees.
+ * A row: { id, u, v, n, dir }: its front (the lane side) runs from (u, v)
+ * to (u + n * width, v); its back is at v + dir * depth (dir = 1 or -1).
  */
-export function buildInShape({ shape, turn = 0, shift = null, width = SW, depth = SD, lane = LANE, removed = [], entrance = null, accessible = 2 } = {}) {
+export function shapeFrame(shape, turn = 0) {
   const outer = shape?.outer || [];
   if (outer.length < 3) return null;
   const angle = longAxis(outer) + (turn * Math.PI) / 180;
-  const sizes = { stallW: clamp(width, 2.2, 3.5), stallD: clamp(depth, 4.2, 6.5), aisle: clamp(lane, 3.5, 10) };
-  const layout = layoutLot({ outer, holes: shape.holes || [] }, { buildings: shape.buildings || [], angle, phase: shift === null ? null : Number(shift) || 0, ...sizes });
-  if (!layout) return null;
-  const mid = (st) => centreOf(st.poly);
-  const gone = (st) => removed.some((r) => Math.hypot(mid(st).x - r.x, mid(st).y - r.y) < sizes.stallW * 0.6);
-  const kept = { ...layout, stalls: layout.stalls.filter((st) => !gone(st)) };
-  if (!kept.stalls.length) return null;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const pts = [...outer, ...(shape.buildings || []).flatMap((b) => b.outer || [])].map((p) => ({ u: p.x * c + p.y * s, v: -p.x * s + p.y * c }));
+  const pad = 4;
+  const minX = Math.min(...pts.map((p) => p.u)) - pad, minY = Math.min(...pts.map((p) => p.v)) - pad;
+  const W = Math.max(...pts.map((p) => p.u)) + pad - minX, H = Math.max(...pts.map((p) => p.v)) + pad - minY;
+  return { angle, minX, minY, W, H, flipX: false, flipY: false };
+}
+const toUV = (f) => { const c = Math.cos(f.angle), s = Math.sin(f.angle); return (p) => ({ u: p.x * c + p.y * s, v: -p.x * s + p.y * c }); };
+const toXY = (f) => { const c = Math.cos(f.angle), s = Math.sin(f.angle); return (u, v) => ({ x: u * c - v * s, y: u * s + v * c }); };
+const r1 = (v) => Math.round(v * 10) / 10;
+
+/** Rows that fill the shape (where most fit, or slid across by `shift` metres). */
+export function autoRows({ shape, turn = 0, shift = null, width = SW, depth = SD, lane = LANE } = {}) {
+  const f = shapeFrame(shape, turn);
+  if (!f) return [];
+  const sz = sizesOf(width, depth, lane);
+  const layout = layoutLot({ outer: shape.outer, holes: shape.holes || [] }, { buildings: shape.buildings || [], angle: f.angle, phase: shift === null ? null : Number(shift) || 0, ...sz });
+  if (!layout) return [];
+  const uv = toUV(f);
+  // Group the spaces by their front line, then into runs without gaps.
+  const lines = new Map();
+  for (const st of layout.stalls) {
+    const [fl, , , bl] = st.poly.map(uv);
+    const key = Math.round(fl.v * 5);
+    if (!lines.has(key)) lines.set(key, { v: fl.v, dir: Math.sign(bl.v - fl.v) || 1, us: [] });
+    lines.get(key).us.push(Math.min(fl.u, uv(st.poly[1]).u));
+  }
+  const rows = [];
+  for (const { v, dir, us } of [...lines.values()].sort((a, b) => a.v - b.v)) {
+    us.sort((a, b) => a - b);
+    let start = us[0], n = 1;
+    for (let i = 1; i <= us.length; i += 1) {
+      if (i < us.length && us[i] - us[i - 1] < sz.stallW * 1.2) { n += 1; continue; }
+      rows.push({ id: `r${rows.length + 1}`, u: r1(start), v: r1(v), n, dir });
+      if (i < us.length) { start = us[i]; n = 1; }
+    }
+  }
+  return rows;
+}
+function sizesOf(width, depth, lane) {
+  return { stallW: clamp(width, 2.2, 3.5), stallD: clamp(depth, 4.2, 6.5), aisle: clamp(lane, 3.5, 10) };
+}
+
+/**
+ * The lot plan from staff's rows inside the shape.
+ *  rows: [{ id, u, v, n, dir }] (null = fill the shape, see autoRows)
+ *  entrance: { x, y } map metres where cars drive in (null = the start of the first lane)
+ * Returns the plan, with handBuilt.onMap saying exactly where it sits on the
+ * map, and handBuilt.outside = how many spaces stick out of the outline; or null.
+ */
+export function buildInShape({ shape, turn = 0, shift = null, rows = null, width = SW, depth = SD, lane = LANE, entrance = null, accessible = 2 } = {}) {
+  const f = shapeFrame(shape, turn);
+  if (!f) return null;
+  const sz = sizesOf(width, depth, lane);
+  const list = (rows || autoRows({ shape, turn, shift, width, depth, lane })).map((r) => ({ ...r, n: Math.max(1, Math.min(200, Math.round(r.n) || 1)), dir: r.dir < 0 ? -1 : 1 }))
+    .filter((r) => Number.isFinite(r.u) && Number.isFinite(r.v));
+  if (!list.length) return null;
+  const P = (u, v) => ({ x: ((u - f.minX) / f.W) * 100, y: ((v - f.minY) / f.H) * 100 });
+  const xy = toXY(f), uv = toUV(f);
+  const inside = (u, v) => inPolygon(xy(u, v), shape.outer) && !(shape.holes || []).some((h) => h.length >= 3 && inPolygon(xy(u, v), h));
+  // Rows lettered top to bottom, then left to right.
+  const ordered = [...list].sort((a, b) => a.v - b.v || a.u - b.u);
+  const stalls = [], mids = [];
+  let outside = 0;
+  ordered.forEach((r, k) => {
+    const L = r.n * sz.stallW, back = r.v + r.dir * sz.stallD;
+    const row = makeStallRow([P(r.u, r.v), P(r.u + L, r.v), P(r.u + L, back), P(r.u, back)], r.n, letter(k));
+    row.forEach((st, i) => {
+      const u0 = r.u + i * sz.stallW, u1 = u0 + sz.stallW;
+      const out = ![[u0, r.v], [u1, r.v], [u1, back], [u0, back]].every(([u, v]) => inside(u, v));
+      if (out) { st.outside = true; outside += 1; }
+      st.rowId = r.id;
+      mids.push(xy((u0 + u1) / 2, (r.v + back) / 2));
+      stalls.push(st);
+    });
+  });
+  // Lanes: in front of every row (rows facing each other share one), joined by a lane past the rows' left ends.
+  const laneSegs = [];
+  for (const r of ordered) {
+    const v = r.v - r.dir * (sz.aisle / 2), a = r.u, b = r.u + r.n * sz.stallW;
+    const same = laneSegs.find((l) => Math.abs(l.v - v) < 1 && a < l.b + 1 && b > l.a - 1);
+    if (same) { same.a = Math.min(same.a, a); same.b = Math.max(same.b, b); same.v = (same.v + v) / 2; } else laneSegs.push({ v, a, b });
+  }
+  laneSegs.sort((p, q) => p.v - q.v);
+  const sideU = Math.min(...laneSegs.map((l) => l.a)) - sz.aisle / 2;
+  const lanes = laneSegs.map((l, i) => ({ id: `lane-${i + 1}`, points: [P(sideU, l.v), P(l.b, l.v)] }));
+  if (laneSegs.length > 1) lanes.push({ id: "lane-side", points: [P(sideU, laneSegs[0].v), P(sideU, laneSegs[laneSegs.length - 1].v)] });
   const gate = entrance && Number.isFinite(entrance.x) ? entrance : null;
-  const { calibration, placement } = layoutToCalibration(kept, gate, [...outer, ...(shape.buildings || []).flatMap((b) => b.outer || [])]);
-  const c = Math.cos(layout.angle), s = Math.sin(layout.angle);
-  const { minX, minY, W, H } = calibration.handBuilt.frame;
-  const P = (p) => ({ x: (((p.x * c + p.y * s) - minX) / W) * 100, y: (((-p.x * s + p.y * c) - minY) / H) * 100 });
+  const gateP = gate ? (() => { const q = uv(gate); return P(q.u, q.v); })() : lanes[0].points[0];
   // The building people walk to: the nearest one to the spaces, its side facing them.
-  const all = kept.stalls.map(mid);
-  const middle = centreOf(all);
+  const middle = centreOf(mids);
   const near = (shape.buildings || []).filter((b) => b.outer?.length >= 3)
     .map((b) => ({ b, d: closestOnPolygon(middle, b.outer).d })).sort((a, b) => a.d - b.d)[0];
   const doorM = near && near.d < 150 ? closestOnPolygon(middle, near.b.outer).point : null;
-  const stalls = calibration.stalls.map((st, i) => ({ ...st, m: all[i] }));
   if (doorM) {
-    stalls.map((st) => ({ st, d: Math.hypot(st.m.x - doorM.x, st.m.y - doorM.y) })).sort((a, b) => a.d - b.d)
+    stalls.map((st, i) => ({ st, d: Math.hypot(mids[i].x - doorM.x, mids[i].y - doorM.y) })).sort((a, b) => a.d - b.d)
       .slice(0, Math.max(0, Math.round(accessible) || 0)).forEach(({ st }) => { st.kind = "accessible"; });
   }
-  const name = (near?.b?.name || "").trim();
+  const PM = (p) => { const q = uv(p); return P(q.u, q.v); };
+  const centre = xy(f.minX + f.W / 2, f.minY + f.H / 2);
   return normalizeCalibration({
-    ...calibration,
-    stalls: stalls.map(({ m: _m, ...st }) => st),
-    building: doorM ? { ...P(doorM), name: name || "Building" } : null,
-    footprints: (shape.buildings || []).filter((b) => b.outer?.length >= 3).map((b, i) => ({ id: `building-${i + 1}`, points: b.outer.map(P) })),
+    view: "overhead", aspect: f.W / f.H, stalls, lanes, entrance: gateP,
+    building: doorM ? { ...PM(doorM), name: (near.b.name || "").trim() || "Building" } : null,
+    buildings: [],
+    footprints: (shape.buildings || []).filter((b) => b.outer?.length >= 3).map((b, i) => ({ id: `building-${i + 1}`, points: b.outer.map(PM) })),
     handBuilt: {
-      inShape: { turn, shift, width: sizes.stallW, depth: sizes.stallD, lane: sizes.aisle, removed, entrance: gate, accessible },
-      outline: outer.map(P), holes: (shape.holes || []).map((h) => h.map(P)),
-      frame: calibration.handBuilt.frame, angle: layout.angle,
+      inShape: { turn, width: sz.stallW, depth: sz.stallD, lane: sz.aisle, rows: list, entrance: gate, accessible },
+      outline: shape.outer.map(PM), holes: (shape.holes || []).map((h) => h.map(PM)),
+      frame: { minX: f.minX, minY: f.minY, W: f.W, H: f.H, flipX: false, flipY: false }, angle: f.angle, outside,
       // Where it sits on the map (map metres; the caller turns it into lat/lon).
-      onMap: { centre: placement.centre, angle: placement.angle, mpu: placement.mpu, pcx: placement.pcx, pcy: placement.pcy },
-      widthM: Math.round(W), lengthM: Math.round(H),
+      onMap: { centre, angle: f.angle, mpu: f.H / 100, pcx: (f.W / f.H) * 50, pcy: 50 },
+      widthM: Math.round(f.W), lengthM: Math.round(f.H),
     },
   });
 }
@@ -241,9 +312,7 @@ export function buildInShape({ shape, turn = 0, shift = null, width = SW, depth 
 /** A point on the plan (%) of buildInShape back to map metres. */
 export function shapePlanToMetres(q, hb) {
   const { minX, minY, W, H } = hb.frame;
-  const u = minX + (q.x / 100) * W, v = minY + (q.y / 100) * H;
-  const c = Math.cos(hb.angle), s = Math.sin(hb.angle);
-  return { x: u * c - v * s, y: u * s + v * c };
+  return toXY(hb)(minX + (q.x / 100) * W, minY + (q.y / 100) * H);
 }
 export { inPolygon };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || lo));

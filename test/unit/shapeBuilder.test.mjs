@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildInShape, shapePlanToMetres } from "../../src/lib/vision/lotBuilder.js";
+import { autoRows, buildInShape, shapePlanToMetres } from "../../src/lib/vision/lotBuilder.js";
 import { inPolygon } from "../../src/lib/vision/autoLayout.js";
 
 // An L-shaped lot turned 25°, 80 x 50 m with a 30 x 25 m corner missing, and a building below it.
@@ -20,12 +20,19 @@ test("buildInShape: every space lies inside the lot's outline, rows along its lo
   assert.ok(cal.handBuilt.onMap && Number.isFinite(cal.handBuilt.onMap.mpu));
 });
 
-test("buildInShape: staff steer it (turn, sizes, spaces taken out)", () => {
+test("buildInShape: staff steer it (turn, sizes, rows moved, stretched, deleted)", () => {
   const base = buildInShape({ shape });
   const turned = buildInShape({ shape, turn: 90 });
   assert.ok(Math.abs((turned.handBuilt.angle * 180) / Math.PI - 115) < 1);
   assert.ok(buildInShape({ shape, width: 3 }).stalls.length < base.stalls.length);
-  const gone = shapePlanToMetres(mid(base.stalls[3]), base.handBuilt);
-  assert.equal(buildInShape({ shape, removed: [gone] }).stalls.length, base.stalls.length - 1);
+  const rows = autoRows({ shape });
+  assert.equal(rows.reduce((t, r) => t + r.n, 0), base.stalls.length);
+  assert.equal(base.handBuilt.outside, 0);
+  // One row 3 spaces longer, one deleted, one moved far out of the lot.
+  const [a, b, c2, ...rest] = rows;
+  const edited = buildInShape({ shape, rows: [{ ...a, n: a.n + 3 }, { ...c2, v: c2.v + 500 }, ...rest] });
+  assert.equal(edited.stalls.length, base.stalls.length + 3 - b.n);
+  assert.ok(edited.handBuilt.outside >= c2.n);
+  assert.deepEqual(edited.handBuilt.inShape.rows.map((r) => r.id), [a, c2, ...rest].map((r) => r.id));
   assert.equal(buildInShape({ shape: { outer: outer.slice(0, 2) } }), null);
 });
