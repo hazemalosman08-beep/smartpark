@@ -353,6 +353,53 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     return () => { obs.disconnect(); style.remove(); };
   }, [state, staff]);
 
+  // ---- Place and building names on the map (OpenStreetMap, through World's
+  // own map tiles), like a maps app: hotels, restaurants, cinemas, shops...
+  // and the campus building names. ----
+  useEffect(() => {
+    const api = apiRef.current;
+    const win = frameRef.current?.contentWindow;
+    if (state !== "ready" || !api || !win) return undefined;
+    const map = api.map;
+    const own = (o) => win.JSON.parse(JSON.stringify(o)); // World's MapLibre takes only its own window's objects
+    const name = ["coalesce", ["get", "name:en"], ["get", "name"]];
+    const colour = ["match", ["get", "class"],
+      "lodging", "#ec4899",
+      ["restaurant", "fast_food", "cafe", "bar", "beer", "ice_cream", "bakery"], "#f97316",
+      ["cinema", "theatre", "entertainment", "attraction", "museum", "art_gallery", "music"], "#a855f7",
+      ["shop", "grocery", "clothing_store", "department_store", "furniture", "electronics", "hardware", "mall", "supermarket"], "#3b82f6",
+      ["college", "school", "library", "town_hall", "place_of_worship"], "#0ea5e9",
+      ["hospital", "doctors", "pharmacy", "dentist"], "#ef4444",
+      ["fuel", "car", "car_repair"], "#64748b",
+      "#6b7280"];
+    const named = ["all", ["has", "name"], ["!=", ["get", "class"], "parking"]];
+    const centre = (ring) => ring.slice(0, -1).reduce((a, q, _, r) => [a[0] + q[0] / r.length, a[1] + q[1] / r.length], [0, 0]);
+    const campusNames = { type: "FeatureCollection", features: campusBuildings.filter(([n, r]) => n && r?.length >= 4).map(([n, r]) => ({ type: "Feature", properties: { name: n.replace(/^Building T /, "").replace(/ Building /, " Building\n") }, geometry: { type: "Point", coordinates: centre(r) } })) };
+    const font = ["Noto Sans Regular"];
+    const add = () => {
+      try {
+        if (map.getSource("world") && !map.getLayer("sp-poi-dot")) {
+          map.addLayer(own({ id: "sp-poi-dot", type: "circle", source: "world", "source-layer": "poi", minzoom: 15, filter: named, paint: { "circle-radius": 6, "circle-color": colour, "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5 } }));
+          map.addLayer(own({ id: "sp-poi-name", type: "symbol", source: "world", "source-layer": "poi", minzoom: 15, filter: named,
+            layout: { "text-field": name, "text-font": font, "text-size": 12.5, "text-anchor": "left", "text-offset": [0.9, 0], "text-max-width": 9, "text-optional": false },
+            paint: { "text-color": "#ffffff", "text-halo-color": "#111827", "text-halo-width": 2 } }));
+        }
+        if (campusNames.features.length && !map.getSource("sp-campus-names")) map.addSource("sp-campus-names", own({ type: "geojson", data: campusNames }));
+        if (campusNames.features.length && !map.getLayer("sp-campus-names")) {
+          map.addLayer(own({ id: "sp-campus-names", type: "symbol", source: "sp-campus-names", minzoom: 15.5,
+            layout: { "text-field": ["get", "name"], "text-font": font, "text-size": 13.5, "text-max-width": 10, "text-padding": 4 },
+            paint: { "text-color": "#ffffff", "text-halo-color": "#111827", "text-halo-width": 2 } }));
+        }
+      } catch { /* style still loading: added on its next styledata */ }
+    };
+    add();
+    map.on("styledata", add); // World swaps styles (3D map / satellite): add them again
+    return () => {
+      map.off("styledata", add);
+      try { for (const id of ["sp-poi-dot", "sp-poi-name", "sp-campus-names"]) if (map.getLayer(id)) map.removeLayer(id); if (map.getSource("sp-campus-names")) map.removeSource("sp-campus-names"); } catch { /* map gone */ }
+    };
+  }, [state, campusBuildings]);
+
   // On a phone, World's own lot panel steps aside while the closest-parking card is open.
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
