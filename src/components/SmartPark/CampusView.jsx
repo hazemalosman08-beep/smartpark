@@ -9,7 +9,7 @@ import FeedGuide from "@/components/SmartPark/FeedGuide";
 import AerialDrop from "@/components/SmartPark/AerialDrop";
 import StaffOverview from "@/components/SmartPark/StaffOverview";
 import { autoPlaceHand, autoToPlacement, buildingsAround, fromCampus, handMetresPerUnit, placementFor, placementFromCorners, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
-import { planToMetres } from "@/lib/vision/lotBuilder";
+import { planToMetres, shapePlanToMetres } from "@/lib/vision/lotBuilder";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
@@ -770,7 +770,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const setGates = (feed, list) => {
     const cal = feed.calibration, frame = cal.handBuilt?.frame;
     const r1 = (v) => Math.round(v * 10) / 10;
-    const handBuilt = cal.handBuilt && frame ? { ...cal.handBuilt, entrances: list.map((q) => { const m = planToMetres(q, frame); return { x: r1(m.x), y: r1(m.y) }; }) } : cal.handBuilt;
+    const shaped = cal.handBuilt?.inShape; // built inside the lot's shape: its entrance in map metres
+    const first = shaped && list[0] ? shapePlanToMetres(list[0], cal.handBuilt) : null;
+    const handBuilt = shaped ? { ...cal.handBuilt, inShape: { ...shaped, entrance: first ? { x: r1(first.x), y: r1(first.y) } : null } }
+      : cal.handBuilt && frame ? { ...cal.handBuilt, entrances: list.map((q) => { const m = planToMetres(q, frame); return { x: r1(m.x), y: r1(m.y) }; }) } : cal.handBuilt;
     onUpdateFeed?.(feed, { calibration: { ...cal, entrances: list, entrance: list[0] || cal.entrance, handBuilt } });
   };
   const gateRef = useRef(null);

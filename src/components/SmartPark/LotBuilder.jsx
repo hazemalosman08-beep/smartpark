@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { buildLot, MOSQUE_PRESET } from "@/lib/vision/lotBuilder";
+import ShapeBuilder from "./ShapeBuilder";
 
 const field = "w-full rounded-md border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-sm text-white focus:border-brand-400 focus:outline-none";
 const MIN_SIDE = 3; // metres: the smallest building side
@@ -17,7 +18,9 @@ const centre = (pts) => ({ x: pts.reduce((t, p) => t + p.x, 0) / pts.length, y: 
  * resize them by the corner, name them; drag the orange door). A preview
  * updates as you go; Build makes it the lot plan (with the guided route).
  */
-export default function LotBuilder({ onBuild, onClose, initial = null, lotName = "" }) {
+export default function LotBuilder({ onBuild, onClose, initial = null, lotName = "", shape = null }) {
+  // A lot picked on the map has its real outline: build inside it (or by row counts, as before).
+  const [inShape, setInShape] = useState(Boolean(shape) && (!initial || Boolean(initial.inShape)));
   // Lots side by side: each with its own rows; stretch spreads shorter rows over the full width.
   const [sections, setSections] = useState(() => (initial?.sections || [{ counts: [12, 12, 10], stretch: false }]).map((sec) => ({ rows: sec.counts.map(String), stretch: Boolean(sec.stretch) })));
   const [buildingSide, setBuildingSide] = useState(initial?.buildingSide || "bottom");
@@ -151,10 +154,17 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Build a lot by hand{lotName ? <span className="font-normal text-neutral-400"> · {lotName}</span> : null}</h2>
-            <p className="text-xs text-neutral-400">Count the rows of spaces and how many spaces each row has; add the buildings around the lot and drag them into place.</p>
+            <p className="text-xs text-neutral-400">{inShape ? "Rows of spaces laid inside the lot's real outline from the map." : "Count the rows of spaces and how many spaces each row has; add the buildings around the lot and drag them into place."}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-full p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button>
         </div>
+        {shape && (
+          <div className="mt-3 inline-flex rounded-full bg-white/5 p-0.5 text-xs ring-1 ring-white/10" role="tablist" aria-label="How to build the lot">
+            <button type="button" role="tab" aria-selected={inShape} onClick={() => setInShape(true)} className={`rounded-full px-3 py-1 ${inShape ? "bg-brand-500 font-semibold text-white" : "text-neutral-300"}`}>Inside the lot&apos;s shape</button>
+            <button type="button" role="tab" aria-selected={!inShape} onClick={() => setInShape(false)} className={`rounded-full px-3 py-1 ${!inShape ? "bg-brand-500 font-semibold text-white" : "text-neutral-300"}`}>By counting rows</button>
+          </div>
+        )}
+        {inShape ? <ShapeBuilder shape={shape} initial={initial?.inShape || null} onBuild={onBuild} onClose={onClose} /> : (
         <div className="mt-3 grid gap-4 md:grid-cols-[270px_minmax(0,1fr)]">
           <div className="flex flex-col gap-3 text-sm">
             <button type="button" onClick={() => applyPreset(MOSQUE_PRESET)} className="self-start rounded-full px-3 py-1 text-xs font-medium text-brand-200 ring-1 ring-brand-400/40 hover:bg-brand-500/10">Use my mosque&apos;s lots and buildings</button>
@@ -279,6 +289,7 @@ export default function LotBuilder({ onBuild, onClose, initial = null, lotName =
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

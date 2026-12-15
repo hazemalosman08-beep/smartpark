@@ -6,6 +6,7 @@
 // and the spaces closest to the building's door can be accessible.
 // Sizes are real: a space 2.6 x 5.2 m, lanes 7 m wide.
 import { makeStallRow, normalizeCalibration } from "./lot.js";
+import { inPolygon, layoutLot, layoutToCalibration, longAxis } from "./autoLayout.js";
 
 const SW = 2.6; // space width (m)
 const SD = 5.2; // space depth (m)
@@ -179,6 +180,73 @@ export function buildLot({ sections = null, counts = [], stretch = false, buildi
     },
   });
 }
+
+/**
+ * "Build it inside the lot's shape": rows of spaces laid inside the lot's
+ * real outline from the map (metres), steered by staff.
+ *  shape: { outer, holes?, buildings?: [{ outer, name }] } (map metres)
+ *  turn: degrees added to the automatic row direction (the lot's long side)
+ *  shift: metres the rows slide across the lot (null = where most fit)
+ *  width / depth / lane: space and lane sizes in metres
+ *  removed: [{ x, y }] map metres: spaces staff tapped away (islands, trees)
+ *  entrance: { x, y } map metres where cars drive in (null = the end of the first lane)
+ *  accessible: how many spaces nearest the door are accessible
+ * Returns a lot plan whose handBuilt.onMap says exactly where it sits on the
+ * map (centre in map metres, angle, metres per plan unit), or null.
+ */
+export function buildInShape({ shape, turn = 0, shift = null, width = SW, depth = SD, lane = LANE, removed = [], entrance = null, accessible = 2 } = {}) {
+  const outer = shape?.outer || [];
+  if (outer.length < 3) return null;
+  const angle = longAxis(outer) + (turn * Math.PI) / 180;
+  const sizes = { stallW: clamp(width, 2.2, 3.5), stallD: clamp(depth, 4.2, 6.5), aisle: clamp(lane, 3.5, 10) };
+  const layout = layoutLot({ outer, holes: shape.holes || [] }, { buildings: shape.buildings || [], angle, phase: shift === null ? null : Number(shift) || 0, ...sizes });
+  if (!layout) return null;
+  const mid = (st) => centreOf(st.poly);
+  const gone = (st) => removed.some((r) => Math.hypot(mid(st).x - r.x, mid(st).y - r.y) < sizes.stallW * 0.6);
+  const kept = { ...layout, stalls: layout.stalls.filter((st) => !gone(st)) };
+  if (!kept.stalls.length) return null;
+  const gate = entrance && Number.isFinite(entrance.x) ? entrance : null;
+  const { calibration, placement } = layoutToCalibration(kept, gate, [...outer, ...(shape.buildings || []).flatMap((b) => b.outer || [])]);
+  const c = Math.cos(layout.angle), s = Math.sin(layout.angle);
+  const { minX, minY, W, H } = calibration.handBuilt.frame;
+  const P = (p) => ({ x: (((p.x * c + p.y * s) - minX) / W) * 100, y: (((-p.x * s + p.y * c) - minY) / H) * 100 });
+  // The building people walk to: the nearest one to the spaces, its side facing them.
+  const all = kept.stalls.map(mid);
+  const middle = centreOf(all);
+  const near = (shape.buildings || []).filter((b) => b.outer?.length >= 3)
+    .map((b) => ({ b, d: closestOnPolygon(middle, b.outer).d })).sort((a, b) => a.d - b.d)[0];
+  const doorM = near && near.d < 150 ? closestOnPolygon(middle, near.b.outer).point : null;
+  const stalls = calibration.stalls.map((st, i) => ({ ...st, m: all[i] }));
+  if (doorM) {
+    stalls.map((st) => ({ st, d: Math.hypot(st.m.x - doorM.x, st.m.y - doorM.y) })).sort((a, b) => a.d - b.d)
+      .slice(0, Math.max(0, Math.round(accessible) || 0)).forEach(({ st }) => { st.kind = "accessible"; });
+  }
+  const name = (near?.b?.name || "").trim();
+  return normalizeCalibration({
+    ...calibration,
+    stalls: stalls.map(({ m: _m, ...st }) => st),
+    building: doorM ? { ...P(doorM), name: name || "Building" } : null,
+    footprints: (shape.buildings || []).filter((b) => b.outer?.length >= 3).map((b, i) => ({ id: `building-${i + 1}`, points: b.outer.map(P) })),
+    handBuilt: {
+      inShape: { turn, shift, width: sizes.stallW, depth: sizes.stallD, lane: sizes.aisle, removed, entrance: gate, accessible },
+      outline: outer.map(P), holes: (shape.holes || []).map((h) => h.map(P)),
+      frame: calibration.handBuilt.frame, angle: layout.angle,
+      // Where it sits on the map (map metres; the caller turns it into lat/lon).
+      onMap: { centre: placement.centre, angle: placement.angle, mpu: placement.mpu, pcx: placement.pcx, pcy: placement.pcy },
+      widthM: Math.round(W), lengthM: Math.round(H),
+    },
+  });
+}
+
+/** A point on the plan (%) of buildInShape back to map metres. */
+export function shapePlanToMetres(q, hb) {
+  const { minX, minY, W, H } = hb.frame;
+  const u = minX + (q.x / 100) * W, v = minY + (q.y / 100) * H;
+  const c = Math.cos(hb.angle), s = Math.sin(hb.angle);
+  return { x: u * c - v * s, y: u * s + v * c };
+}
+export { inPolygon };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || lo));
 
 /** A point on the plan (%) back to builder metres, with handBuilt.frame. */
 export function planToMetres(q, frame) {

@@ -70,13 +70,13 @@ const cut = (A, lo, hi) => A.flatMap(([a0, a1]) => (hi <= a0 || lo >= a1 ? [[a0,
  * between them), and every vertex inside the band cut out, each stretch kept
  * EDGE clear of the ends.
  */
-function rowRoom(poly, a, b) {
+function rowRoom(poly, a, b, stallW = STALL_W) {
   const n = Math.max(2, Math.ceil(b - a));
   let room = lineRoom(poly, a + 1e-6);
   for (let k = 1; k <= n; k += 1) room = meet(room, lineRoom(poly, a + ((b - a) * k) / n - (k === n ? 1e-6 : 0)));
   // A vertex poking into the band from the side (a notch) blocks the spaces around it.
   for (const p of poly) if (p.v > a && p.v < b) room = room.flatMap(([x0, x1]) => (p.u > x0 && p.u < x1 ? [[x0, p.u], [p.u, x1]] : [[x0, x1]]));
-  return room.map(([x0, x1]) => [x0 + EDGE, x1 - EDGE]).filter(([x0, x1]) => x1 - x0 >= STALL_W);
+  return room.map(([x0, x1]) => [x0 + EDGE, x1 - EDGE]).filter(([x0, x1]) => x1 - x0 >= stallW);
 }
 
 const area = (poly) => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
@@ -88,7 +88,7 @@ function centroid(poly) {
 }
 
 /** The angle of the longest side of the outline's smallest bounding rectangle. */
-function longAxis(poly) {
+export function longAxis(poly) {
   let best = null;
   for (let i = 0; i < poly.length; i += 1) {
     const a = poly[i], b = poly[(i + 1) % poly.length];
@@ -144,10 +144,14 @@ function clipToLot(line, outer) {
  *  opts.buildings: [{ outer }]          (kept clear)
  *  opts.aisles: [[{x,y}...]]           drive aisles (service=parking_aisle) anywhere; those in the lot are used
  *  opts.spaces: [{ outer }]            spaces mapped one by one (amenity=parking_space)
+ *  opts.angle: row direction (radians; null = from the aisles or the long side)
+ *  opts.phase: where the aisles sit across the rows (metres, 0..module; null = the fullest)
+ *  opts.stallW / stallD / aisle: sizes in metres (default 2.6 / 5.2 / 7)
  * Returns { stalls: [{ id, label, row, poly:[FL,FR,BR,BL] }], lanes: [{id, points}], angle, source, capacity }
  * Each poly's first edge (FL-FR) faces the aisle.
  */
-export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}) {
+export function layoutLot(lot, { buildings = [], aisles = [], spaces = [], angle = null, phase = null, stallW = STALL_W, stallD = STALL_D, aisle = AISLE } = {}) {
+  const STALL_W = stallW, STALL_D = stallD, AISLE = aisle; // this lot's sizes
   const outer = lot?.outer || [];
   if (outer.length < 3 || area(outer) < STALL_W * STALL_D * 2) return null;
   const holes = (lot.holes || []).filter((h) => h.length >= 3);
@@ -158,12 +162,12 @@ export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}
 
   // 1) Spaces mapped one by one: use those.
   const mapped = spaces.filter((s) => s.outer?.length >= 3 && inPolygon(centroid(s.outer), outer));
-  if (mapped.length >= 3) return fromMapped(mapped, outer, aisles, lot.capacity);
+  if (mapped.length >= 3 && angle === null) return fromMapped(mapped, outer, aisles, lot.capacity);
 
   // 2) Generated rows.
   const lotAisles = aisles.flatMap((a) => clipToLot(a, outer)).filter((a) => a.length >= 2);
   const aAx = aisleAxis(lotAisles);
-  const angles = aAx !== null ? [aAx] : [longAxis(outer), longAxis(outer) + Math.PI / 2];
+  const angles = angle !== null ? [angle] : aAx !== null ? [aAx] : [longAxis(outer), longAxis(outer) + Math.PI / 2];
   const module = 2 * STALL_D + AISLE; // stall + aisle + stall
   let best = null;
   for (const ang of angles) {
@@ -181,7 +185,7 @@ export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}
     const along = lotAisles.filter((a) => { const p = toUV(a[0]), q = toUV(a[a.length - 1]); return Math.abs(q.v - p.v) < 0.35 * Math.abs(q.u - p.u); });
     const aisleVs = along.map((a) => toUV(centroid(a)).v);
     const free = Array.from({ length: Math.ceil(module / 0.5) }, (_, i) => i * 0.5);
-    const phases = [...aisleVs.map((av) => ((av - v0 - STALL_D - AISLE / 2) % module + module) % module), ...free];
+    const phases = phase !== null ? [((phase % module) + module) % module] : [...aisleVs.map((av) => ((av - v0 - STALL_D - AISLE / 2) % module + module) % module), ...free];
     // A drive aisle's lane (a parked car's middle must be at least half a space plus half a lane from it).
     const onMappedAisle = (p, slack = 0) => lotAisles.some((a) => a.slice(1).some((q, i) => distToSegment(p, a[i], q) < (slack ? STALL_D / 2 + AISLE / 2 - slack : AISLE / 2 + 1)));
     for (const phase of phases) {
@@ -198,7 +202,7 @@ export function layoutLot(lot, { buildings = [], aisles = [], spaces = [] } = {}
         if (r.b < v0 || r.a > v1) continue;
         // Where along the row there is room: inside the outline (clear of its edge) on the row's
         // back, middle and front lines, and past every building that reaches into the row.
-        let free = rowRoom(uv, r.a - EDGE, r.b + EDGE);
+        let free = rowRoom(uv, r.a - EDGE, r.b + EDGE, STALL_W);
         for (const o of blockedUV) {
           let lo = Infinity, hi = -Infinity, vlo = Infinity, vhi = -Infinity;
           for (const p of o) { lo = Math.min(lo, p.u); hi = Math.max(hi, p.u); vlo = Math.min(vlo, p.v); vhi = Math.max(vhi, p.v); }
@@ -281,10 +285,11 @@ const rowLetter = (n) => (n < 26 ? String.fromCharCode(65 + n) : `${String.fromC
  * the caller adds lat/lon). The plan is the layout turned so its rows run
  * left to right.
  */
-export function layoutToCalibration(layout, entranceAt = null) {
+export function layoutToCalibration(layout, entranceAt = null, extra = []) {
   const c = Math.cos(layout.angle), s = Math.sin(layout.angle);
   const toUV = (p) => ({ x: p.x * c + p.y * s, y: -p.x * s + p.y * c });
-  const all = layout.stalls.flatMap((st) => st.poly).concat(layout.lanes.flatMap((l) => l.points)).map(toUV);
+  // extra: more points (metres) the plan must show, such as the lot's outline.
+  const all = layout.stalls.flatMap((st) => st.poly).concat(layout.lanes.flatMap((l) => l.points), extra, entranceAt ? [entranceAt] : []).map(toUV);
   const pad = 2;
   const minX = Math.min(...all.map((p) => p.x)) - pad, minY = Math.min(...all.map((p) => p.y)) - pad;
   const W = Math.max(...all.map((p) => p.x)) + pad - minX, H = Math.max(...all.map((p) => p.y)) + pad - minY;

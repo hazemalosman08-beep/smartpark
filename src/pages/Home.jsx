@@ -24,6 +24,7 @@ import LotBuilder from "@/components/SmartPark/LotBuilder";
 import { acceptEditLink, publishLot, publishReading, unpublishLot } from "@/lib/sharedLots";
 import { feedPictures, loadFeeds, mapToAerial, newFeed, placeKey, readingFrom, saveFeeds } from "@/lib/campusFeeds";
 import { autoPlaceHand, fitsPlace, handMetresPerUnit, placementToAuto } from "@/lib/feedPlacement";
+import { toLatLon } from "@/lib/osm";
 
 const EMPTY_MAP = new Map();
 const CampusView = lazy(() => import("@/components/SmartPark/CampusView"));
@@ -51,6 +52,22 @@ function fitOnMap(osm, cal) {
   if (!r) return null;
   const lot = osm.parking.find((p) => p.id === r.lotId);
   return { ...r, lotName: lot?.name || "", auto: placementToAuto(r.placement, osm.bounds) };
+}
+// A map lot's real outline (and the buildings within 40 m of it), for building it inside its shape.
+function shapeOf(osm, lot) {
+  if (!(lot?.outer?.length >= 3)) return null;
+  const xs = lot.outer.map((p) => p.x), ys = lot.outer.map((p) => p.y);
+  const x0 = Math.min(...xs) - 40, x1 = Math.max(...xs) + 40, y0 = Math.min(...ys) - 40, y1 = Math.max(...ys) + 40;
+  const buildings = (osm?.buildings || []).filter((b) => b.outer?.length >= 3 && b.outer.some((p) => p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1))
+    .map((b) => ({ outer: b.outer, name: b.name || "" }));
+  return { outer: lot.outer, holes: lot.holes || [], buildings };
+}
+// A lot built inside a map lot's shape sits exactly on that lot.
+function onShapeMap(osm, lot, cal) {
+  const m = cal?.handBuilt?.onMap;
+  if (!m || !osm?.bounds || !lot) return null;
+  const { lat, lon } = toLatLon(osm.bounds, m.centre.x, m.centre.y);
+  return { fit: 1, lotId: lot.id, lotIds: [lot.id], lotName: lot.name || "", auto: { lat, lon, angle: m.angle, flip: false, mpu: m.mpu, pcx: m.pcx, pcy: m.pcy } };
 }
 const here = (osm, f) => f.place === placeKey(osm) || osm.parking.some((p) => p.id === f.lotId);
 
@@ -273,7 +290,7 @@ export default function Home() {
   // map's parking and its buildings on the map's buildings.
   const saveHandBuilt = useCallback(({ osm, lot, feed }, cal) => {
     const { builtIn, demo, statuses, ...base } = feed || newFeed(osm, lot); // eslint-disable-line no-unused-vars
-    const found = fitOnMap(osm, cal);
+    const found = onShapeMap(osm, lot, cal) || fitOnMap(osm, cal);
     const fit = found && found.fit >= 0.5 ? found : null; // else stretched over the lot picked, as before
     const f = {
       ...base, calibration: withFeedId(cal, base.id), handBuilt: true, aerial: true, camera: null, reading: null, updatedAt: new Date().toISOString(), share: "saving",
@@ -518,6 +535,7 @@ export default function Home() {
       <TopBar tab={tab} setTab={setTab} status={status} />
       {building && (
         <LotBuilder onClose={() => setBuilding(false)} initial={building.feed?.calibration?.handBuilt || (building === true && calibration.handBuilt) || null} lotName={building.lot?.name || ""}
+          shape={building.lot ? shapeOf(building.osm, building.lot) : null}
           onBuild={(cal) => {
             if (building.lot) { saveHandBuilt(building, cal); return; }
             // Built on the Lot plan screen: the Guide shows it, and the
