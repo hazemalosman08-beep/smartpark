@@ -74,3 +74,52 @@ test("inferred geometry is hidden unless asked for", () => {
   assert.equal(visibleRecords(store).length, 1);
   assert.equal(visibleRecords(store, { includeInferred: true }).length, 2);
 });
+
+// ---- SmartPark World (public/smartpark-world) ----
+import { readFileSync } from "node:fs";
+import { draftFromWorldLot, draftsFromWorldExport, osmIdOf, spaceKind } from "../../src/lib/world/lotDrafts.js";
+const orchard = JSON.parse(readFileSync(new URL("../../public/smartpark-world/orchard-ridge.geojson", import.meta.url), "utf8"));
+
+test("World export: every Orchard Ridge lot becomes a draft with its spaces, kinds kept apart", () => {
+  const { drafts, rejected } = draftsFromWorldExport(orchard);
+  assert.equal(rejected.length, 0);
+  assert.equal(drafts.length, 10);
+  const spaces = drafts.flatMap((d) => d.spaces);
+  assert.equal(spaces.length, 1663);
+  assert.equal(new Set(spaces.map((s) => s.sourceId)).size, 1663);
+  const kinds = spaces.reduce((m, s) => ({ ...m, [s.kind]: (m[s.kind] || 0) + 1 }), {});
+  assert.deepEqual(kinds, { estimated: 745, detected: 918 });
+  for (const d of drafts) {
+    assert.equal(d.status, "draft"); assert.equal(d.id, null); assert.equal(d.occupancy, "unknown");
+    const [lon, lat] = d.ring[0];
+    assert.ok(lon < -83 && lat > 42, "lon, lat order");
+  }
+  assert.equal(drafts.find((d) => d.outlineSource === "NAIP trace").geometryKind, "traced");
+});
+
+test("World: approval gives stable lot and space ids; a later preview never overwrites it", () => {
+  const { drafts } = draftsFromWorldExport(orchard);
+  let { store } = mergeDrafts(emptyStore(), drafts);
+  const key = drafts[0].key;
+  store = approve(store, key);
+  const a = store.records[key];
+  assert.match(a.id, /^lot-/);
+  assert.ok(a.spaces.every((s) => s.id && s.id.startsWith(a.id)));
+  assert.equal(new Set(a.spaces.map((s) => s.id)).size, a.spaces.length);
+  const preview = { ...drafts[0], spaces: drafts[0].spaces.slice(0, 3) };
+  const r = mergeDrafts(store, [preview]);
+  assert.equal(r.keptApproved, 1);
+  assert.equal(r.store.records[key].spaces.length, a.spaces.length);
+  // Export round trip carries the spaces with occupancy unknown.
+  const gj = toGeoJson(r.store);
+  assert.ok(gj.features.filter((f) => f.properties.lot).every((f) => f.properties.occupancy === "unknown"));
+});
+
+test("World: pixel JSON and point-only lots are refused; ids map to map lots", () => {
+  assert.match(draftsFromWorldExport({ width: 800, height: 600, spaces: [] }).rejected[0], /Pixel/);
+  assert.match(draftFromWorldLot({ id: "osm-n1", name: "Pin", pos: [-83, 42], spaces: [] }).rejected, /no lot outline/);
+  assert.equal(osmIdOf("osm-w68992669"), "way/68992669");
+  assert.equal(osmIdOf("235765763", "OpenStreetMap"), "way/235765763");
+  assert.equal(osmIdOf("custom-1", "manual"), null);
+  assert.equal(spaceKind("inferred"), "inferred"); assert.equal(spaceKind("aisle estimate"), "estimated"); assert.equal(spaceKind("manual row"), "manual");
+});

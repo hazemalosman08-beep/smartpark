@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, Bell, BellOff, Building2, Camera, Car, Clock, Crosshair, LocateFixed, Navigation, Star, FileUp, Footprints, Loader2, Lock, MapPin, Moon, Plus, Search, ShieldCheck, Sun, Video, X } from "lucide-react";
 import { canEdit, editLink, fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
-import { worldConfig } from "@/lib/world/config";
-import WorldDrafts from "@/components/SmartPark/WorldDrafts";
 import { builtInsFor } from "@/lib/builtInLots";
 import { estimatedFeeds } from "@/lib/estimatedLots";
 import { demoFeed, feedOccupancy, feedPictures, feedStatuses, placeKey, readingFrom, readingFromSpaces, stepDemoFeed } from "@/lib/campusFeeds";
@@ -363,10 +361,9 @@ const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000));
 // The complex stays while switching tabs, but not after the app is reloaded
 // or reopened (it then starts clean).
 let visitOsm = null;
-let exploreSeeded = false;
 
 export default function CampusView({ mode = "user", feeds = [], activeFeedId = null, onAddFeed, onOpenFeed, onRemoveFeed,
-  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onUpdateFeed, onAerialDone, onSkipAerial, onSavePhotoLot = null, onBuildLot, onPlaceLoaded, explore = false }) {
+  feedSetup = null, setupSpaces = 0, onSaveFeed, onCancelFeed, cameraSlot = null, showInside = null, onPlaceFeed, onUpdateFeed, onAerialDone, onSkipAerial, onSavePhotoLot = null, onBuildLot, onPlaceLoaded }) {
   const staff = mode === "staff";
   const [aerial, setAerial] = useState(null); // step 1 of a feed: { blob, calibration, geo }
   const canvasRef = useRef(null);
@@ -389,11 +386,10 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [stateCode, setStateCode] = useState(() => pref("smartpark.state"));
   const [area, setArea] = useState(null); // the country's search area
   const country = countryByCode(countryCode);
-  // Explore searches the whole world (no country or state filter).
-  const searchState = !explore && countryCode === "US" ? stateByCode(stateCode) : null;
-  const searchCountry = !explore && country ? { ...country, area: area?.code === countryCode ? area.area : null } : null;
-  const where = searchState ? searchState.name : searchCountry?.name || "";
-  const whereKey = `${explore ? "world" : countryCode}/${searchState?.code || ""}/${area?.code === countryCode ? 1 : 0}`;
+  const searchState = countryCode === "US" ? stateByCode(stateCode) : null;
+  const searchCountry = country ? { ...country, area: area?.code === countryCode ? area.area : null } : null;
+  const where = searchState ? searchState.name : country?.name || "";
+  const whereKey = `${countryCode}/${searchState?.code || ""}/${area?.code === countryCode ? 1 : 0}`;
   const [picked, setPicked] = useState(null);
   // Light or dark map: follows the phone's setting until the driver picks one.
   const systemTheme = () => { try { return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; } catch { return "dark"; } };
@@ -1184,12 +1180,6 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     }
     if (places[active]) load(places[active]);
   };
-  // Explore opens at its default place (Orchard Ridge) the first time.
-  useEffect(() => {
-    if (!explore || exploreSeeded) return;
-    exploreSeeded = true;
-    if (osm?.name !== worldConfig.defaultPlace.name) load(worldConfig.defaultPlace);
-  }, [explore]); // eslint-disable-line react-hooks/exhaustive-deps
   // An Overpass JSON file (e.g. exported from overpass-turbo.eu).
   const openFile = async (file, name = null) => {
     if (!file) return;
@@ -1740,7 +1730,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             )}
           </div>
         )}
-        <div className={`${(useSheet && osm) || explore ? "hidden" : "flex"} gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
+        <div className={`${useSheet && osm ? "hidden" : "flex"} gap-2 px-0.5 ${hero ? "order-3 max-w-md border-t border-white/[0.06] pt-4" : ""}`}>
           <TypePick id="sp-countries" label={hero ? "Only search in (optional)" : "Country"} placeholder="Any country" options={COUNTRIES} value={country}
             onChange={(c) => { setCountryCode(c?.code || ""); if (c?.code !== "US") setStateCode(""); typed.current = true; }} />
           {countryCode === "US" && (
@@ -1760,7 +1750,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
               if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
               if (e.key === "Escape") setPlacesOpen(false);
             }}
-            placeholder={where ? `Search in ${where}…` : explore ? "Search anywhere: a campus, address or place" : hero ? "Search a university, hospital, stadium or address" : "Search a university, hospital, stadium, address…"}
+            placeholder={where ? `Search in ${where}…` : hero ? "Search a university, hospital, stadium or address" : "Search a university, hospital, stadium, address…"}
             aria-label="Search a place"
             className={useSheet
               ? "w-full rounded-full border border-white/10 bg-[#141c2b] py-3 pl-12 pr-10 text-base text-white shadow-[0_6px_24px_rgba(0,0,0,0.45)] placeholder:text-neutral-400 focus:border-brand-400 focus:outline-none"
@@ -2020,7 +2010,6 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 </button>
               ))}
             </section>
-            {explore && <WorldDrafts osm={osm} staff={staff} onShow={(r) => { const lot = osm.parking.find((p) => p.id === r.sourceId); if (lot) openLot(lot); }} />}
           </>
         )}
       </aside>

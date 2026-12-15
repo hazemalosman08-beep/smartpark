@@ -14,7 +14,31 @@
 import { toLatLon } from "../osm.js";
 
 export const STORE_KEY = "smartpark-world-lots-v1";
-export const GEOMETRY_KINDS = ["mapped", "detected", "inferred", "manual"];
+export const GEOMETRY_KINDS = ["mapped", "traced", "detected", "estimated", "inferred", "manual"];
+export const WORLD_SOURCE = "smartpark-world";
+
+/** What kind of evidence a space has, from SmartPark World's source label. */
+export function spaceKind(label = "") {
+  const t = String(label).toLowerCase();
+  if (/inferred/.test(t)) return "inferred";
+  if (/^detected|paint/.test(t)) return "detected";
+  if (/manual|user|hand|drawn/.test(t)) return "manual";
+  return "estimated"; // calibrated rows, aisle estimates, photo guides, proposals
+}
+/** What kind of evidence a lot outline has. */
+export function outlineKind(label = "") {
+  const t = String(label).toLowerCase();
+  if (/openstreetmap|^osm/.test(t)) return "mapped";
+  if (/manual|user|drawn|custom/.test(t)) return "manual";
+  if (/detect/.test(t)) return "detected";
+  return "traced";
+}
+/** The map lot id ("way/123") behind a SmartPark World lot id, or null. */
+export function osmIdOf(worldId, source = "OpenStreetMap") {
+  const m = /^osm-([nwr])(\d+)$/.exec(String(worldId));
+  if (m) return `${{ n: "node", w: "way", r: "relation" }[m[1]]}/${m[2]}`;
+  return /^\d+$/.test(String(worldId)) && /openstreetmap/i.test(source) ? `way/${worldId}` : null;
+}
 
 export const emptyStore = () => ({ version: 1, records: {} });
 export const recordKey = (source, sourceId) => `${source}:${sourceId}`;
@@ -91,7 +115,9 @@ export function mergeDrafts(store, drafts) {
 export function approve(store, key, { now = new Date().toISOString() } = {}) {
   const r = store.records[key];
   if (!r || r.status === "approved") return store;
-  return { ...store, records: { ...store.records, [key]: { ...r, status: "approved", id: `lot-${hash(key)}`, approvedAt: now } } };
+  const id = `lot-${hash(key)}`;
+  const spaces = r.spaces?.map((sp) => ({ ...sp, id: `${id}-${hash(sp.sourceId)}` }));
+  return { ...store, records: { ...store.records, [key]: { ...r, status: "approved", id, ...(spaces ? { spaces } : {}), approvedAt: now } } };
 }
 
 /** Remove a draft (approved records are not removed here). */
@@ -123,7 +149,14 @@ export function toGeoJson(store, opts = {}) {
         geometryKind: r.geometryKind, geometryConfidence: r.geometryConfidence, occupancy: "unknown",
         capacity: r.capacity, accessible: r.accessible, attribution: r.attribution,
       },
-    })),
+    })).concat(visibleRecords(store, opts).flatMap((r) => (r.spaces || [])
+      .filter((sp) => opts.includeInferred || sp.kind !== "inferred")
+      .map((sp) => ({
+        type: "Feature",
+        id: sp.id || `${r.key}#${sp.sourceId}`,
+        geometry: { type: "Polygon", coordinates: [sp.ring] },
+        properties: { id: sp.id || null, lot: r.id || r.key, sourceId: sp.sourceId, status: r.status, geometryKind: sp.kind, sourceLabel: sp.label, occupancy: "unknown", reviewRequired: r.status !== "approved" },
+      })))),
   };
 }
 
@@ -174,4 +207,67 @@ export function loadStore(storage = globalThis.localStorage) {
 }
 export function saveStore(store, storage = globalThis.localStorage) {
   try { storage?.setItem(STORE_KEY, JSON.stringify(store)); } catch { /* storage full or blocked */ }
+}
+
+const ringOf = (coords) => (Array.isArray(coords) && coords.length >= 4 && coords.every((c) => Array.isArray(c) && isLonLat(c)) ? closeRing(coords.map(([lon, lat]) => [round(lon), round(lat)])) : null);
+const spaceFrom = (f) => {
+  const p = f?.properties || {};
+  const ring = f?.geometry?.type === "Polygon" ? ringOf(f.geometry.coordinates?.[0]) : null;
+  return ring && p.id != null ? { sourceId: String(p.id), id: null, kind: spaceKind(p.source), label: String(p.source || ""), evidence: p.evidence || null, imagery: p.imagery || null, ring } : null;
+};
+
+/**
+ * A SmartPark World lot (from its onDraft, onLayout or onLot events) as a
+ * draft record with its spaces. Returns { draft } or { rejected: reason }.
+ * Every space keeps its own evidence label; occupancy is always unknown.
+ */
+export function draftFromWorldLot(lot, { event = "draft", now = new Date().toISOString() } = {}) {
+  if (!lot || lot.id == null) return { rejected: "No lot" };
+  const ring = ringOf(lot.ring);
+  if (!ring) return { rejected: `${lot.name || lot.id}: no lot outline in longitude, latitude (a point-only lot needs an outline first)` };
+  const spaces = (lot.spaces || []).map(spaceFrom).filter(Boolean);
+  const cap = Number.parseInt(lot.capacity, 10);
+  return {
+    draft: {
+      key: recordKey(WORLD_SOURCE, lot.id), source: WORLD_SOURCE, sourceId: String(lot.id), id: null, status: "draft",
+      name: String(lot.name || ""), kind: String(lot.parking || "surface"), access: lot.access || null,
+      geometryKind: outlineKind(lot.source), outlineSource: String(lot.source || ""), geometryConfidence: null,
+      occupancy: "unknown",
+      capacity: Number.isFinite(cap) && String(cap) === String(lot.capacity).trim() ? cap : null, // as the source reports it
+      accessible: null,
+      ring, spaces, event,
+      attribution: /openstreetmap/i.test(lot.source || "") ? "© OpenStreetMap contributors (ODbL)" : String(lot.source || ""),
+      place: "", importedAt: now,
+    },
+  };
+}
+
+/**
+ * SmartPark World's export (onExport): a FeatureCollection of a lot outline
+ * and its spaces (properties.lot), or pixel JSON (rejected: not on the map).
+ * Returns { drafts, rejected }.
+ */
+export function draftsFromWorldExport(data, opts = {}) {
+  if (!data || typeof data !== "object") return { drafts: [], rejected: ["Not JSON"] };
+  if (data.type !== "FeatureCollection" || !Array.isArray(data.features)) {
+    const pixel = Array.isArray(data.spaces) || data.sourceWidthPx || data.width || /pixel/i.test(String(data.coordinateSystem || data.crs || ""));
+    return { drafts: [], rejected: [pixel ? "Pixel positions in a photo, not map coordinates: not imported. Scan with the photo's map edges to get GeoJSON." : "Not a GeoJSON FeatureCollection"] };
+  }
+  const crs = data.crs?.properties?.name;
+  if (crs && !/CRS84|4326/i.test(crs)) return { drafts: [], rejected: [`Coordinate system ${crs} is not WGS84 longitude/latitude`] };
+  const lots = new Map(), spaces = new Map(), rejected = [];
+  for (const f of data.features) {
+    const p = f?.properties || {};
+    if (p.lot != null) { const k = String(p.lot); if (!spaces.has(k)) spaces.set(k, []); spaces.get(k).push(f); continue; }
+    if (p.id == null && f?.id == null) { rejected.push("An outline without an id"); continue; }
+    lots.set(String(p.id ?? f.id), f);
+  }
+  const drafts = [];
+  for (const [id, f] of lots) {
+    const p = f.properties || {};
+    const r = draftFromWorldLot({ id, name: p.name, source: p.source, access: p.access, capacity: p.capacity, ring: f.geometry?.type === "Polygon" ? f.geometry.coordinates?.[0] : null, spaces: spaces.get(id) || [] }, { ...opts, event: "export" });
+    if (r.draft) drafts.push(r.draft); else rejected.push(r.rejected);
+  }
+  for (const [id, list] of spaces) if (!lots.has(id)) rejected.push(`${list.length} spaces of lot ${id} without the lot outline`);
+  return { drafts, rejected };
 }

@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>SmartPark · Explore parking</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./maplibre-gl.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      { "imports": { "maplibre-gl": "./maplibre-gl.mjs" } }
+    </script>
+  </head>
+  <body>
+    <header>
+      <button id="brand" title="Return to Orchard Ridge">
+        <svg viewBox="0 0 40 40" fill="none">
+          <rect
+            x="1"
+            y="1"
+            width="38"
+            height="38"
+            rx="12"
+            fill="currentColor"
+          />
+          <path d="M13 30V11H22a7 7 0 0 1 0 14H18v5z" fill="#0a181b" />
+          <path d="M18 16h4a2 2 0 0 1 0 4H18z" fill="currentColor" /></svg
+        >SmartPark
+      </button>
+      <form id="search">
+        <i data-icon="Search"></i
+        ><input
+          aria-label="Search worldwide"
+          id="query"
+          placeholder="Search places, addresses or coordinates"
+          autocomplete="off"
+        /><button title="Search" type="submit">
+          <i data-icon="ArrowRight"></i>
+        </button>
+        <div id="results" aria-live="polite" hidden></div>
+      </form>
+      <nav id="modes">
+        <button id="aerial"><i data-icon="Box"></i>3D Map</button
+        ><button id="satellite"><i data-icon="Satellite"></i>Satellite</button
+        ><button id="drive"><i data-icon="CarFront"></i>Drive</button>
+      </nav>
+    </header>
+    <main id="map"></main>
+    <div id="photoTools" hidden>
+      <span id="photoText" role="status">Loading aerial…</span>
+      <button id="photoAction" hidden>Retry</button>
+      <button id="cleanPhoto" aria-pressed="false">Photo only</button>
+    </div>
+    <div id="loader">Loading Orchard Ridge…</div>
+    <section id="panel">
+      <div id="intro">
+        <button id="fold" title="Toggle panel">
+          <i data-icon="ChevronUp"></i>
+        </button>
+        <div class="eyebrow">
+          <i data-icon="MapPin"></i
+          ><span id="region">FARMINGTON HILLS, MI</span>
+        </div>
+        <h1 id="title">Orchard Ridge</h1>
+        <p id="subtitle">Oakland Community College</p>
+      </div>
+      <div id="content">
+        <label id="toggle"
+          ><i data-icon="Grid2x2"></i>Show parking spaces<input
+            id="spaces"
+            type="checkbox"
+            role="switch"
+            checked /><b></b
+        ></label>
+        <button id="autoScan">
+          <i data-icon="ScanLine"></i><span>Scan parking spaces</span
+          ><i data-icon="ChevronRight"></i>
+        </button>
+        <button id="outline" hidden>Outline a missing lot</button>
+        <div id="listTitle">
+          <strong id="count">Parking lots</strong
+          ><button id="sort" title="Sort lots">
+            <i data-icon="ArrowUpDown"></i><span>Name</span>
+          </button>
+        </div>
+        <div id="lots"></div>
+        <div id="detail" hidden></div>
+        <div id="note">
+          <i data-icon="Info"></i
+          ><span id="caption">Estimated layouts · Occupancy unknown</span>
+        </div>
+      </div>
+    </section>
+    <div id="tools">
+      <button title="Reset north" id="north">
+        <span>N</span
+        ><svg id="arrow" viewBox="0 0 30 30">
+          <path d="M15 1 23 23 15 18 7 23Z" fill="currentColor" />
+        </svg></button
+      ><button title="Return to Orchard Ridge" id="home">
+        <i data-icon="House"></i></button
+      ><button title="My location" id="locate">
+        <i data-icon="LocateFixed"></i>
+      </button>
+      <div>
+        <button title="Zoom in" id="plus"><i data-icon="Plus"></i></button
+        ><button title="Zoom out" id="minus"><i data-icon="Minus"></i></button>
+      </div>
+    </div>
+    <div id="dash" hidden>
+      <div><b id="speed">0</b> mph <span>·</span> Drive simulator</div>
+      <div id="keys">W A S D or arrows to drive · Space to brake</div>
+      <button id="exit">Exit drive</button>
+    </div>
+    <div id="touch" hidden>
+      <div>
+        <button data-key="ArrowLeft" aria-label="Left">←</button
+        ><button data-key="ArrowRight" aria-label="Right">→</button>
+      </div>
+      <div>
+        <button data-key="ArrowDown" aria-label="Reverse">↓</button
+        ><button data-key="ArrowUp" aria-label="Accelerate">↑</button>
+      </div>
+    </div>
+    <div id="edit" hidden>
+      <strong id="editText"></strong
+      ><label
+        >Spaces
+        <input id="amount" type="number" value="10" min="1" max="100" /></label
+      ><button id="undoOutline" hidden>Undo</button
+      ><button id="doneOutline" hidden>Finish lot</button
+      ><button id="stopEdit">Cancel</button>
+    </div>
+    <div id="toast" hidden role="status"></div>
+    <footer>
+      <div id="credit"></div>
+      <button id="about" title="Sources and usage">
+        <i data-icon="Info"></i>
+      </button>
+    </footer>
+    <dialog id="review" aria-labelledby="scanTitle">
+      <div class="scanTop">
+        <div>
+          <div class="eyebrow"><i data-icon="ScanLine"></i>SPACE DETECTION</div>
+          <h2 id="scanTitle">Scan a lot</h2>
+        </div>
+        <button id="closeReview" title="Close review">
+          <i data-icon="X"></i>
+        </button>
+      </div>
+      <div class="reviewGrid">
+        <section class="scanVisual">
+          <div id="viewport">
+            <canvas id="preview"></canvas>
+            <p id="emptyScan">
+              Choose an overhead image to detect painted parking spaces.
+            </p>
+          </div>
+          <div class="scanTools">
+            <button id="compare">Enhanced</button
+            ><button id="overlay">Hide markings</button
+            ><button id="shrink" title="Zoom out">−</button
+            ><button id="fitScan">Fit</button
+            ><button id="grow" title="Zoom in">+</button>
+          </div>
+          <div id="scanBusy" role="status" hidden>Scanning painted lines…</div>
+        </section>
+        <section class="scanOptions">
+          <div class="scanStats">
+            <div><b id="kept">0</b> spaces in draft</div>
+            <div class="legend">
+              <span id="found">0 detected</span
+              ><span id="gaps">0 inferred</span>
+            </div>
+          </div>
+          <p id="quality" hidden></p>
+          <p id="hint" role="status"></p>
+          <button id="layoutChoice" class="alt" hidden></button>
+          <div class="scanLine">
+            <label for="sensitivity">Sensitivity</label
+            ><select id="sensitivity">
+              <option value="strict">Strict</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="faint">Faint paint</option>
+            </select>
+          </div>
+          <label class="check"
+            ><input id="include" type="checkbox" /> Include inferred
+            spaces</label
+          >
+          <div class="scanLine">
+            <button class="alt" id="manual">Add row</button
+            ><button class="alt" id="undoScan">Undo</button
+            ><button class="alt" id="rescan">Rescan</button>
+          </div>
+          <div class="scanLine" id="addFields" hidden>
+            <label for="countRow">Spaces in row</label
+            ><input id="countRow" type="number" min="1" max="100" value="10" />
+          </div>
+          <button id="countyScan" class="alt" hidden>
+            Rescan with 2025 aerial
+          </button>
+          <details id="importPhoto">
+            <summary>Use your own image</summary>
+            <p>
+              Choose a straight-down photo of one lot. Processing stays in this
+              browser.
+            </p>
+            <label class="check"
+              ><input type="checkbox" id="rights" /> I have rights to analyze
+              this image and use the resulting layout commercially.</label
+            >
+            <input
+              type="file"
+              id="photoFile"
+              disabled
+              accept="image/jpeg,image/png,image/webp"
+            />
+            <label class="check"
+              >Space width in pixels
+              <input
+                type="number"
+                step="any"
+                placeholder="Auto"
+                min="3.5"
+                max="512"
+                id="pitchHint"
+            /></label>
+            <p>
+              Optional WGS84 edges for a north-up image. Leave all blank for
+              pixel JSON.
+            </p>
+            <div class="edges">
+              <input
+                type="number"
+                step="any"
+                aria-label="West"
+                id="edge0"
+                placeholder="West"
+              /><input
+                type="number"
+                step="any"
+                aria-label="South"
+                id="edge1"
+                placeholder="South"
+              /><input
+                type="number"
+                step="any"
+                aria-label="East"
+                id="edge2"
+                placeholder="East"
+              /><input
+                type="number"
+                step="any"
+                aria-label="North"
+                id="edge3"
+                placeholder="North"
+              />
+            </div>
+            <label class="check"
+              >Credit <input id="imageCredit" placeholder="Image source"
+            /></label>
+            <button class="alt" id="usePhoto" disabled>Scan this image</button>
+          </details>
+          <p id="scanCredit"></p>
+          <button id="applyScan" class="go">Preview draft on map</button>
+          <button id="exportScan" class="alt">Export draft</button>
+          <p class="disclaimer">
+            Check each space before use. Occupancy and access remain unknown.
+          </p>
+        </section>
+      </div>
+    </dialog>
+    <dialog id="info">
+      <button id="close" title="Close"><i data-icon="X"></i></button>
+      <h2>Map sources</h2>
+      <p>
+        Maps ©
+        <a href="https://www.openstreetmap.org/copyright"
+          >OpenStreetMap contributors</a
+        >
+        (ODbL), <a href="https://openfreemap.org/">OpenFreeMap</a> and
+        <a href="https://openmaptiles.org/">OpenMapTiles</a>. Submitted place
+        searches use <a href="https://photon.komoot.io/">Photon</a> by default.
+        Local search uses adapted
+        <a href="https://www.geonames.org/">GeoNames</a> data under
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+      </p>
+      <p>
+        Orchard Ridge aerials from
+        <a href="./licenses/Oakland.txt">Oakland County, Michigan (2025)</a>. US
+        imagery including Wayne State from USDA NAIP via USGS The National Map.
+        Regional photos from IGN France BD ORTHO® and Instituto Geográfico
+        Nacional de España PNOA. © ESA WorldCover project 2021 / Contains
+        modified Copernicus Sentinel data (2021) processed by ESA WorldCover
+        consortium (<a href="https://creativecommons.org/licenses/by/4.0/"
+          >CC BY 4.0</a
+        >). Global satellite overview from NASA GIBS, using historical Landsat
+        WELD imagery. Resolution, dates and coverage vary. We acknowledge the
+        use of imagery provided by services from NASA's Global Imagery Browse
+        Services (GIBS), part of NASA's Earth Science Data and Information
+        System (ESDIS).
+      </p>
+      <p>
+        Worldwide parking boundaries and aisles use
+        <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>
+        Shortbread data (ODbL).
+        <a href="https://www.openstreetmap.org/fixthemap">Report a map error</a
+        >. Blue spaces are estimates based on mapped aisles or photo guides.
+        Review every draft before use.
+        <a href="./detroit.json" download
+          >Download Detroit lot and aisle data (ODbL)</a
+        >.
+      </p>
+      <p>
+        Campus parking outlines include a west lot traced from aerial imagery.
+        West lot, West annex and East crescent are descriptive names. Individual
+        campus spaces are estimates that require verification. Access can
+        change. Check posted signs.
+      </p>
+      <p>
+        Driving is a visual simulation with approximate buildings and trees. It
+        cannot verify roads, obstacles or parking permissions.
+      </p>
+      <a href="./orchard-ridge.geojson" download
+        >Download all lot and space polygons</a
+      >
+      <p>
+        <a href="./campus.json" download
+          >Download processed campus database (ODbL)</a
+        >
+      </p>
+      <p>
+        <a href="./licenses/Map-data.txt">Data sources and licensing</a> ·
+        <a href="./licenses/DEPENDENCIES.txt">Software notices</a>
+      </p>
+    </dialog>
+    <script src="./config.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

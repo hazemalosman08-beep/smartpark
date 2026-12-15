@@ -28,6 +28,7 @@ import { toLatLon } from "@/lib/osm";
 
 const EMPTY_MAP = new Map();
 const CampusView = lazy(() => import("@/components/SmartPark/CampusView"));
+const WorldExplore = lazy(() => import("@/components/SmartPark/WorldExplore"));
 
 // The one camera (LiveCamera) lives in a DOM node that is moved between
 // places: the Camera tab, or the Staff view while a lot's live feed is set
@@ -631,10 +632,17 @@ export default function Home({ initialTab = "campus" }) {
           onSave={saveFeedLink}
         />
       )}
-      {(tab === "campus" || tab === "staff" || tab === "explore") && (
+      {tab === "explore" && (
+        <main className="flex flex-1 flex-col">
+          <Suspense fallback={<p className="p-6 text-sm text-neutral-400">Loading the world map…</p>}>
+            <WorldExplore feeds={feeds} staff />
+          </Suspense>
+        </main>
+      )}
+      {(tab === "campus" || tab === "staff") && (
         <main className="flex flex-1 flex-col">
           <Suspense fallback={<p className="p-6 text-sm text-neutral-400">Loading 3D…</p>}>
-            <CampusView mode={tab === "campus" ? "user" : "staff"} explore={tab === "explore"} feeds={feeds} activeFeedId={activeFeedId}
+            <CampusView mode={tab === "staff" ? "staff" : "user"} feeds={feeds} activeFeedId={activeFeedId}
               onAddFeed={addFeed} onOpenFeed={openFeed} onRemoveFeed={removeFeed}
               feedSetup={feedSetup} setupSpaces={calibration.stalls.length} onSaveFeed={saveFeedSetup} onCancelFeed={() => setFeedSetup(null)}
               onAerialDone={aerialDone} onSkipAerial={skipAerial} onSavePhotoLot={savePhotoLot}
