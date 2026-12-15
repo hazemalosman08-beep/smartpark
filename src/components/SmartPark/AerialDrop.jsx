@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Crop, Eraser, ImagePlus, Loader2, Plus, Rows3, RotateCcw, Undo2, Wand2 } from "lucide-react";
+import { Crop, Eraser, Grid3x3, ImagePlus, Loader2, Plus, Rows3, RotateCcw, Undo2, Wand2 } from "lucide-react";
 import { fillRowAt } from "@/lib/vision/fillRow";
 import { addSpaceAt, removeRowAt, removeSpaceAt } from "@/lib/vision/spaceEdits";
 import { autoMapLot } from "@/lib/vision/autoMap";
@@ -8,6 +8,7 @@ import { findSatelliteStalls } from "@/lib/vision/satelliteStalls";
 import { detectVehiclesLocal } from "@/lib/vision/vehicleDetector";
 import { detectSatelliteSpaces } from "@/lib/vision/spaceModel";
 import { mergeSpaces } from "@/lib/vision/hybrid";
+import { fillLotAuto, labelNew, roughCapacity, templatesFrom } from "@/lib/vision/latticeFill";
 
 // Spaces seen from above, found the same way as from a camera picture: the
 // parked cars (car detector) plus the painted lines (general finder). The
@@ -20,6 +21,15 @@ const geoCut = (g, x0, x1, y0, y1) => ({
   maxlat: g.maxlat - ((g.maxlat - g.minlat) * y0) / 100, minlat: g.maxlat - ((g.maxlat - g.minlat) * y1) / 100,
   minlon: g.minlon + ((g.maxlon - g.minlon) * x0) / 100, maxlon: g.minlon + ((g.maxlon - g.minlon) * x1) / 100,
 });
+
+const insideOf = (p, poly) => {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+};
 
 export async function findSpaces(img, mask = null) {
   const max = 1600;
@@ -45,7 +55,18 @@ export async function findSpaces(img, mask = null) {
   try { vehicles = (await detectVehiclesLocal(mask ? c : img, { tiles: true, hires: true, overhead: true, aerial: true })).boxes || []; } catch { /* no detector: paint only */ }
   let general = { stalls: [], lanes: [], entrance: null };
   try { general = autoMapLot({ image: imagePixels(mask ? c : img), vehicles, view: "overhead" }); } catch { /* the satellite result stands */ }
-  const best = general.stalls.length >= 4 || general.stalls.length >= satStalls.length ? general : { stalls: satStalls, lanes: [], entrance: null };
+  let best = general.stalls.length >= 4 || general.stalls.length >= satStalls.length ? general : { stalls: satStalls, lanes: [], entrance: null };
+  // Faint lines (a picture of a big, mostly empty lot): when what was found
+  // covers little of the lot, its most regular row is the template and the
+  // rest of the lot is searched for rows exactly like it.
+  try {
+    const cands = [...templatesFrom(best.stalls), ...templatesFrom(satStalls)];
+    if (cands.length && best.stalls.length < roughCapacity(cands[0], mask, c.width, c.height) * 0.3) {
+      const fill = fillLotAuto(x.getImageData(0, 0, c.width, c.height), cands, { mask, stalls: best.stalls, vehicles, dropMismatched: true });
+      // Spaces from the earlier finders turned or sized unlike the lot's own pattern are dropped.
+      if (fill.stalls.length) best = { ...best, stalls: [...fill.kept, ...labelNew(fill.stalls, fill.kept)] };
+    }
+  } catch { /* the result so far stands */ }
   // A trained satellite model (if deployed) adds the spaces the rules missed.
   try {
     const model = sat.spacing ? await detectSatelliteSpaces(c, sat.spacing) : null;
@@ -214,6 +235,19 @@ export default function AerialDrop({ onReady, initial = null }) {
     if (tool === "remove") r = removeSpaceAt(stalls, p) || { miss: "Tap inside a space to remove it." };
     else if (tool === "removeRow") r = removeRowAt(stalls, p) || { miss: "Tap a space in the row to remove." };
     else if (tool === "add") r = addSpaceAt(stalls, p, found.calibration.aspect) || { miss: "There is already a space there." };
+    else if (tool === "lot") {
+      const tpl = stalls.find((s) => s.poly.length === 4 && insideOf(p, s.poly));
+      if (!tpl) r = { miss: "Tap inside a space that is right (green). If there is none, add one first with Add one space." };
+      else {
+        try {
+          const mask = cropped ? meta.current?.mask : null;
+          const f = fillLotAuto(imagePixels(imgRef.current, 1600), [tpl], { mask, stalls: stalls.filter((s) => s !== tpl), vehicles: carsRef.current });
+          r = f.stalls.length
+            ? { stalls: [...stalls.filter((s) => s !== tpl), ...labelNew(f.stalls, stalls)], note: `Added ${f.stalls.length} spaces in ${f.rows} rows like ${tpl.label || "that one"}. Remove any that are wrong (Remove a row helps).` }
+            : { miss: "No more rows like that one were found. Try a space in another part of the lot." };
+        } catch (err) { r = { miss: err?.message || "Could not fill the lot from that space." }; }
+      }
+    }
     else if (tool === "fill") {
       try {
         const f = fillRowAt(imagePixels(imgRef.current, 1600), p, stalls, carsRef.current);
@@ -226,6 +260,7 @@ export default function AerialDrop({ onReady, initial = null }) {
     else if (r?.miss) setNote(r.miss);
   };
   const TOOLS = [
+    ["lot", "Fill the lot like this space", Grid3x3],
     ["fill", "Fill a missed row", Wand2],
     ["add", "Add one space", Plus],
     ["remove", "Remove a space", Eraser],

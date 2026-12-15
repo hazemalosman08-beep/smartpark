@@ -135,6 +135,46 @@ function periodicAngles(r, w, h, { minP, maxP }) {
   return out;
 }
 
+// Rows of spaces that are not square to their dividers (angled parking, or
+// a picture squashed a little): with the dividers upright the rows still
+// slope. The slope that lines the rows up best is the one where the
+// brightness of whole pixel rows varies most (dividers band vs aisle).
+// Returned as the shear for rotated(); 0 when the rows are already level.
+function rowShear(r, w, h, angle) {
+  const k = Math.min(1, 300 / Math.max(w, h));
+  const sw = Math.max(8, Math.round(w * k)), sh = Math.max(8, Math.round(h * k));
+  const small = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y += 1) for (let x = 0; x < sw; x += 1) {
+    let m = 0, n = 0;
+    const x0 = Math.floor(x / k), y0 = Math.floor(y / k), x1 = Math.min(w, Math.floor((x + 1) / k)), y1 = Math.min(h, Math.floor((y + 1) / k));
+    for (let yy = y0; yy < Math.max(y0 + 1, y1); yy += 1) for (let xx = x0; xx < Math.max(x0 + 1, x1); xx += 1) { m += r[yy * w + xx] || 0; n += 1; }
+    small[y * sw + x] = m / n;
+  }
+  const score = (shear) => {
+    const { R, W, H } = rotated(small, sw, sh, angle, shear);
+    const prof = [];
+    for (let y = 0; y < H; y += 1) {
+      let s = 0, n = 0;
+      for (let x = 0; x < W; x += 1) { const v = R[y * W + x]; if (v >= 0) { s += v; n += 1; } }
+      if (n >= W * 0.15) prof.push(s / n);
+    }
+    if (prof.length < 8) return 0;
+    // Row-to-row change (sharp bands), not slow brightness drift.
+    let d = 0, m = 0;
+    for (let i = 1; i < prof.length; i += 1) { d += (prof[i] - prof[i - 1]) ** 2; m += prof[i]; }
+    m /= prof.length;
+    return m > 0 ? d / prof.length / (m * m) : 0;
+  };
+  let best = 0, bestS = score(0);
+  for (let sh0 = -0.4; sh0 <= 0.401; sh0 += 0.02) {
+    const v = score(sh0);
+    if (v > bestS) { bestS = v; best = sh0; }
+  }
+  // Refine.
+  for (const d of [-0.01, 0.01]) { const v = score(best + d); if (v > bestS) { bestS = v; best += d; } }
+  return Math.abs(best) < 0.015 ? 0 : best;
+}
+
 // Autocorrelation of row y at lag L (mean-removed, only inside the picture).
 function rowCorr(R, W, y, L, mean) {
   let s = 0, n = 0;
@@ -151,7 +191,10 @@ function findInRotation(R, W, H, { minP, maxP }) {
   let sum = 0, cnt = 0;
   for (let i = 0; i < R.length; i += 1) if (R[i] >= 0) { sum += R[i]; cnt += 1; }
   const mean = cnt ? sum / cnt : 0;
-  // 3. The spacing: summed autocorrelation over sampled rows; the first strong peak.
+  // 3. The spacing: summed autocorrelation over sampled rows. The first
+  // strong peak is the usual answer, but faint thin lines can make a
+  // half-spacing echo win: the strongest few peaks are each tried and the
+  // one giving the most spaces in long regular rows is kept.
   const lagScore = new Float32Array(maxP + 2);
   const step = Math.max(1, Math.floor(H / 160));
   for (let L = minP; L <= maxP + 1; L += 1) for (let y = 0; y < H; y += step) lagScore[L] += Math.max(0, rowCorr(R, W, y, L, mean));
@@ -160,6 +203,20 @@ function findInRotation(R, W, H, { minP, maxP }) {
     if (lagScore[L] >= lagScore[L - 1] && lagScore[L] >= lagScore[L + 1] && lagScore[L] > best * 1.15) { best = lagScore[L]; P = L; }
   }
   if (!P) return { P: 0, stalls: [], score: 0 };
+  const peaks = [];
+  for (let L = minP + 1; L <= maxP; L += 1) if (lagScore[L] >= lagScore[L - 1] && lagScore[L] >= lagScore[L + 1]) peaks.push(L);
+  peaks.sort((a, b) => lagScore[b] - lagScore[a]);
+  const tries = [P, ...peaks.filter((L) => L !== P && lagScore[L] >= lagScore[P] * 0.5).slice(0, 2)];
+  let out = null;
+  for (const L of tries) {
+    const r = rowsAt(R, W, H, L);
+    // The first-peak answer is kept unless another spacing finds clearly more.
+    if (!out || r.score > out.score * 1.2) out = r;
+  }
+  return out;
+}
+
+function rowsAt(R, W, H, P) {
   // 4. Rows of spaces, per stretch along the rows (sections of a lot can be
   // offset): in each stretch, how strongly the marks fall on the same comb
   // (one position every P pixels) along a pixel row. Painted dividers line
@@ -367,6 +424,11 @@ function findAtScaleWith(pixels, { minSpace = 5, maxSpace = 40, yellow = 0, angl
   const angles = [...per, ...grad.filter((g) => !per.some((q) => Math.min(Math.abs(q - g), Math.PI - Math.abs(q - g)) < 0.05))];
   const cands = [];
   for (const a of per) for (const da of [0, -0.017, 0.017]) cands.push({ a: a + da, shear: 0 });
+  // Rows that slope once the dividers are upright: the measured slope.
+  const shearKey = `s${yellow}`;
+  if (!angleCache?.has(shearKey)) angleCache?.set(shearKey, per.map((a) => rowShear(r, w, h, a)));
+  const shears = angleCache ? angleCache.get(shearKey) : per.map((a) => rowShear(r, w, h, a));
+  per.forEach((a, i) => { if (shears[i]) for (const da of [0, -0.017, 0.017]) cands.push({ a: a + da, shear: shears[i], measured: true }); });
   for (const a of angles) {
     cands.push({ a, shear: 0 });
     // Angled spaces: the rows run along another strong direction.
@@ -377,13 +439,14 @@ function findAtScaleWith(pixels, { minSpace = 5, maxSpace = 40, yellow = 0, angl
       if (Math.abs(th) > 0.08 && Math.abs(th) < 1.1) cands.push({ a, shear: Math.tan(th) });
     }
   }
-  for (const { a, shear } of cands) {
+  for (const { a, shear, measured } of cands) {
     {
       const rot = rotated(r, w, h, a, shear);
       const found = findInRotation(rot.R, rot.W, rot.H, { minP: minSpace, maxP: Math.min(maxSpace, Math.floor(rot.W / 4)) });
       // The most regular direction (first) is trusted; another direction or
       // a slant must find clearly more (slants fit texture too easily).
-      const need = !best ? 0 : best.first ? best.found.score * (shear ? 1.5 : 1.25) : best.found.score;
+      // A measured row slope is evidence, not a guess: held to the plain bar.
+      const need = !best ? 0 : best.first ? best.found.score * (shear && !measured ? 1.5 : 1.25) : best.found.score;
       if (!best || found.score > need) best = { rot, found, first: !best };
     }
   }
