@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Building2, Camera, Map, MonitorSmartphone, Navigation } from "lucide-react";
+import { Building2, Camera, Globe2, Map, MonitorSmartphone, Navigation } from "lucide-react";
 import InstallButton from "@/components/SmartPark/InstallButton";
 import { getAccount, onAccountChange } from "@/lib/account";
 
@@ -10,6 +10,7 @@ const ROLES = {
   driver: [{ key: "campus", label: "Campus map", icon: Building2 }],
   staff: [
     { key: "staff", label: "Campus map", icon: Building2 },
+    { key: "explore", label: "Explore", icon: Globe2 },
     { key: "camera", label: "Cameras", icon: Camera },
     { key: "lot", label: "Lot plan", icon: Map },
     { key: "driver", label: "Guide screen", icon: MonitorSmartphone },

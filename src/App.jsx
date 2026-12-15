@@ -19,6 +19,7 @@ function App() {
         <ScrollToTop />
         <Routes>
           <Route path="/" element={<Home />} />
+          <Route path="/explore" element={<Home initialTab="explore" />} />
           <Route path="/find" element={<FindMyCar />} />
           <Route path="/phone-camera" element={<PhoneCamera />} />
           <Route path="/account" element={<Account />} />

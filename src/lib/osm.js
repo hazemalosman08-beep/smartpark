@@ -6,18 +6,16 @@
 // then everything inside the chosen place (plus a margin) is read from the
 // public Overpass API, with mirrors and openstreetmap.org as fall-backs.
 
+import { worldConfig } from "./world/config.js";
+
 export const ATTRIBUTION = "© OpenStreetMap contributors";
 
 // Map data servers, tried in order (the public Overpass servers are often busy).
-export const OVERPASS_SERVERS = [
-  "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-];
+export const OVERPASS_SERVERS = worldConfig.overpass;
 // Place search made for search-as-you-type, built on OpenStreetMap.
-export const PHOTON = "https://photon.komoot.io/api/";
+export const PHOTON = worldConfig.photon;
 // OpenStreetMap's own server: the last resort for the map data.
-export const OSM_API = "https://api.openstreetmap.org/api/0.6/map";
+export const OSM_API = worldConfig.osmApi;
 
 /**
  * Suggestions while typing, like a map app: [{ id, name, detail, kind,

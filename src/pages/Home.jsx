@@ -71,8 +71,8 @@ function onShapeMap(osm, lot, cal) {
 }
 const here = (osm, f) => f.place === placeKey(osm) || osm.parking.some((p) => p.id === f.lotId);
 
-export default function Home() {
-  const [tab, setTab] = useState("campus");
+export default function Home({ initialTab = "campus" }) {
+  const [tab, setTab] = useState(initialTab);
   // Opened with a lot's edit link (from the staff's other device): this device may edit that lot too.
   const [editGranted, setEditGranted] = useState(() => {
     const id = acceptEditLink();
@@ -631,10 +631,10 @@ export default function Home() {
           onSave={saveFeedLink}
         />
       )}
-      {(tab === "campus" || tab === "staff") && (
+      {(tab === "campus" || tab === "staff" || tab === "explore") && (
         <main className="flex flex-1 flex-col">
           <Suspense fallback={<p className="p-6 text-sm text-neutral-400">Loading 3D…</p>}>
-            <CampusView mode={tab === "staff" ? "staff" : "user"} feeds={feeds} activeFeedId={activeFeedId}
+            <CampusView mode={tab === "campus" ? "user" : "staff"} explore={tab === "explore"} feeds={feeds} activeFeedId={activeFeedId}
               onAddFeed={addFeed} onOpenFeed={openFeed} onRemoveFeed={removeFeed}
               feedSetup={feedSetup} setupSpaces={calibration.stalls.length} onSaveFeed={saveFeedSetup} onCancelFeed={() => setFeedSetup(null)}
               onAerialDone={aerialDone} onSkipAerial={skipAerial} onSavePhotoLot={savePhotoLot}
