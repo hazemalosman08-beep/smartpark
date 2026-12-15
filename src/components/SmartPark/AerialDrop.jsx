@@ -101,6 +101,7 @@ export default function AerialDrop({ onReady, initial = null }) {
   const [cropShape, setCropShape] = useState("box"); // "box" | "outline"
   const [outline, setOutline] = useState([]); // [{ x, y }] in % of the picture
   const drawing = useRef(false);
+  const [closed, setClosed] = useState(false); // released: the line joins up and fills in
   const drag = useRef(null);
   const original = useRef(null); // the image before cropping
   const [cropped, setCropped] = useState(false);
@@ -119,8 +120,8 @@ export default function AerialDrop({ onReady, initial = null }) {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)), y: Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100)) };
   };
-  const stopCrop = () => { setCropping(false); setBox(null); setOutline([]); };
-  const cropReady = cropShape === "outline" ? outline.length >= 3 : Boolean(box);
+  const stopCrop = () => { setCropping(false); setBox(null); setOutline([]); setClosed(false); };
+  const cropReady = cropShape === "outline" ? closed && outline.length >= 3 : Boolean(box);
   const applyCrop = async () => {
     const poly = cropShape === "outline" && outline.length >= 3 ? outline : null;
     if (!poly && !box) return;
@@ -275,22 +276,22 @@ export default function AerialDrop({ onReady, initial = null }) {
             )}
             {cropping && cropShape === "outline" && (
               <div className="absolute inset-0 cursor-crosshair touch-none select-none" aria-label="Draw around the area to keep"
-                onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true; setOutline([at(e)]); }}
+                onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true; setClosed(false); setOutline([at(e)]); }}
                 onPointerMove={(e) => {
                   if (!drawing.current) return;
                   const p = at(e);
                   // Like a marker: a point every half percent of the picture.
                   setOutline((o) => (o.length && Math.hypot(p.x - o[o.length - 1].x, p.y - o[o.length - 1].y) < 0.5 ? o : [...o, p]));
                 }}
-                onPointerUp={() => { drawing.current = false; }}
-                onPointerCancel={() => { drawing.current = false; }}>
+                onPointerUp={() => { drawing.current = false; setClosed(true); }}
+                onPointerCancel={() => { drawing.current = false; setClosed(true); }}>
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-                  {outline.length >= 3
-                    ? <path d={`M0,0H100V100H0Z M${outline.map((q) => `${q.x},${q.y}`).join(" L")}Z`} fill="rgba(0,0,0,0.55)" fillRule="evenodd" />
-                    : <rect x="0" y="0" width="100" height="100" fill="rgba(0,0,0,0.35)" />}
-                  {outline.length >= 2 && <polygon points={outline.map((q) => `${q.x},${q.y}`).join(" ")} fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />}
+                  {/* While drawing: just the line. On release: the ends join and the inside fills in. */}
+                  {closed && outline.length >= 3
+                    ? <polygon points={outline.map((q) => `${q.x},${q.y}`).join(" ")} fill="rgba(74,222,128,0.3)" stroke="#4ade80" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    : outline.length >= 2 && <polyline points={outline.map((q) => `${q.x},${q.y}`).join(" ")} fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
                 </svg>
-                {!outline.length && <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 px-4 text-center text-base font-semibold text-white drop-shadow">Draw around the area to keep, like with a marker</p>}
+                
               </div>
             )}
             {cropping && cropShape === "box" && (
@@ -329,19 +330,19 @@ export default function AerialDrop({ onReady, initial = null }) {
             <>
               <div className="flex rounded-md ring-1 ring-white/15" role="group" aria-label="Crop shape">
                 {[["box", "Box"], ["outline", "Draw"]].map(([k, label]) => (
-                  <button key={k} onClick={() => { setCropShape(k); setBox(null); setOutline([]); }} aria-pressed={cropShape === k}
+                  <button key={k} onClick={() => { setCropShape(k); setBox(null); setOutline([]); setClosed(false); }} aria-pressed={cropShape === k}
                     className={`px-3 py-1.5 text-sm first:rounded-l-md last:rounded-r-md ${cropShape === k ? "bg-white/15 font-semibold text-white" : "text-brand-100 hover:bg-white/5"}`}>{label}</button>
                 ))}
               </div>
               <button onClick={applyCrop} disabled={!cropReady} className="flex items-center gap-1.5 rounded-md bg-brand-500 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-40"><Crop className="h-4 w-4" /> Crop</button>
               {cropShape === "outline" && outline.length > 0 && (
-                <button onClick={() => setOutline([])} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><Eraser className="h-4 w-4" /> Clear</button>
+                <button onClick={() => { setOutline([]); setClosed(false); }} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><Eraser className="h-4 w-4" /> Clear</button>
               )}
               <button onClick={stopCrop} className="rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-brand-400/40 hover:bg-white/5">Cancel</button>
             </>
           ) : (
             <>
-              <button onClick={() => { setCropping(true); setBox(null); setOutline([]); }} className="flex items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-sm text-white ring-1 ring-white/15 hover:bg-white/15"><Crop className="h-4 w-4" /> Crop to the lot</button>
+              <button onClick={() => { setCropping(true); setBox(null); setOutline([]); setClosed(false); }} className="flex items-center gap-1.5 rounded-md bg-white/10 px-3 py-1.5 text-sm text-white ring-1 ring-white/15 hover:bg-white/15"><Crop className="h-4 w-4" /> Crop to the lot</button>
               {cropped && original.current && (
                 <button onClick={() => take(original.current, { meta: original.meta || null })} className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-brand-100 ring-1 ring-white/15 hover:bg-white/5"><RotateCcw className="h-4 w-4" /> Undo crop</button>
               )}
