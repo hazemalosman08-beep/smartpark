@@ -110,25 +110,33 @@ const inside = (p, poly) => {
  * kept, and turned the same way as the kept spaces, within 10 degrees).
  * aspect: picture width / height. Returns { stalls, base: "a" | "b", added }.
  */
-export function combineSpaces(a, b, aspect = 1) {
+export function combineSpaces(a, b, aspect = 1, { minRun = 4 } = {}) {
   const [base, other, which] = b.length >= a.length * 0.9 && b.length > 0 ? [b, a, "b"] : [a, b, "a"];
   if (!base.length) return { stalls: other, base: which === "a" ? "b" : "a", added: 0 };
   const dirs = base.map((s) => dirOf(s, aspect));
   // The kept spaces' main direction (doubled angles: a line has no direction).
   const main = Math.atan2(dirs.reduce((t, d) => t + Math.sin(2 * d), 0), dirs.reduce((t, d) => t + Math.cos(2 * d), 0)) / 2;
-  const kept = [...base];
-  const taken = new Set(base.map((s) => s.row));
-  const rename = new Map();
-  let next = 0;
-  for (const s of other) {
+  // The other set's spaces that fit in the gaps, row by row. A row adds only
+  // when at least `minRun` of its spaces fit: odd bits of 2 or 3 (often half
+  // on a neighbouring row) would block the rows that really go there.
+  const fits = other.filter((s) => {
     let d = Math.abs(dirOf(s, aspect) - main) % Math.PI;
     d = Math.min(d, Math.PI - d);
-    if (d > (10 * Math.PI) / 180) continue;
+    if (d > (10 * Math.PI) / 180) return false;
     const c = centre(s);
-    if (kept.some((k) => inside(c, k.poly) || inside(centre(k), s.poly))) continue;
-    if (!rename.has(s.row)) { while (taken.has(letter(next))) next += 1; rename.set(s.row, letter(next)); taken.add(letter(next)); }
-    const row = rename.get(s.row);
-    kept.push({ ...s, row, label: `${row}${s.index}`, id: `${row}${s.index}-c${Math.random().toString(36).slice(2, 7)}` });
+    return !base.some((k) => inside(c, k.poly) || inside(centre(k), s.poly));
+  });
+  const byRow = new Map();
+  for (const s of fits) { if (!byRow.has(s.row)) byRow.set(s.row, []); byRow.get(s.row).push(s); }
+  const kept = [...base];
+  const taken = new Set(base.map((s) => s.row));
+  let next = 0;
+  for (const list of byRow.values()) {
+    if (list.length < minRun) continue;
+    while (taken.has(letter(next))) next += 1;
+    const row = letter(next);
+    taken.add(row);
+    for (const s of list) kept.push({ ...s, row, label: `${row}${s.index}`, id: `${row}${s.index}-c${Math.random().toString(36).slice(2, 7)}` });
   }
   return { stalls: kept, base: which, added: kept.length - base.length };
 }

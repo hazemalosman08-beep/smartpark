@@ -10,6 +10,7 @@ import { detectSatelliteSpaces } from "@/lib/vision/spaceModel";
 import { mergeSpaces } from "@/lib/vision/hybrid";
 import { fillLotAuto, labelNew, roughCapacity, templatesFrom } from "@/lib/vision/latticeFill";
 import { combineSpaces, detectLayout, layoutToStalls } from "@/lib/vision/parkingLayoutAdapter";
+import { extendRows } from "@/lib/vision/rowExtend";
 
 // Spaces seen from above, found the same way as from a camera picture: the
 // parked cars (car detector) plus the painted lines (general finder). The
@@ -75,6 +76,11 @@ export async function findSpaces(img, mask = null) {
   try {
     const layout = layoutToStalls(await layoutSearch);
     if (layout.length) best = { ...best, stalls: combineSpaces(best.stalls, layout, c.width / c.height).stalls };
+  } catch { /* the result so far stands */ }
+  // Rows that stop short of where their paint ends: walked out space by space.
+  try {
+    const more = extendRows(x.getImageData(0, 0, c.width, c.height), best.stalls, { mask });
+    if (more.length) best = { ...best, stalls: [...best.stalls, ...more] };
   } catch { /* the result so far stands */ }
   // A trained satellite model (if deployed) adds the spaces the rules missed.
   try {
