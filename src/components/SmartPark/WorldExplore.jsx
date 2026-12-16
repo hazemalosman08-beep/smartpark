@@ -315,24 +315,22 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (!l) return;
     const rec = { source: "world", lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
     const to = lotPoint(l);
-    // The maps app opens now, while the tap still counts (a browser blocks it after waiting for GPS);
-    // it is closed again if the driver turns out to be here already.
-    let tab = null;
-    if (to && mapsApp) { try { tab = window.open("", "_blank"); } catch { tab = null; } }
     setArrived(null);
+    // Test mode is pretend: straight into the lot's guide, wherever the phone is.
+    if (liveMap.get(l.id)?.test) { setArmed(null); setChecking(""); checkRef.current += 1; arrive(rec, false); return; }
     setChecking(rec.name);
     const run = ++checkRef.current;
     // Asked, but never waited on: an unanswered prompt must not hold up directions.
     if (typeof Notification !== "undefined" && Notification.permission === "default") { try { Notification.requestPermission().catch(() => {}); } catch { /* old browsers */ } }
     const here = await locateOnce();
-    if (run !== checkRef.current) { try { tab?.close(); } catch { /* gone */ } return; } // cancelled
+    if (run !== checkRef.current) return; // cancelled
     setChecking("");
-    if (here && distToLot(here, rec) <= NEAR_M) { try { tab?.close(); } catch { /* gone */ } arrive(rec, false); return; }
+    if (here && distToLot(here, rec) <= NEAR_M) { arrive(rec, false); return; }
+    // Not here (or no location yet): SmartPark waits; the banner's Directions
+    // button opens the maps app (a tap of its own, so phones don't block it or
+    // leave a blank page) and "I'm here" opens the lot now.
     setArmed(rec);
-    if (!to) { try { tab?.close(); } catch { /* gone */ } return; }
-    if (!mapsApp) { setAskMaps({ at: to, mode: "driving" }); return; }
-    if (tab) { try { tab.opener = null; tab.location.href = dirUrl(to); } catch { /* blocked */ } }
-    // No tab (blocked): the banner's Directions link opens it.
+    if (to && !mapsApp) setAskMaps({ at: to, mode: "driving" });
   };
   function arrive(a, notify = true) {
     const l = worldLots.find((x) => x.id === a.lotId);
@@ -755,6 +753,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 onClick={(e) => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: lotPoint(armed), mode: "driving" }); } }}
                 className="shrink-0 rounded-md bg-green-600 px-2 py-1 text-xs font-semibold text-white hover:bg-green-500">Directions</a>
             )}
+            {armed && <button type="button" onClick={() => { const a = armed; setArmed(null); arrive(a, false); }} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">I&apos;m here</button>}
             {checking && !armed && <button type="button" onClick={() => { checkRef.current += 1; setChecking(""); }} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Cancel</button>}
             {!(checking && !armed) && <button type="button" onClick={() => (armed ? setArmed(null) : setArrived(null))} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">{armed ? "Cancel" : "OK"}</button>}
           </div>
