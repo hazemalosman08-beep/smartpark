@@ -22,6 +22,8 @@ const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual:
 
 const NEAR_M = 400; // "Park here" fires this close to the lot (the same distance as the old campus map)
 const ARMED_KEY = "smartpark.parkHere";
+const VIEW_KEY = "smartpark.worldView"; // the last map view, to reopen where the driver was
+const WIDE_VIEW = { center: [-83.25, 42.45], zoom: 10.3, pitch: 0, bearing: 0 }; // Metro Detroit, when there is nothing better
 // OpenStreetMap access values a driver can't just park in (labels as World's panel words them).
 const RESTRICTED = { private: "Private", no: "Restricted", customers: "Customers", permit: "Permit" };
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
@@ -358,6 +360,76 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     obs.observe(doc.body, { childList: true, subtree: true });
     return () => { obs.disconnect(); style.remove(); };
   }, [state, staff]);
+
+  // ---- Start like a maps app, not on one campus: at the driver's location (when
+  // the browser already allows it), else where they last looked, else a wide view
+  // of Metro Detroit. World's Home / logo and the ✕ go back to the same place. ----
+  const startView = async (asked) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const map = api.map;
+    let perm = null;
+    try { perm = (await navigator.permissions?.query({ name: "geolocation" }))?.state; } catch { /* not supported */ }
+    if (perm === "granted" || (asked && perm !== "denied")) {
+      const here = await locateOnce();
+      if (here) { map.easeTo({ center: here, zoom: 15.5, pitch: 0, bearing: 0, duration: asked ? 700 : 0 }); return; }
+    }
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(VIEW_KEY) || "null"); } catch { /* blocked */ }
+    if (!asked && saved?.center) { map.jumpTo(saved); return; }
+    map.easeTo({ ...WIDE_VIEW, duration: asked ? 700 : 0 });
+  };
+  const startRef = useRef(startView);
+  startRef.current = startView;
+  useEffect(() => {
+    const api = apiRef.current;
+    const doc = frameRef.current?.contentDocument;
+    if (state !== "ready" || !api || !doc) return undefined;
+    const map = api.map;
+    startRef.current(false);
+    // Remember the view (like a maps app reopening where you were).
+    const keep = () => { try { const c = map.getCenter(); localStorage.setItem(VIEW_KEY, JSON.stringify({ center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() })); } catch { /* blocked */ } };
+    map.on("moveend", keep);
+    // World's own Home and logo fly to its campus: after it tidies up (pin, search box), go to ours instead.
+    const home = () => setTimeout(() => startRef.current(true), 0);
+    const btns = ["home", "brand"].map((id) => doc.getElementById(id)).filter(Boolean);
+    for (const b of btns) b.addEventListener("click", home);
+    return () => { map.off("moveend", keep); for (const b of btns) b.removeEventListener("click", home); };
+  }, [state]);
+
+  // ---- ✕ next to a searched place (e.g. "Powerhouse Gym"): clears it and goes back home ----
+  useEffect(() => {
+    const api = apiRef.current;
+    const doc = frameRef.current?.contentDocument;
+    const fold = doc?.getElementById("fold");
+    const title = doc?.getElementById("title");
+    if (state !== "ready" || !api || !fold || !title) return undefined;
+    const x = doc.createElement("button");
+    x.type = "button";
+    x.id = "sp-exit-place";
+    x.title = "Close this place";
+    x.setAttribute("aria-label", "Close this place and go back");
+    x.textContent = "✕";
+    x.style.cssText = "float:right;height:24px;width:24px;margin-right:6px;border:0;border-radius:6px;background:rgba(255,255,255,.08);color:#e5e5e5;font:600 13px/24px Inter,system-ui,sans-serif;cursor:pointer;padding:0";
+    const sub = doc.getElementById("subtitle");
+    x.onclick = () => {
+      setNear(null);
+      api.goHome();
+      // World keeps the place's name in its panel away from its campus: back to its plain heading.
+      title.textContent = "Explore parking";
+      if (sub) sub.textContent = "OpenStreetMap · Nearby parking";
+      setTimeout(() => startRef.current(true), 0);
+    };
+    fold.after(x);
+    // Shown while a searched place is open (its pin on the map).
+    const sync = () => { x.hidden = !doc.querySelector(".destination"); };
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(doc.getElementById("intro") || title, { childList: true, subtree: true, characterData: true });
+    const mo2 = new MutationObserver(sync);
+    mo2.observe(doc.getElementById("map") || doc.body, { childList: true, subtree: true });
+    return () => { obs.disconnect(); mo2.disconnect(); x.remove(); };
+  }, [state]);
 
   // ---- Place and building names on the map (OpenStreetMap, through World's
   // own map tiles), like a maps app: hotels, restaurants, cinemas, shops...
