@@ -273,10 +273,15 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [arrived, setArrived] = useState(null); // { name, text } shown in the app on arrival
   const [checking, setChecking] = useState(""); // lot name while "Park here" checks where the driver is
   // Where the phone is right now: [lon, lat], or null (no GPS, refused or too slow).
-  const locateOnce = () => new Promise((done) => {
+  // Our own limit too: a phone's timeout doesn't count the time a permission
+  // prompt is open (or stuck), so the check could otherwise wait forever.
+  const locateOnce = (limit = 12000) => new Promise((done) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) { done(null); return; }
-    navigator.geolocation.getCurrentPosition((q) => done([q.coords.longitude, q.coords.latitude]), () => done(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+    const stop = setTimeout(() => done(null), limit);
+    const end = (v) => { clearTimeout(stop); done(v); };
+    navigator.geolocation.getCurrentPosition((q) => end([q.coords.longitude, q.coords.latitude]), () => end(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
   });
+  const checkRef = useRef(0); // which "Park here" check is running (Cancel ends it)
   // "Park here": already in range, straight into the lot. Not yet: directions in
   // the maps app, and SmartPark waits to notify the phone when it gets there.
   const startParkHere = async (l) => {
@@ -289,9 +294,11 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (to && mapsApp) { try { tab = window.open("", "_blank"); } catch { tab = null; } }
     setArrived(null);
     setChecking(rec.name);
-    const asked = typeof Notification !== "undefined" && Notification.permission === "default" ? Notification.requestPermission().catch(() => {}) : null;
+    const run = ++checkRef.current;
+    // Asked, but never waited on: an unanswered prompt must not hold up directions.
+    if (typeof Notification !== "undefined" && Notification.permission === "default") { try { Notification.requestPermission().catch(() => {}); } catch { /* old browsers */ } }
     const here = await locateOnce();
-    await asked;
+    if (run !== checkRef.current) { try { tab?.close(); } catch { /* gone */ } return; } // cancelled
     setChecking("");
     if (here && distToLot(here, rec) <= NEAR_M) { try { tab?.close(); } catch { /* gone */ } arrive(rec, false); return; }
     setArmed(rec);
@@ -712,6 +719,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 onClick={(e) => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: lotPoint(armed), mode: "driving" }); } }}
                 className="shrink-0 rounded-md bg-green-600 px-2 py-1 text-xs font-semibold text-white hover:bg-green-500">Directions</a>
             )}
+            {checking && !armed && <button type="button" onClick={() => { checkRef.current += 1; setChecking(""); }} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Cancel</button>}
             {!(checking && !armed) && <button type="button" onClick={() => (armed ? setArmed(null) : setArrived(null))} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">{armed ? "Cancel" : "OK"}</button>}
           </div>
         )}
