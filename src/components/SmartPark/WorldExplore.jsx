@@ -14,11 +14,11 @@ import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, 
 //   Nothing becomes approved (with permanent ids) until staff press Approve,
 //   and an approved lot is never overwritten by a later preview or restore.
 // index.html named outright: a dev server would answer the bare folder with the app's own page.
-const BASE = `${import.meta.env.BASE_URL || "/"}smartpark-world/`;
+const BASE = `${import.meta.env.BASE_URL || "/"}smartpark-world-v3/`; // v3 build (a fresh, versioned folder)
 const SRC = `${BASE}index.html`;
 const LiveLotView = lazy(() => import("@/components/SmartPark/LiveLotView"));
 const KIND = { mapped: "OpenStreetMap outline", traced: "traced from a photo", manual: "drawn by hand", detected: "detected" };
-const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual: "manual", inferred: "inferred (hidden)" };
+const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual: "manual rows", proposed: "proposed layout (hypothetical)", inferred: "inferred (hidden)" };
 
 const NEAR_M = 400; // "Park here" fires this close to the lot (the same distance as the old campus map)
 const ARMED_KEY = "smartpark.parkHere";
@@ -26,6 +26,17 @@ const VIEW_KEY = "smartpark.worldView"; // the last map view, to reopen where th
 const WIDE_VIEW = { center: [-83.25, 42.45], zoom: 10.3, pitch: 0, bearing: 0 }; // Metro Detroit, when there is nothing better
 // OpenStreetMap access values a driver can't just park in (labels as World's panel words them).
 const RESTRICTED = { private: "Private", no: "Restricted", customers: "Customers", permit: "Permit" };
+
+// v3 closes the selected lot when the map flies across into the campus area,
+// so select once more after the fly if World hid the lot's panel.
+function selectLot(api, lot) {
+  if (!api || !lot) return;
+  api.select(lot, true);
+  api.map?.once("moveend", () => setTimeout(() => {
+    const d = api.map.getContainer().ownerDocument.getElementById("detail");
+    if (d?.hidden) api.select(lot, false);
+  }, 400));
+}
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* blocked */ } };
 // World's own "Park here" record ({ source: "world", lotId, name, pos, ring, at }); older records were for the old map.
@@ -197,7 +208,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       b.title = `Live camera: ${l.name || "lot"}`;
       b.textContent = `● ${v.free} free / ${v.total}`;
       b.style.cssText = `position:absolute;transform:translate(-50%,-150%);pointer-events:auto;cursor:pointer;border:0;border-radius:999px;padding:5px 9px;font:600 12px/1 Inter,system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4);${v.stale ? "background:#78350f;color:#fde68a" : "background:#16a34a;color:#fff"}`;
-      b.onclick = () => api.select(l, true);
+      b.onclick = () => selectLot(api, l);
       layer.append(b);
       marks.push([b, l.pos]);
     }
@@ -288,7 +299,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   function arrive(a, notify = true) {
     const l = worldLots.find((x) => x.id === a.lotId);
     const lv = l ? liveMap.get(l.id) : null;
-    if (l) apiRef.current?.select(l, true);
+    if (l) selectLot(apiRef.current, l);
     const text = lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${a.name} (live camera).` : `Tap to open: you're at ${a.name}. No live camera here, so free spaces aren't known.`;
     setArrived({ name: a.name, text: text.replace(/^Tap to open: /, "") });
     if (lv) setInside(lv.feed); // the guide: the lot's live view
@@ -565,7 +576,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
               const shut = RESTRICTED[l.access];
               return (
                 <React.Fragment key={l.id}>
-                <button type="button" onClick={() => { apiRef.current?.select(l, true); setNear(null); }}
+                <button type="button" onClick={() => { selectLot(apiRef.current, l); setNear(null); }}
                   className={`mt-1 flex w-full items-center gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-left hover:bg-white/10 ${i > 2 ? "max-sm:hidden" : ""}`}>
                   <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${shut ? "bg-neutral-600" : "bg-blue-500"}`}>{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate">{l.name || "Unnamed lot"}

@@ -75,20 +75,20 @@ test("inferred geometry is hidden unless asked for", () => {
   assert.equal(visibleRecords(store, { includeInferred: true }).length, 2);
 });
 
-// ---- SmartPark World (public/smartpark-world) ----
+// ---- SmartPark World (public/smartpark-world-v3) ----
 import { readFileSync } from "node:fs";
 import { draftFromWorldLot, draftsFromWorldExport, osmIdOf, spaceKind } from "../../src/lib/world/lotDrafts.js";
-const orchard = JSON.parse(readFileSync(new URL("../../public/smartpark-world/orchard-ridge.geojson", import.meta.url), "utf8"));
+const orchard = JSON.parse(readFileSync(new URL("../../public/smartpark-world-v3/orchard-ridge.geojson", import.meta.url), "utf8"));
 
 test("World export: every Orchard Ridge lot becomes a draft with its spaces, kinds kept apart", () => {
   const { drafts, rejected } = draftsFromWorldExport(orchard);
   assert.equal(rejected.length, 0);
   assert.equal(drafts.length, 10);
   const spaces = drafts.flatMap((d) => d.spaces);
-  assert.equal(spaces.length, 1663);
-  assert.equal(new Set(spaces.map((s) => s.sourceId)).size, 1663);
+  assert.equal(spaces.length, 1688); // v3 data: 25 more detected spaces than v1
+  assert.equal(new Set(spaces.map((s) => s.sourceId)).size, 1688);
   const kinds = spaces.reduce((m, s) => ({ ...m, [s.kind]: (m[s.kind] || 0) + 1 }), {});
-  assert.deepEqual(kinds, { estimated: 745, detected: 918 });
+  assert.deepEqual(kinds, { estimated: 745, detected: 943 });
   for (const d of drafts) {
     assert.equal(d.status, "draft"); assert.equal(d.id, null); assert.equal(d.occupancy, "unknown");
     const [lon, lat] = d.ring[0];
@@ -122,4 +122,13 @@ test("World: pixel JSON and point-only lots are refused; ids map to map lots", (
   assert.equal(osmIdOf("235765763", "OpenStreetMap"), "way/235765763");
   assert.equal(osmIdOf("custom-1", "manual"), null);
   assert.equal(spaceKind("inferred"), "inferred"); assert.equal(spaceKind("aisle estimate"), "estimated"); assert.equal(spaceKind("manual row"), "manual");
+});
+
+test("v3 space labels stay apart: manual rows, aisle estimates, proposals, detections", () => {
+  assert.equal(spaceKind("Manual estimate"), "manual"); // a row the user mapped
+  assert.equal(spaceKind("manual"), "manual"); // a row added in the scan review
+  assert.equal(spaceKind("Manual aisle estimate"), "estimated"); // user-marked aisle, assumed spacing
+  assert.equal(spaceKind("Layout proposal"), "proposed"); // hypothetical design
+  assert.equal(spaceKind("detected"), "detected");
+  assert.equal(spaceKind("calibrated row estimate"), "estimated");
 });

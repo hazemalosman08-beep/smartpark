@@ -23,14 +23,14 @@
   [headers.values]
     Cache-Control = "no-cache"
 
-# SmartPark World (static module in public/smartpark-world): .mjs as
+# SmartPark World (static module in public/smartpark-world-v3): .mjs as
 # JavaScript, suggestions.bin as raw gzip bytes (no Content-Encoding).
 [[headers]]
-  for = "/smartpark-world/*.mjs"
+  for = "/smartpark-world-v3/*.mjs"
   [headers.values]
     Content-Type = "text/javascript; charset=utf-8"
 [[headers]]
-  for = "/smartpark-world/suggestions.bin"
+  for = "/smartpark-world-v3/suggestions.bin"
   [headers.values]
     Content-Type = "application/octet-stream"
 

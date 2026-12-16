@@ -14,16 +14,18 @@
 import { toLatLon } from "../osm.js";
 
 export const STORE_KEY = "smartpark-world-lots-v1";
-export const GEOMETRY_KINDS = ["mapped", "traced", "detected", "estimated", "inferred", "manual"];
+export const GEOMETRY_KINDS = ["mapped", "traced", "detected", "estimated", "proposed", "inferred", "manual"];
 export const WORLD_SOURCE = "smartpark-world";
 
 /** What kind of evidence a space has, from SmartPark World's source label. */
 export function spaceKind(label = "") {
   const t = String(label).toLowerCase();
   if (/inferred/.test(t)) return "inferred";
+  if (/proposal|proposed|hypothetical/.test(t)) return "proposed"; // a design only: aisles and spaces are hypothetical
   if (/^detected|paint/.test(t)) return "detected";
-  if (/manual|user|hand|drawn/.test(t)) return "manual";
-  return "estimated"; // calibrated rows, aisle estimates, photo guides, proposals
+  if (/aisle/.test(t)) return "estimated"; // incl. "Manual aisle estimate": a user-marked aisle, spacing assumed
+  if (/manual|user|hand|drawn/.test(t)) return "manual"; // rows the user mapped ("Manual estimate", "manual")
+  return "estimated"; // calibrated rows, aisle estimates, photo guides
 }
 /** What kind of evidence a lot outline has. */
 export function outlineKind(label = "") {

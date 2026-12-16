@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildingAt, distM, inRing, liveOnWorld, nearestLots, walkMin } from "../../src/lib/world/worldHost.js";
 
-const campus = JSON.parse(readFileSync(new URL("../../public/smartpark-world/campus.json", import.meta.url), "utf8"));
+const campus = JSON.parse(readFileSync(new URL("../../public/smartpark-world-v3/campus.json", import.meta.url), "utf8"));
 const named = (n) => campus.buildings.find(([name]) => name === n);
 
 test("a tap on C Building finds it, and its closest lots are real campus lots, nearest first", () => {

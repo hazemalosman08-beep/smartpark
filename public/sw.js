@@ -31,7 +31,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
   // SmartPark World is its own app in a frame: leave its files to the browser.
-  if (url.pathname.startsWith("/smartpark-world/")) return;
+  if (url.pathname.startsWith("/smartpark-world")) return; // the map module (any version) is served as is
 
   // Built files have content hashes and model files are versioned by name: cache-first.
   if (isStatic(url)) {
