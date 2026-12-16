@@ -489,6 +489,26 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     };
   }, [state, campusBuildings]);
 
+  // On a phone, World's lot panel sits above the Park here banner instead of under it.
+  const bannerRef = useRef(null);
+  const bannerOn = Boolean(armed || arrived || checking);
+  useEffect(() => {
+    const doc = frameRef.current?.contentDocument;
+    const el = bannerRef.current;
+    if (state !== "ready" || !bannerOn || !el || !doc?.head) return undefined;
+    const st = doc.createElement("style");
+    const fit = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height) + 48; // banner + the map credits under it
+      el.parentElement?.style.setProperty("--sp-banner", `${h - 48}px`); // the closest-parking card sits above it too
+      st.textContent = `@media (max-width: 760px) { #panel { bottom: ${h}px !important; max-height: calc(48dvh - ${h - 37}px) !important } }`;
+    };
+    fit();
+    doc.head.append(st);
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => { ro.disconnect(); st.remove(); };
+  }, [state, bannerOn]);
+
   // On a phone, World's own lot panel steps aside while the closest-parking card is open.
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
@@ -566,7 +586,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       <div className="relative w-full" style={{ height: "max(480px, 100dvh)" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
         {near && (
-          <div className={`absolute z-10 overflow-auto rounded-xl bg-[#101826] p-2.5 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[42dvh] sm:right-3 sm:w-[320px] ${armed || arrived ? "bottom-24 lg:bottom-8" : "bottom-2 sm:bottom-8"}`} role="dialog" aria-label="Closest parking">
+          <div className={`absolute z-10 overflow-auto rounded-xl bg-[#101826] p-2.5 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[42dvh] sm:right-3 sm:w-[320px] ${armed || arrived || checking ? "bottom-[calc(var(--sp-banner,80px)+48px)]" : "bottom-2 sm:bottom-8"}`} role="dialog" aria-label="Closest parking">
             <div className="flex items-center gap-2">
               <p className="min-w-0 flex-1 truncate"><span className="text-[11px] text-neutral-400">Closest parking to </span><span className="font-semibold text-white">{near.name}</span></p>
               <button type="button" onClick={() => setNear(null)} aria-label="Close" className="rounded px-1.5 text-neutral-400 hover:bg-white/10">✕</button>
@@ -587,9 +607,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 {i === 0 && (
                   <div className="mt-1 flex gap-1.5 pl-7">
                     <a href={lotPoint(l) ? dirUrl(lotPoint(l)) : "#"} target="_blank" rel="noreferrer"
-                      onClick={(e) => { if (!mapsApp) { e.preventDefault(); if (lotPoint(l)) setAskMaps({ at: lotPoint(l), mode: "driving" }); } }}
+                      onClick={(e) => { selectLot(apiRef.current, l); if (!mapsApp) { e.preventDefault(); if (lotPoint(l)) setAskMaps({ at: lotPoint(l), mode: "driving" }); } }}
                       className="rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">Take me here</a>
-                    <button type="button" onClick={() => { startParkHere(l); setNear(null); }} className="rounded-md px-2.5 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Park here</button>
+                    <button type="button" onClick={() => { startParkHere(l); selectLot(apiRef.current, l); setNear(null); }} className="rounded-md px-2.5 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Park here</button>
                   </div>
                 )}
                 </React.Fragment>
@@ -599,7 +619,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
           </div>
         )}
         {(armed || arrived || checking) && (
-          <div className="absolute inset-x-3 bottom-3 z-10 mx-auto flex max-w-md items-center gap-2 rounded-xl bg-[#101826]/95 px-3 py-2 text-sm text-neutral-200 shadow-2xl ring-1 ring-brand-400/40" role="status">
+          <div ref={bannerRef} className="absolute inset-x-3 bottom-10 z-10 mx-auto flex max-w-md items-center gap-2 rounded-xl bg-[#101826]/95 px-3 py-2 text-sm text-neutral-200 shadow-2xl ring-1 ring-brand-400/40" role="status">
             {checking && !armed ? (
               <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here · {checking}</span><span className="block text-xs text-neutral-400">Checking where you are…</span></p>
             ) : armed ? (
