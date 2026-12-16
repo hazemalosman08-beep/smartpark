@@ -6,13 +6,20 @@ import { buildLaneGraph, deriveLot, distancesFrom, normalizeCalibration } from "
 import { warpFrameToPlan } from "@/lib/vision/warp";
 import { feedPictures, feedStatuses } from "@/lib/campusFeeds";
 import { withSurroundings } from "@/lib/feedPlacement";
+import { phoneOnPlan } from "@/lib/world/testPlan";
 
 // Inside one lot of the campus: the lot's own 3D guide (the Driver screen)
 // from its live feed: every space free or taken as the camera sees it, the
 // best free space and the route to it from the entrance.
 // trip (from "Take me there"): { targetId, label, driveLink } — the guide
 // leads to that space, and the driver can start driving directions.
-export default function LiveLotView({ feed, lotName, surroundings = null, onBack, trip = null }) {
+// phone: [lon, lat] from the phone's GPS. In test mode it is the driver's car,
+// so the route starts where the driver is in the lot (not the entrance).
+const PHONE = "Your phone";
+export default function LiveLotView({ feed, lotName, surroundings = null, onBack, trip = null, phone = null }) {
+  const phoneAt = feed.test ? phoneOnPlan(feed.calibration, phone) : null;
+  const tracks = phoneAt ? [{ vehicle_id: PHONE, ground: phoneAt, state: "tracking", motion: "moving" }] : [];
+  const followId = feed.test ? PHONE : null;
   // By content: a copy of the same plan (reloaded from the server) must not rebuild the guide.
   const calKey = JSON.stringify(feed.calibration);
   const calibration = useMemo(() => normalizeCalibration(feed.calibration), [calKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -56,7 +63,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   // "Take me there": turn-by-turn on the whole screen, as a maps app.
   if (trip && lot.stalls.length) {
     return (
-      <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : feed.test ? "test" : "live"}
+      <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={feed.demo ? "demo" : feed.test ? "test" : "live"}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={trip.targetId || null}
         nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
@@ -71,7 +78,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
       </div>
       <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16">
         {lot.stalls.length ? (
-          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : feed.test ? "test" : "live"} targetId={trip?.targetId || feed.targetId || null}
+          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={feed.demo ? "demo" : feed.test ? "test" : "live"} targetId={trip?.targetId || feed.targetId || null}
             backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded />
         ) : (
           <p className="p-6 text-sm text-neutral-400">This lot&apos;s camera has no spaces mapped yet.</p>

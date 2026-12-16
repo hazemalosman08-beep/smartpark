@@ -74,6 +74,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [readings, setReadings] = useState({}); // their latest readings
   const [near, setNear] = useState(null); // { name, list } after a tap on a building
   const [inside, setInside] = useState(null); // the camera lot open in the live view
+  // Test guide: the phone's GPS is the driver's car, so the route starts where they are.
+  const [phonePos, setPhonePos] = useState(null);
+  const insideTest = Boolean(inside?.test);
+  useEffect(() => {
+    if (!insideTest || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
+    const id = navigator.geolocation.watchPosition((q) => setPhonePos([q.coords.longitude, q.coords.latitude]), () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+    return () => navigator.geolocation.clearWatch(id);
+  }, [insideTest]);
   const [state, setState] = useState("loading"); // loading | ready | error
   const [error, setError] = useState("");
   const [lot, setLot] = useState(null); // the selected World lot
@@ -845,7 +853,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {inside && (
         <Suspense fallback={null}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView feed={inside} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
+            <LiveLotView feed={inside} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} phone={inside.test ? phonePos || fixRef.current : null} />
           </div>
         </Suspense>
       )}

@@ -114,7 +114,23 @@ export function planFromWorldLot(lot, from = null) {
     lanes: lanes.map((l) => ({ ...l, points: l.points.map(pc) })),
     entrance: pc(entranceM),
     test: true,
+    // How to put a GPS point on this plan (phoneOnPlan).
+    geo: { lon0, lat0, turn, x0, y0, W, H },
   };
+}
+
+/**
+ * The phone's GPS position on a test plan, in the lot's units (metres from the
+ * plan's corner), or null when it is more than `margin` metres outside the lot.
+ */
+export function phoneOnPlan(calibration, at, margin = 25) {
+  const g = calibration?.geo;
+  if (!g || !Array.isArray(at) || !Number.isFinite(at[0]) || !Number.isFinite(at[1])) return null;
+  const m = { x: (at[0] - g.lon0) * mLon(g.lat0), y: -(at[1] - g.lat0) * M_LAT };
+  const c = Math.cos(g.turn), s = Math.sin(g.turn);
+  const x = m.x * c - m.y * s - g.x0, y = m.x * s + m.y * c - g.y0;
+  if (x < -margin || y < -margin || x > g.W + margin || y > g.H + margin) return null;
+  return { x: Math.min(g.W, Math.max(0, x)), y: Math.min(g.H, Math.max(0, y)) };
 }
 
 /** A pretend camera feed for a World lot: every space free, marked TEST. */

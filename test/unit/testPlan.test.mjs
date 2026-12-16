@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { planFromWorldLot, testFeedFor } from "../../src/lib/world/testPlan.js";
+import { phoneOnPlan, planFromWorldLot, testFeedFor } from "../../src/lib/world/testPlan.js";
 import { buildLaneGraph, deriveLot, directionsFor, pathLength, routeToStall } from "../../src/lib/vision/lot.js";
 
 // Orchard Ridge's lots as World draws them (space outlines only, no aisles).
@@ -70,4 +70,22 @@ test("test mode: the guide is sent to a space well into the lot, not the one at 
     assert.ok(m > 20, `${l.name}: ${m.toFixed(0)} m drive`);
     assert.ok(directionsFor(routeToStall(lot, graph, st), st, lot.metersPerUnit).length >= 2, l.name);
   }
+});
+
+test("test mode: the phone's GPS lands on the right place in the plan (route starts there)", () => {
+  const lot4 = LOTS.find((l) => l.name === "Lot 4");
+  const cal = planFromWorldLot(lot4), lot = deriveLot(cal);
+  let worst = 0;
+  for (const f of lot4.spaces.slice(0, 40)) {
+    const ring = f.geometry.coordinates[0].slice(0, -1);
+    const at = [ring.reduce((a, p) => a + p[0], 0) / ring.length, ring.reduce((a, p) => a + p[1], 0) / ring.length];
+    const p = phoneOnPlan(cal, at);
+    const st = lot.stalls.find((s) => s.id.endsWith(String(f.properties.id).replace(/[^A-Za-z0-9]/g, "").slice(-8)));
+    worst = Math.max(worst, Math.hypot(p.x - st.centroid.x, p.y - st.centroid.y));
+  }
+  assert.ok(worst < 1, `space middles land within ${worst.toFixed(2)} m`);
+  const [lon, lat] = lot4.pos;
+  assert.equal(phoneOnPlan(cal, [lon + 0.01, lat]), null, "800 m away: not in the lot");
+  const graph = buildLaneGraph(lot.lanes), mid = phoneOnPlan(cal, lot4.pos);
+  assert.ok(routeToStall(lot, graph, lot.stalls[5], mid).length >= 2, "a route from inside the lot");
 });

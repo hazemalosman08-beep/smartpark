@@ -28,7 +28,7 @@ const loadPref = (key, fallback) => { try { return localStorage.getItem(key) || 
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage blocked */ } };
 
 // The screen drivers see: a 3D guide (or the flat map) with the way to a space.
-export default function DriverView({ lot, graph, fromEntrance, statuses, tracks = [], source = "simulated", backdrop, scene, features, sceneRect, embedded = false, targetId = null, nav = null }) {
+export default function DriverView({ lot, graph, fromEntrance, statuses, tracks = [], source = "simulated", backdrop, scene, features, sceneRect, embedded = false, targetId = null, nav = null, followId = null }) {
   const rootRef = useRef(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [clock, setClock] = useState(() => new Date());
@@ -40,7 +40,9 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [photo, setPhoto] = useState(false);
   const [destinationId, setDestinationId] = useState(null);
   const [accessible, setAccessible] = useState(false);
-  const [driverId, setDriverId] = useState(null);
+  const [driverId, setDriverId] = useState(followId);
+  // A position that follows the driver by itself (test mode: the phone's GPS).
+  useEffect(() => { if (followId && tracks.some((t) => t.vehicle_id === followId)) setDriverId((d) => d || followId); }, [followId, tracks]);
   const [progress, setProgress] = useState(0);
   const [resetKey, setResetKey] = useState(0); // "show the whole lot" in the 2D view
   useEffect(() => savePref("smartpark.guide.dim", dim), [dim]);
@@ -334,7 +336,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             )}
             <div>
               <p className="mb-1.5 flex items-center gap-2 text-slate-400"><CarFront className="h-4 w-4" /> Your car</p>
-              {source !== "live" ? (
+              {source !== "live" && !followId ? (
                 <p className="text-xs text-slate-500">Live position needs a running camera. Until then the route starts at the entrance.</p>
               ) : candidates.length ? (
                 <div className="flex flex-wrap gap-1.5">
