@@ -124,8 +124,10 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   }, []);
 
   // ---- Drivers / Staff and the app's other screens, in World's own header ----
+  const [testMode, setTestMode] = useState(readTestMode);
+  const setTest = (on) => { try { if (on) localStorage.setItem(TEST_KEY, "1"); else localStorage.removeItem(TEST_KEY); } catch { /* blocked */ } setTestMode(on); };
   const navRef = useRef({});
-  navRef.current = { onRole, onTab, navigate };
+  navRef.current = { onRole, onTab, navigate, setTest };
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
     const brand = doc?.getElementById("brand");
@@ -149,17 +151,18 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const sel = doc.createElement("select");
     sel.setAttribute("aria-label", "More");
     sel.style.cssText = "max-width:110px;border:0;border-radius:10px;padding:7px 8px;font:inherit;color:#e5e5e5;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);cursor:pointer";
-    const items = [["", "More"], ...tabs.map((t) => [`tab:${t.key}`, t.label]), ["go:/find", "Find my car"], staff ? ["go:/staff-account", "Staff account"] : ["go:/account", "Account"]];
+    const items = [["", "More"], ...tabs.map((t) => [`tab:${t.key}`, t.label]), ["go:/find", "Find my car"], staff ? ["go:/staff-account", "Staff account"] : ["go:/account", "Account"], testMode ? ["test:off", "Turn off test mode"] : ["test:on", "Test mode (all free)"]];
     for (const [v, label] of items) { const o = doc.createElement("option"); o.value = v; o.textContent = label; o.style.color = "#111"; sel.append(o); }
     sel.onchange = () => {
       const v = sel.value; sel.value = "";
       if (v.startsWith("tab:")) navRef.current.onTab?.(v.slice(4));
       else if (v.startsWith("go:")) navRef.current.navigate(v.slice(3));
+      else if (v.startsWith("test:")) navRef.current.setTest(v === "test:on");
     };
     box.append(sel);
     brand.after(box);
     return () => box.remove();
-  }, [state, staff, tabs.map((t) => t.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state, staff, testMode, tabs.map((t) => t.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- World's lots in view (they change as the map moves or a place loads) ----
   useEffect(() => {
@@ -206,7 +209,6 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const theirs = shared.filter((f) => !mine.some((m) => m.id === f.id)).map((f) => (readings[f.id] ? { ...f, reading: readingFromSpaces(readings[f.id].spaces, readings[f.id].at) } : f));
     return [...mine, ...theirs];
   }, [feeds, shared, readings]);
-  const [testMode, setTestMode] = useState(readTestMode);
   const fixRef = useRef(null); // the phone's last known [lon, lat] (test plans start at the nearest lane end)
   const liveMap = useMemo(() => {
     const m = liveOnWorld(worldLots, liveFeeds, Date.now(), READING_MAX_AGE_MS);
@@ -735,7 +737,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         {testMode && (
           <div className="absolute left-1/2 top-1 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-fuchsia-700/95 px-3 py-1 text-[11px] font-semibold text-white shadow-lg" role="note">
             TEST MODE · all spaces shown free
-            <button type="button" onClick={() => { try { localStorage.removeItem(TEST_KEY); } catch { /* blocked */ } setTestMode(false); }} className="rounded-full bg-white/20 px-2 py-0.5 hover:bg-white/30">Turn off</button>
+            <button type="button" onClick={() => setTest(false)} className="rounded-full bg-white/20 px-2 py-0.5 hover:bg-white/30">Turn off</button>
           </div>
         )}
         {(armed || arrived || checking) && (

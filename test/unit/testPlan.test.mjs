@@ -38,3 +38,24 @@ test("test mode: the entrance is the lane end nearest the driver; the reading sa
   assert.ok(steps.length >= 2);
   assert.equal(testFeedFor({ id: "x", spaces: [] }), null);
 });
+
+// A lot anywhere in the world, at any angle (e.g. a store lot found from the
+// map, not Orchard Ridge): Lot 4's spaces turned and moved still get a guide.
+test("test mode: a rotated lot elsewhere still gets a routable guide", () => {
+  const lot4 = LOTS.find((l) => l.name === "Lot 4");
+  const [cx, cy] = lot4.pos, to = [-83.4424, 42.5589];
+  const k = Math.cos((cy * Math.PI) / 180), k2 = Math.cos((to[1] * Math.PI) / 180);
+  for (const deg of [20, 35, 55, 80, 125]) {
+    const a = (deg * Math.PI) / 180;
+    const move = ([x, y]) => { const dx = (x - cx) * k, dy = y - cy; return [to[0] + (dx * Math.cos(a) - dy * Math.sin(a)) / k2, to[1] + dx * Math.sin(a) + dy * Math.cos(a)]; };
+    const spaces = lot4.spaces.map((f) => ({ ...f, geometry: { ...f.geometry, coordinates: f.geometry.coordinates.map((r) => r.map(move)) } }));
+    const l = { ...lot4, id: `osm-${deg}`, pos: to, spaces };
+    const f = testFeedFor(l, [to[0], to[1] - 0.001], 1000);
+    assert.ok(f, `${deg}°`);
+    const lot = deriveLot(f.calibration), graph = buildLaneGraph(lot.lanes);
+    assert.equal(lot.stalls.length, 196);
+    let reached = 0;
+    for (const st of lot.stalls) { const r = routeToStall(lot, graph, st); if (r.length > 2 && pathLength(r) * lot.metersPerUnit < 600) reached += 1; }
+    assert.ok(reached / lot.stalls.length > 0.95, `${deg}°: ${reached}/196 reachable`);
+  }
+});
