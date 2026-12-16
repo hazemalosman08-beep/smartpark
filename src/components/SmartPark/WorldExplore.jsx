@@ -218,19 +218,25 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const onClick = (e) => {
       const at = [e.lngLat.lng, e.lngLat.lat];
       const lots = lotsRef.current;
-      if (lots.some((l) => l.ring?.length >= 4 && inRing(at, l.ring))) return; // a lot: World selects it
+      const feats = api.map.queryRenderedFeatures(e.point);
+      const f = feats.find((x) => /building/i.test(x.sourceLayer || x.layer?.id || ""));
       let b = buildingAt(campusBuildings, at);
+      // A tap inside a lot is World's (it selects the lot), unless it is on a building:
+      // some lots are mapped around the buildings they serve.
+      if (!b && !f && lots.some((l) => l.ring?.length >= 4 && inRing(at, l.ring))) return;
       if (b) {
         const i = campusBuildings.findIndex((x) => x[1] === b.ring);
         b.height = campusHeights[i] ?? 10;
-      } else {
-        const f = api.map.queryRenderedFeatures(e.point).find((x) => /building/i.test(x.sourceLayer || x.layer?.id || ""));
-        const ring = f?.geometry?.type === "Polygon" ? f.geometry.coordinates[0] : f?.geometry?.type === "MultiPolygon" ? f.geometry.coordinates[0][0] : null;
-        if (f) b = { name: f.properties?.name || "", centre: at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
+      } else if (f) {
+        const ring = f.geometry?.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry?.type === "MultiPolygon" ? f.geometry.coordinates[0][0] : null;
+        const mid = ring?.length >= 4 ? ring.slice(0, -1).reduce((a, q, _, r) => [a[0] + q[0] / r.length, a[1] + q[1] / r.length], [0, 0]) : at;
+        // Map tiles carry no building names: use a named place drawn inside it (e.g. "West Oaks I").
+        const label = ring ? api.map.queryRenderedFeatures({ layers: ["sp-poi-name"] }).find((x) => x.geometry?.type === "Point" && inRing(x.geometry.coordinates, ring)) : null;
+        b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: ring && inRing(mid, ring) ? mid : at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
       // Lots drivers may use come first; private or permit-only ones after, marked.
-      const list = nearestLots(lots, b.centre, 8).sort((x, y) => Boolean(RESTRICTED[x.lot.access]) - Boolean(RESTRICTED[y.lot.access])).slice(0, 4);
+      const list = nearestLots(lots, b.centre, 8, { inside: true }).sort((x, y) => Boolean(RESTRICTED[x.lot.access]) - Boolean(RESTRICTED[y.lot.access])).slice(0, 4);
       setNear({ name: b.name || "This building", list, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
     };
     api.map.on("click", onClick);
@@ -493,7 +499,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                   <span className="min-w-0 flex-1 truncate">{l.name || "Unnamed lot"}
                     {shut && <span className="ml-1.5 rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300">{shut}</span>}
                     {lv && <span className="ml-1.5 text-[11px] text-green-300">{lv.free} free / {lv.total}</span>}</span>
-                  <span className="shrink-0 text-[11px] text-neutral-400">{Math.round(d)} m · {walkMin(d)} min</span>
+                  <span className="shrink-0 text-[11px] text-neutral-400">{d > 0 ? `${Math.round(d)} m · ${walkMin(d)} min` : "around it"}</span>
                 </button>
                 {i === 0 && (
                   <div className="mt-1 flex gap-1.5 pl-7">

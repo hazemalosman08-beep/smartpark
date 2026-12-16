@@ -55,14 +55,15 @@ export function buildingAt(buildings = [], at) {
 /**
  * Closest lots to a building (or point): straight-line metres from the
  * building's centre to the lot's nearest edge (to its pin when it has no
- * outline), nearest first. Lots the point is inside are not "near" it.
+ * outline), nearest first. Lots the point is inside are left out, unless
+ * `inside` (a building mapped inside a lot's outline: that lot, at 0 m, first).
  */
-export function nearestLots(lots = [], at, n = 5) {
+export function nearestLots(lots = [], at, n = 5, { inside = false } = {}) {
   const seen = new Set();
   return lots
     .filter((l) => l && (l.ring?.length >= 4 || Array.isArray(l.pos)) && !seen.has(l.id) && seen.add(l.id))
     .map((l) => ({ lot: l, d: l.ring?.length >= 4 ? (inRing(at, l.ring) ? 0 : nearestOnRing(at, l.ring).d) : distM(at, l.pos) }))
-    .filter((x) => x.d > 0)
+    .filter((x) => inside || x.d > 0) // inside: a building mapped inside a lot's outline (that lot surrounds it)
     .sort((a, b) => a.d - b.d)
     .slice(0, n);
 }

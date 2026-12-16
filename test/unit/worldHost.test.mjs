@@ -68,3 +68,15 @@ test("yellow building: heights as World draws campus buildings, and a slightly l
   const big = growRing(ring, 0.7);
   assert.ok(Math.abs(distM(ring[0], big[0]) - 0.7) < 0.05);
 });
+
+test("a building mapped inside a lot's outline lists that lot first (around it)", async () => {
+  const { nearestLots } = await import("../../src/lib/world/worldHost.js");
+  const sq = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]];
+  const around = { id: "around", ring: sq(0, 0, 0.004) }; // a lot drawn around the building
+  const next = { id: "next", ring: sq(0.005, 0, 0.002) };
+  const at = [0.002, 0.002];
+  assert.deepEqual(nearestLots([around, next], at, 4).map((x) => x.lot.id), ["next"]); // a tap on the lot itself
+  const r = nearestLots([around, next], at, 4, { inside: true });
+  assert.deepEqual(r.map((x) => x.lot.id), ["around", "next"]);
+  assert.equal(r[0].d, 0);
+});
