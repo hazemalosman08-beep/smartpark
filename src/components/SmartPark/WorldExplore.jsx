@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
 import { READING_MAX_AGE_MS, readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
+import { testFeedFor } from "@/lib/world/testPlan";
 import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
 import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, mergeDrafts, osmIdOf, saveStore, spaceKind, toGeoJson, visibleRecords } from "@/lib/world/lotDrafts";
@@ -42,6 +43,18 @@ const savePref = (key, value) => { try { localStorage.setItem(key, value); } cat
 // World's own "Park here" record ({ source: "world", lotId, name, pos, ring, at }); older records were for the old map.
 // Search history: on this device only (never sent anywhere).
 const HISTORY_KEY = "smartpark.searchHistory";
+// TEST MODE: every lot with spaces looks like it has a camera and every space
+// is free, so Park here and the in-lot guide can be tried without a camera.
+// Turned on with ?test=allfree in the address (off: ?test=off); this device only.
+const TEST_KEY = "smartpark.testAllFree";
+function readTestMode() {
+  try {
+    const q = new URLSearchParams(window.location.search).get("test");
+    if (q === "allfree") localStorage.setItem(TEST_KEY, "1");
+    if (q === "off") localStorage.removeItem(TEST_KEY);
+    return localStorage.getItem(TEST_KEY) === "1";
+  } catch { return false; }
+}
 const readHistory = () => { try { const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); return Array.isArray(h) ? h : []; } catch { return []; } };
 const saveHistory = (h) => { try { if (h.length) localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); else localStorage.removeItem(HISTORY_KEY); } catch { /* blocked */ } };
 const readArmed = () => { try { const a = JSON.parse(localStorage.getItem(ARMED_KEY) || "null"); return a?.source === "world" ? a : null; } catch { return null; } };
@@ -193,7 +206,19 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const theirs = shared.filter((f) => !mine.some((m) => m.id === f.id)).map((f) => (readings[f.id] ? { ...f, reading: readingFromSpaces(readings[f.id].spaces, readings[f.id].at) } : f));
     return [...mine, ...theirs];
   }, [feeds, shared, readings]);
-  const liveMap = useMemo(() => liveOnWorld(worldLots, liveFeeds, Date.now(), READING_MAX_AGE_MS), [worldLots, liveFeeds]);
+  const [testMode, setTestMode] = useState(readTestMode);
+  const fixRef = useRef(null); // the phone's last known [lon, lat] (test plans start at the nearest lane end)
+  const liveMap = useMemo(() => {
+    const m = liveOnWorld(worldLots, liveFeeds, Date.now(), READING_MAX_AGE_MS);
+    if (testMode) {
+      for (const l of worldLots) {
+        if (m.has(l.id) || (l.spaces?.length || 0) < 3) continue;
+        const n = l.spaces.length;
+        m.set(l.id, { test: true, free: n, total: n, at: Date.now(), stale: false, feed: null });
+      }
+    }
+    return m;
+  }, [worldLots, liveFeeds, testMode]);
 
   // Live badges on World's map, kept on their lots as the map moves.
   useEffect(() => {
@@ -209,9 +234,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       if (!l?.pos) continue;
       const b = doc.createElement("button");
       b.type = "button";
-      b.title = `Live camera: ${l.name || "lot"}`;
-      b.textContent = `● ${v.free} free / ${v.total}`;
-      b.style.cssText = `position:absolute;transform:translate(-50%,-150%);pointer-events:auto;cursor:pointer;border:0;border-radius:999px;padding:5px 9px;font:600 12px/1 Inter,system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4);${v.stale ? "background:#78350f;color:#fde68a" : "background:#16a34a;color:#fff"}`;
+      b.title = v.test ? `TEST: ${l.name || "lot"} (pretend, all free)` : `Live camera: ${l.name || "lot"}`;
+      b.textContent = `${v.test ? "TEST " : "● "}${v.free} free / ${v.total}`;
+      b.style.cssText = `position:absolute;transform:translate(-50%,-150%);pointer-events:auto;cursor:pointer;border:0;border-radius:999px;padding:5px 9px;font:600 12px/1 Inter,system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4);${v.test ? "background:#a21caf;color:#fff" : v.stale ? "background:#78350f;color:#fde68a" : "background:#16a34a;color:#fff"}`;
       b.onclick = () => selectLot(api, l);
       layer.append(b);
       marks.push([b, l.pos]);
@@ -279,7 +304,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (typeof navigator === "undefined" || !navigator.geolocation) { done(null); return; }
     const stop = setTimeout(() => done(null), limit);
     const end = (v) => { clearTimeout(stop); done(v); };
-    navigator.geolocation.getCurrentPosition((q) => end([q.coords.longitude, q.coords.latitude]), () => end(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+    navigator.geolocation.getCurrentPosition((q) => { fixRef.current = [q.coords.longitude, q.coords.latitude]; end(fixRef.current); }, () => end(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
   });
   const checkRef = useRef(0); // which "Park here" check is running (Cancel ends it)
   // "Park here": already in range, straight into the lot. Not yet: directions in
@@ -311,9 +336,12 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const l = worldLots.find((x) => x.id === a.lotId);
     const lv = l ? liveMap.get(l.id) : null;
     if (l) selectLot(apiRef.current, l);
-    const text = lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${a.name} (live camera).` : `Tap to open: you're at ${a.name}. No live camera here, so free spaces aren't known.`;
+    const text = lv?.test ? `Tap to open: TEST: all ${lv.total} spaces in ${a.name} shown free (no camera).`
+      : lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${a.name} (live camera).` : `Tap to open: you're at ${a.name}. No live camera here, so free spaces aren't known.`;
     setArrived({ name: a.name, text: text.replace(/^Tap to open: /, "") });
-    if (lv) setInside(lv.feed); // the guide: the lot's live view
+    // The guide: the lot's live view (test mode: a plan from the map, from where the phone is).
+    const feed = lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
+    if (feed) setInside(feed);
     if (notify) notifyArrived(text);
   }
   const notifyArrived = async (text) => {
@@ -329,7 +357,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [me, setMe] = useState(null); // [lon, lat] from the phone's GPS, only while waiting
   useEffect(() => {
     if (!armed || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
-    const id = navigator.geolocation.watchPosition((p) => setMe([p.coords.longitude, p.coords.latitude]), () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    const id = navigator.geolocation.watchPosition((p) => { fixRef.current = [p.coords.longitude, p.coords.latitude]; setMe(fixRef.current); }, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     return () => navigator.geolocation.clearWatch(id);
   }, [Boolean(armed)]); // eslint-disable-line react-hooks/exhaustive-deps
   const armedAway = armed && me ? distToLot(me, armed) : null;
@@ -687,7 +715,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                   <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${shut ? "bg-neutral-600" : "bg-blue-500"}`}>{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate">{l.name || "Unnamed lot"}
                     {shut && <span className="ml-1.5 rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300">{shut}</span>}
-                    {lv && <span className="ml-1.5 text-[11px] text-green-300">{lv.free} free / {lv.total}</span>}</span>
+                    {lv && <span className={`ml-1.5 text-[11px] ${lv.test ? "text-fuchsia-300" : "text-green-300"}`}>{lv.test ? "TEST " : ""}{lv.free} free / {lv.total}</span>}</span>
                   <span className="shrink-0 text-[11px] text-neutral-400">{d > 0 ? `${Math.round(d)} m · ${walkMin(d)} min` : "around it"}</span>
                 </button>
                 {i === 0 && (
@@ -702,6 +730,12 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
               );
             }) : <p className="mt-1 text-xs text-neutral-400">No parking lots mapped near here.</p>}
             <p className="mt-1 text-[10px] text-neutral-500">Straight-line distance, estimated walk. Free spaces show only where a lot has a live camera.</p>
+          </div>
+        )}
+        {testMode && (
+          <div className="absolute left-1/2 top-1 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-fuchsia-700/95 px-3 py-1 text-[11px] font-semibold text-white shadow-lg" role="note">
+            TEST MODE · all spaces shown free
+            <button type="button" onClick={() => { try { localStorage.removeItem(TEST_KEY); } catch { /* blocked */ } setTestMode(false); }} className="rounded-full bg-white/20 px-2 py-0.5 hover:bg-white/30">Turn off</button>
           </div>
         )}
         {(armed || arrived || checking) && (
@@ -761,13 +795,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
               </p>
               <p className="mt-1 text-xs text-neutral-400">Spaces drawn: {(lot.spaces || []).length} ({kindsText((lot.spaces || []).map((f) => ({ kind: spaceKind(f.properties?.source) })), showInferred)}). Not an official count.</p>
               <p className="mt-1 text-xs">
-                {live ? <span className={live.stale ? "text-amber-200" : "text-green-300"}>Live from this lot&apos;s camera: {live.free} free of {live.total}{live.stale ? " (reading is old)" : ""}</span>
+                {live?.test ? <span className="text-fuchsia-300">TEST: all {live.total} spaces shown free (no camera; pretend data)</span>
+                  : live ? <span className={live.stale ? "text-amber-200" : "text-green-300"}>Live from this lot&apos;s camera: {live.free} free of {live.total}{live.stale ? " (reading is old)" : ""}</span>
                   : <span className="text-neutral-400">Occupancy unknown (no live camera on this lot yet).</span>}
               </p>
               {!staff && mapsApp && (
                 <p className="mt-1 text-[11px] text-neutral-500">&quot;Take me here&quot; opens {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp} · <button type="button" onClick={() => { savePref("smartpark.mapsApp", ""); setMapsApp(""); }} className="text-brand-300 underline">Change</button></p>
               )}
-              {live && <button type="button" onClick={() => setInside(live.feed)} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">See the live lot</button>}
+              {live && <button type="button" onClick={() => setInside(live.test ? testFeedFor(lot, fixRef.current) : live.feed)} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
               {bay && <p className="mt-1 rounded bg-white/5 px-2 py-1 text-xs text-neutral-300">Space {bay.properties?.id} · {bay.properties?.source || "source not given"} · status {bay.properties?.status || "unknown"}{bay.properties?.reviewRequired ? " · needs review" : ""}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {staff && <button type="button" onClick={openReview} disabled={state !== "ready"} className="rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-400 disabled:opacity-40">Scan / review this lot</button>}
