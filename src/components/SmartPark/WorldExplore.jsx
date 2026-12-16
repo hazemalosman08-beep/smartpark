@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
 import { READING_MAX_AGE_MS, readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
-import { testFeedFor } from "@/lib/world/testPlan";
+import { testFeedFor, testRoute } from "@/lib/world/testPlan";
 import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
 import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, mergeDrafts, osmIdOf, saveStore, spaceKind, toGeoJson, visibleRecords } from "@/lib/world/lotDrafts";
@@ -74,9 +74,11 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [readings, setReadings] = useState({}); // their latest readings
   const [near, setNear] = useState(null); // { name, list } after a tap on a building
   const [inside, setInside] = useState(null); // the camera lot open in the live view
-  // Test guide: the phone's GPS is the driver's car, so the route starts where they are.
+  const [guide, setGuide] = useState(null); // test mode: { feed, name } guided on World's own map
+  const guideOn = Boolean(guide);
+  // Test mode: directions to a space drawn on World's own map, from where the phone is.
   const [phonePos, setPhonePos] = useState(null);
-  const insideTest = Boolean(inside?.test);
+  const insideTest = Boolean(inside?.test || guide);
   useEffect(() => {
     if (!insideTest || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
     const id = navigator.geolocation.watchPosition((q) => setPhonePos([q.coords.longitude, q.coords.latitude]), () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
@@ -133,7 +135,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
 
   // ---- Drivers / Staff and the app's other screens, in World's own header ----
   const [testMode, setTestMode] = useState(readTestMode);
-  const setTest = (on) => { try { if (on) localStorage.setItem(TEST_KEY, "1"); else localStorage.removeItem(TEST_KEY); } catch { /* blocked */ } setTestMode(on); };
+  const setTest = (on) => { try { if (on) localStorage.setItem(TEST_KEY, "1"); else localStorage.removeItem(TEST_KEY); } catch { /* blocked */ } setTestMode(on); if (!on) setGuide(null); };
   const navRef = useRef({});
   navRef.current = { onRole, onTab, navigate, setTest };
   useEffect(() => {
@@ -235,7 +237,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const api = apiRef.current;
     const doc = frameRef.current?.contentDocument;
     const mapEl = doc?.getElementById("map");
-    if (state !== "ready" || !api || !mapEl || !liveMap.size) return undefined;
+    if (state !== "ready" || !api || !mapEl || !liveMap.size || guideOn) return undefined; // hidden while guiding: they'd cover the route
     const layer = doc.createElement("div");
     layer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden";
     const marks = [];
@@ -256,7 +258,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     place();
     api.map.on("move", place);
     return () => { api.map.off("move", place); layer.remove(); };
-  }, [state, liveMap, worldLots]);
+  }, [state, liveMap, worldLots, guideOn]);
 
   // ---- Tap a building: its closest parking ----
   const [campusBuildings, setCampusBuildings] = useState([]);
@@ -343,13 +345,13 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   function arrive(a, notify = true) {
     const l = worldLots.find((x) => x.id === a.lotId);
     const lv = l ? liveMap.get(l.id) : null;
-    if (l) selectLot(apiRef.current, l);
+    if (l && !lv?.test) selectLot(apiRef.current, l);
     const text = lv?.test ? `Tap to open: TEST: all ${lv.total} spaces in ${a.name} shown free (no camera).`
       : lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${a.name} (live camera).` : `Tap to open: you're at ${a.name}. No live camera here, so free spaces aren't known.`;
     setArrived({ name: a.name, text: text.replace(/^Tap to open: /, "") });
     // The guide: the lot's live view (test mode: a plan from the map, from where the phone is).
-    const feed = lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
-    if (feed) setInside(feed);
+    if (lv?.test) { const f = testFeedFor(l, fixRef.current); if (f) { setArrived(null); setGuide({ feed: f, name: a.name }); } }
+    else if (lv?.feed) setInside(lv.feed);
     if (notify) notifyArrived(text);
   }
   const notifyArrived = async (text) => {
@@ -611,6 +613,74 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     };
   }, [state, campusBuildings]);
 
+  // ---- Test guide on World's own map: the route line, the space and the phone ----
+  const guideRoute = useMemo(() => (guide ? testRoute(guide.feed.calibration, guide.feed.targetId, phonePos || fixRef.current) : null), [guide, phonePos]);
+  const GUIDE_LAYERS = ["sp-guide-space", "sp-guide-space-line", "sp-guide-route-casing", "sp-guide-route", "sp-guide-label", "sp-guide-me"];
+  const GUIDE_SOURCES = ["sp-guide-route", "sp-guide-space", "sp-guide-me"];
+  useEffect(() => {
+    const api = apiRef.current, win = frameRef.current?.contentWindow;
+    if (state !== "ready" || !api || !win || !guideRoute) return undefined;
+    const map = api.map;
+    const own = (o) => win.JSON.parse(JSON.stringify(o)); // World's MapLibre takes only its own window's objects
+    const fc = (features) => ({ type: "FeatureCollection", features });
+    const data = {
+      "sp-guide-route": fc([{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: guideRoute.line } }]),
+      "sp-guide-space": fc([{ type: "Feature", properties: { label: guideRoute.label }, geometry: { type: "Polygon", coordinates: [guideRoute.space] } }]),
+      "sp-guide-me": fc(guideRoute.fromPhone ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: guideRoute.start } }] : []),
+    };
+    const round = { "line-cap": "round", "line-join": "round" };
+    const add = () => {
+      try {
+        for (const [id, d] of Object.entries(data)) { const src = map.getSource(id); if (src) src.setData(own(d)); else map.addSource(id, own({ type: "geojson", data: d })); }
+        const layer = (o) => { if (!map.getLayer(o.id)) map.addLayer(own(o)); };
+        layer({ id: "sp-guide-space", type: "fill", source: "sp-guide-space", paint: { "fill-color": "#22c55e", "fill-opacity": 0.8 } });
+        layer({ id: "sp-guide-space-line", type: "line", source: "sp-guide-space", paint: { "line-color": "#ffffff", "line-width": 2.5 } });
+        layer({ id: "sp-guide-route-casing", type: "line", source: "sp-guide-route", layout: round, paint: { "line-color": "#1e3a8a", "line-width": 12 } });
+        layer({ id: "sp-guide-route", type: "line", source: "sp-guide-route", layout: round, paint: { "line-color": "#3b82f6", "line-width": 7 } });
+        layer({ id: "sp-guide-label", type: "symbol", source: "sp-guide-space", layout: { "text-field": ["get", "label"], "text-font": ["Noto Sans Regular"], "text-size": 15, "text-allow-overlap": true }, paint: { "text-color": "#ffffff", "text-halo-color": "#14532d", "text-halo-width": 2.5 } });
+        layer({ id: "sp-guide-me", type: "circle", source: "sp-guide-me", paint: { "circle-radius": 9, "circle-color": "#2563eb", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } });
+      } catch { /* style still loading: added on its next styledata */ }
+    };
+    add();
+    map.on("styledata", add); // World swaps styles (3D map / satellite): add them again
+    return () => map.off("styledata", add);
+  }, [state, guideRoute]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Taken off the map when the guide ends.
+  useEffect(() => {
+    const api = apiRef.current;
+    if (state !== "ready" || !api || !guide) return undefined;
+    return () => { try { for (const id of GUIDE_LAYERS) if (api.map.getLayer(id)) api.map.removeLayer(id); for (const id of GUIDE_SOURCES) if (api.map.getSource(id)) api.map.removeSource(id); } catch { /* map gone */ } };
+  }, [state, guide]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The camera: the whole route first, then it follows the phone, pointing the way to drive.
+  const guideFit = useRef(null);
+  useEffect(() => {
+    const api = apiRef.current, win = frameRef.current?.contentWindow;
+    if (state !== "ready" || !api || !win || !guideRoute) return;
+    const own = (o) => win.JSON.parse(JSON.stringify(o));
+    const line = guideRoute.line;
+    const mPerLon = 111320 * Math.cos((line[0][1] * Math.PI) / 180);
+    let ahead = line[line.length - 1], gone = 0;
+    for (let i = 1; i < line.length; i += 1) { gone += Math.hypot((line[i][0] - line[i - 1][0]) * mPerLon, (line[i][1] - line[i - 1][1]) * 110540); if (gone >= 12) { ahead = line[i]; break; } }
+    const bearing = (Math.atan2((ahead[0] - line[0][0]) * mPerLon, (ahead[1] - line[0][1]) * 110540) * 180) / Math.PI;
+    if (guideFit.current !== guide) {
+      guideFit.current = guide;
+      const pts = [...line, ...guideRoute.space];
+      const lons = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
+      try { api.map.fitBounds(own([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]]), own({ padding: { top: 170, bottom: 150, left: 50, right: 50 }, bearing, maxZoom: 19.5, duration: 900 })); } catch { /* map busy */ }
+      return;
+    }
+    if (guideRoute.fromPhone) { try { api.map.easeTo(own({ center: guideRoute.start, bearing, zoom: Math.max(api.map.getZoom(), 18.6), duration: 900 })); } catch { /* map busy */ } }
+  }, [state, guideRoute]); // eslint-disable-line react-hooks/exhaustive-deps
+  // World's own lot panel steps aside while guiding.
+  useEffect(() => {
+    const doc = frameRef.current?.contentDocument;
+    if (state !== "ready" || !guide || !doc?.head) return undefined;
+    const st = doc.createElement("style");
+    st.textContent = "#panel { display: none !important }";
+    doc.head.append(st);
+    return () => st.remove();
+  }, [state, Boolean(guide)]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // On a phone, World's lot panel sits above the Park here banner instead of under it.
   const bannerRef = useRef(null);
   const bannerOn = Boolean(armed || arrived || checking);
@@ -746,7 +816,28 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
             <button type="button" onClick={() => setTest(false)} className="rounded-full bg-white/20 px-2 py-0.5 hover:bg-white/30">Turn off</button>
           </div>
         )}
-        {(armed || arrived || checking) && (
+        {guide && guideRoute && (
+          <>
+            <div className="absolute inset-x-3 top-9 z-20 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-green-800 px-4 py-3 text-white shadow-2xl ring-1 ring-white/10" role="status" aria-label="Next turn">
+              <span className="text-3xl leading-none" aria-hidden="true">{guideRoute.arrived ? "🅿️" : { left: "↰", right: "↱", "slight-left": "↖", "slight-right": "↗", uturn: "↶", park: "🅿️" }[guideRoute.next?.kind] || "↑"}</span>
+              <p className="min-w-0 flex-1">
+                {guideRoute.arrived ? <span className="block text-lg font-bold">You&apos;re at {guideRoute.label}</span> : (
+                  <>{guideRoute.next?.kind !== "park" && <span className="block text-2xl font-bold leading-tight">{guideRoute.next?.in ?? Math.round(guideRoute.meters)} m</span>}
+                    <span className="block text-sm text-green-50">{guideRoute.next?.text || `Drive to ${guideRoute.label}`}</span></>
+                )}
+              </p>
+            </div>
+            <div className="absolute inset-x-3 bottom-10 z-20 mx-auto flex max-w-md items-center gap-3 rounded-xl bg-[#101826]/95 px-3 py-2 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10">
+              <span className="rounded-md bg-green-500 px-2 py-1 text-base font-bold text-[#052e16]">{guideRoute.label}</span>
+              <p className="min-w-0 flex-1">
+                <span className="block font-semibold text-white">{Math.round(guideRoute.meters)} m · {guide.name}</span>
+                <span className="block truncate text-xs text-fuchsia-300">TEST · pretend free space · {guideRoute.fromPhone ? "from your location" : "from the lot entrance (no GPS in the lot)"}</span>
+              </p>
+              <button type="button" onClick={() => setGuide(null)} className="shrink-0 rounded-md px-2.5 py-1.5 text-xs font-semibold text-neutral-100 ring-1 ring-white/20 hover:bg-white/5">End</button>
+            </div>
+          </>
+        )}
+        {(armed || arrived || checking) && !guide && (
           <div ref={bannerRef} className="absolute inset-x-3 bottom-10 z-10 mx-auto flex max-w-md items-center gap-2 rounded-xl bg-[#101826]/95 px-3 py-2 text-sm text-neutral-200 shadow-2xl ring-1 ring-brand-400/40" role="status">
             {checking && !armed ? (
               <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here · {checking}</span><span className="block text-xs text-neutral-400">Checking where you are…</span></p>
@@ -811,7 +902,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
               {!staff && mapsApp && (
                 <p className="mt-1 text-[11px] text-neutral-500">&quot;Take me here&quot; opens {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp} · <button type="button" onClick={() => { savePref("smartpark.mapsApp", ""); setMapsApp(""); }} className="text-brand-300 underline">Change</button></p>
               )}
-              {live && <button type="button" onClick={() => setInside(live.test ? testFeedFor(lot, fixRef.current) : live.feed)} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
+              {live && <button type="button" onClick={() => { if (!live.test) { setInside(live.feed); return; } const f = testFeedFor(lot, fixRef.current); if (f) setGuide({ feed: f, name: lot.name || "Parking lot" }); }} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
               {bay && <p className="mt-1 rounded bg-white/5 px-2 py-1 text-xs text-neutral-300">Space {bay.properties?.id} · {bay.properties?.source || "source not given"} · status {bay.properties?.status || "unknown"}{bay.properties?.reviewRequired ? " · needs review" : ""}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {staff && <button type="button" onClick={openReview} disabled={state !== "ready"} className="rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-400 disabled:opacity-40">Scan / review this lot</button>}
