@@ -80,3 +80,17 @@ test("a building mapped inside a lot's outline lists that lot first (around it)"
   assert.deepEqual(r.map((x) => x.lot.id), ["around", "next"]);
   assert.equal(r[0].d, 0);
 });
+
+test("search history: newest first, a repeat moves to the top, capped", async () => {
+  const { addSearch } = await import("../../src/lib/world/worldHost.js");
+  let h = [];
+  h = addSearch(h, { label: "Powerhouse Gym", center: [-83.4785, 42.4905], zoom: 16, at: 1 });
+  h = addSearch(h, { label: "Detroit", sub: "MI, United States", center: [-83.046, 42.331], at: 2 });
+  h = addSearch(h, { label: "powerhouse gym", center: [-83.4786, 42.4905], at: 3 });
+  assert.deepEqual(h.map((x) => x.label), ["powerhouse gym", "Detroit"]);
+  assert.equal(addSearch(h, { label: "", center: [0, 0] }), h);
+  assert.equal(addSearch(h, { label: "Nowhere", center: [NaN, 1] }), h);
+  for (let i = 0; i < 20; i += 1) h = addSearch(h, { label: `Place ${i}`, center: [i, i] });
+  assert.equal(h.length, 12);
+  assert.equal(h[0].label, "Place 19");
+});

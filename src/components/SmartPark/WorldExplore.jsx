@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
 import { READING_MAX_AGE_MS, readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
-import { buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
+import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
 import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, mergeDrafts, osmIdOf, saveStore, spaceKind, toGeoJson, visibleRecords } from "@/lib/world/lotDrafts";
 
@@ -40,6 +40,10 @@ function selectLot(api, lot) {
 const pref = (key, fallback = "") => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const savePref = (key, value) => { try { localStorage.setItem(key, value); } catch { /* blocked */ } };
 // World's own "Park here" record ({ source: "world", lotId, name, pos, ring, at }); older records were for the old map.
+// Search history: on this device only (never sent anywhere).
+const HISTORY_KEY = "smartpark.searchHistory";
+const readHistory = () => { try { const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); return Array.isArray(h) ? h : []; } catch { return []; } };
+const saveHistory = (h) => { try { if (h.length) localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); else localStorage.removeItem(HISTORY_KEY); } catch { /* blocked */ } };
 const readArmed = () => { try { const a = JSON.parse(localStorage.getItem(ARMED_KEY) || "null"); return a?.source === "world" ? a : null; } catch { return null; } };
 const appleDevice = () => typeof navigator !== "undefined" && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && typeof document !== "undefined" && "ontouchend" in document;
 
@@ -338,7 +342,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const style = doc.createElement("style");
     // Drivers: no scanning or layout tools (staff only): the scan button, outline editing,
     // the scan dialog and the lot panel's tool buttons (all but Park here).
-    style.textContent = `#drive{display:none!important}${staff ? "" : "#autoScan,#outline,#edit,#review,#detail button.alt:not([data-sp]){display:none!important}"}`;
+    style.textContent = `#drive{display:none!important}@media (max-width:760px){#results{left:0!important}}${staff ? "" : "#autoScan,#outline,#edit,#review,#detail button.alt:not([data-sp]){display:none!important}"}`;
     doc.head.append(style);
     const swap = () => {
       for (const b of doc.querySelectorAll("button.go")) {
@@ -440,6 +444,81 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const mo2 = new MutationObserver(sync);
     mo2.observe(doc.getElementById("map") || doc.body, { childList: true, subtree: true });
     return () => { obs.disconnect(); mo2.disconnect(); x.remove(); };
+  }, [state]);
+
+  // ---- Search history: recent searches under the empty search box (this device only) ----
+  useEffect(() => {
+    const api = apiRef.current;
+    const doc = frameRef.current?.contentDocument;
+    const query = doc?.getElementById("query"), results = doc?.getElementById("results");
+    if (state !== "ready" || !api || !query || !results) return undefined;
+    // The line under the result the driver tapped (e.g. "Detroit, Michigan, US"), kept with the place.
+    let sub = "";
+    const onPick = (e) => {
+      const b = e.target.closest?.("button");
+      if (b && results.contains(b) && !b.dataset.spHistory) sub = b.querySelector("small")?.textContent || "";
+    };
+    results.addEventListener("click", onPick, true);
+    // A searched place opens: World puts its pin (.destination) on the map, then flies there.
+    let pinned = null;
+    const record = () => {
+      const pin = doc.querySelector(".destination");
+      if (pin === pinned) return;
+      pinned = pin;
+      if (!pin?.title) return;
+      const label = pin.title, line = sub;
+      sub = "";
+      api.map.once("moveend", () => {
+        const c = api.map.getCenter();
+        saveHistory(addSearch(readHistory(), { label, sub: line, center: [c.lng, c.lat], zoom: api.map.getZoom() }));
+      });
+    };
+    const mo = new MutationObserver(record);
+    mo.observe(doc.getElementById("map") || doc.body, { childList: true, subtree: true });
+
+    const item = (strong, small, onPress, extra = "") => {
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.dataset.spHistory = "1";
+      if (extra) b.style.cssText = extra;
+      const span = doc.createElement("span");
+      const st = doc.createElement("strong"); st.textContent = strong; span.append(st);
+      if (small) { const sm = doc.createElement("small"); sm.textContent = small; span.append(sm); }
+      b.append(span);
+      // pointerdown, so the search box keeps focus and the list isn't closed first
+      b.addEventListener("pointerdown", (e) => { e.preventDefault(); onPress(); });
+      b.addEventListener("click", (e) => { if (e.detail === 0) onPress(); }); // keyboard
+      return b;
+    };
+    const show = () => {
+      const h = readHistory();
+      if (query.value.trim() || !h.length) return;
+      const head = doc.createElement("p");
+      head.dataset.spHistory = "1";
+      head.textContent = "Recent searches · saved on this device";
+      head.style.cssText = "margin:0;padding:6px 12px 2px;font-size:11px;color:#9fb0b5";
+      const rows = h.map((x) => item(`🕘 ${x.label}`, x.sub, () => {
+        sub = x.sub || "";
+        results.hidden = true;
+        query.blur();
+        api.go(x.center, x.label, x.zoom);
+      }));
+      const clear = item("Clear search history", "", () => { saveHistory([]); results.hidden = true; }, "color:#fca5a5");
+      results.replaceChildren(head, ...rows, clear);
+      results.hidden = false;
+    };
+    const onInput = () => { if (!query.value.trim()) show(); };
+    const onBlur = () => setTimeout(() => { if (doc.activeElement !== query && results.firstElementChild?.dataset.spHistory) results.hidden = true; }, 150);
+    query.addEventListener("focus", show);
+    query.addEventListener("input", onInput);
+    query.addEventListener("blur", onBlur);
+    return () => {
+      mo.disconnect();
+      results.removeEventListener("click", onPick, true);
+      query.removeEventListener("focus", show);
+      query.removeEventListener("input", onInput);
+      query.removeEventListener("blur", onBlur);
+    };
   }, [state]);
 
   // ---- Place and building names on the map (OpenStreetMap, through World's

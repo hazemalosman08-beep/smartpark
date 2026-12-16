@@ -22,6 +22,7 @@ const SECTIONS = [
     "To stop people faking check-ins, the server counts check-ins per phone and per network address for one hour. The address is kept only in scrambled form and the count is removed after the next hour.",
   ]],
   ["Lot staff", [
+    "Staff sign in with an email and password. The email, name and a one-way hash of the password (never the password itself) are kept on SmartPark's server (Netlify) so staff can sign in; the owner can remove an account at any time.",
     "Lot plans (the spaces, entrances and where the lot is on the map) are shared with every driver.",
     "Aerial pictures and camera pictures stay on the device that added them. Only the spaces found in them, and whether each is free or taken, are used.",
     "When a phone is used as a lot camera, its video goes straight to the staff computer (peer to peer). A public connection service (PeerJS) and address helpers (Google and Cloudflare STUN) see the two devices' network addresses to connect them, never the video.",
@@ -33,6 +34,10 @@ const SECTIONS = [
   ["Spaces held while you drive there", [
     "When SmartPark sends you to a space, it tells other SmartPark drivers that space is taken for a few minutes so they are sent elsewhere. This is not a reservation: drivers without SmartPark can still park there.",
     "The hold carries the lot, the space and your phone's random code in scrambled form, and ends by itself after at most 15 minutes or when you leave the guide.",
+  ]],
+  ["Searching the map", [
+    "Your recent searches are saved on this device only, so you can tap one to go back. Clear them any time from the search box (\"Clear search history\").",
+    "Place suggestions come from a list built into the app. When you search worldwide, the text you typed is sent to Photon (komoot's OpenStreetMap search service) to find it.",
   ]],
   ["Directions", [
     "Directions open in the maps app you choose (for example Apple Maps, Google Maps or Waze). That app receives the destination; its own privacy policy applies.",

@@ -130,3 +130,17 @@ export function growRing(ring, m = 0.4) {
     return d ? [c[0] + (q[0] - c[0]) * (1 + m / d), c[1] + (q[1] - c[1]) * (1 + m / d)] : q;
   });
 }
+
+/**
+ * Search history (kept on this device): newest first, at most `max`. A search
+ * for the same place again (same name, within 200 m) moves it to the top.
+ * item: { label, sub?, center: [lon, lat], zoom?, at }
+ */
+export function addSearch(list = [], item, max = 12) {
+  const label = String(item?.label || "").trim().slice(0, 120);
+  const c = item?.center;
+  if (!label || !Array.isArray(c) || !c.every(Number.isFinite)) return list;
+  const same = (x) => x.label.toLowerCase() === label.toLowerCase() && distM(x.center, c) < 200;
+  const clean = { label, sub: String(item.sub || "").slice(0, 120), center: [+c[0].toFixed(6), +c[1].toFixed(6)], zoom: Number.isFinite(item.zoom) ? item.zoom : 16, at: item.at || Date.now() };
+  return [clean, ...list.filter((x) => x && !same(x))].slice(0, max);
+}
