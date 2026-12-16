@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { handle, cleanLot } from "../../netlify/functions/lots.mjs";
+import { newUser, startSession, userKey } from "../../netlify/shared/staffAuth.mjs";
 
 // An in-memory stand-in for Netlify Blobs.
 function memStore() {
@@ -15,7 +16,12 @@ function memStore() {
 }
 const U = "https://x.test/.netlify/functions/lots";
 const lot = (over = {}) => ({ id: "feed-abc123", place: "Mosque@42.1,-83.0", lotId: "way/1", lotName: "Front lot", calibration: { stalls: [{ id: "s1", poly: [] }] }, reading: { secret: 1 }, ...over });
-const put = (store, body) => handle(new Request(U, { method: "PUT", body: JSON.stringify(body) }), store);
+// A signed-in staff member: only staff can add a new lot.
+const STAFF = memStore();
+const staffUser = await newUser("staff@example.com", "a long password", "staff");
+await STAFF.setJSON(await userKey(staffUser.email), staffUser);
+const SESSION = await startSession(STAFF, staffUser);
+const put = (store, body, auth = SESSION) => handle(new Request(U, { method: "PUT", headers: auth ? { authorization: `Bearer ${auth}` } : {}, body: JSON.stringify(body) }), store, STAFF);
 const get = (store, place) => handle(new Request(`${U}?place=${encodeURIComponent(place)}`), store);
 const TOK = "a".repeat(48), OTHER = "b".repeat(48);
 
@@ -105,4 +111,13 @@ test("camera lots: only the saving device posts readings; every phone reads the 
   // a hand-built lot stays hand-built
   await put(s, { lot: lot({ id: "feed-hand01" }), token: TOK });
   assert.equal((await (await get(s, "Mosque@42.1,-83.0")).json()).lots.find((l) => l.id === "feed-hand01").handBuilt, true);
+});
+
+test("only signed-in staff can add a new lot; the device that saved it can still update it", async () => {
+  const s = memStore();
+  assert.equal((await put(s, { lot: lot(), token: TOK }, null)).status, 401);
+  assert.equal((await put(s, { lot: lot(), token: TOK }, "x".repeat(43))).status, 401);
+  assert.equal((await put(s, { lot: lot(), token: TOK })).status, 200);
+  assert.equal((await put(s, { lot: lot({ lotName: "Renamed" }), token: TOK }, null)).status, 200);
+  assert.equal((await put(s, { lot: lot({ id: "feed-other1" }), token: OTHER }, null)).status, 401);
 });

@@ -3,6 +3,7 @@
 // The device that saves a lot keeps its secret edit token; only it can change
 // or remove that lot. Without the server (local preview, offline) the lot
 // stays on this device only, as before.
+import { staffHeaders } from "./staffAuth.js";
 const API = "/.netlify/functions/lots";
 const TOKENS = "smartpark-lot-tokens-v1";
 
@@ -66,7 +67,8 @@ export async function fetchSharedLots(place, lotIds = [], fetchImpl = fetch) {
 }
 
 export async function publishLot(feed, fetchImpl = fetch) {
-  const r = await fetchImpl(API, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ lot: shareable(feed), token: tokenFor(feed.id) }) });
+  // A new lot needs a signed-in staff member; the device that saved it can update it.
+  const r = await fetchImpl(API, { method: "PUT", headers: { "content-type": "application/json", ...staffHeaders() }, body: JSON.stringify({ lot: shareable(feed), token: tokenFor(feed.id) }) });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || `save failed (${r.status})`);
   return body.lot;

@@ -37,3 +37,5 @@
 # Server functions (shared lots, saved with Netlify Blobs).
 [functions]
   directory = "netlify/functions"
+  # esbuild bundles netlify/shared (staff sign-in) into each function.
+  node_bundler = "esbuild"

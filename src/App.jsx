@@ -11,6 +11,8 @@ import Privacy from './pages/Privacy';
 import HybridSim from './pages/HybridSim';
 import EntranceSign from './pages/EntranceSign';
 import DriveCompare from './pages/DriveCompare';
+import StaffAccounts from './pages/StaffAccounts';
+import StaffOnly from './components/SmartPark/StaffOnly';
 
 function App() {
   return (
@@ -24,9 +26,10 @@ function App() {
           <Route path="/phone-camera" element={<PhoneCamera />} />
           <Route path="/account" element={<Account />} />
           <Route path="/privacy" element={<Privacy />} />
-          <Route path="/hybrid-sim" element={<HybridSim />} />
-          <Route path="/sign" element={<EntranceSign />} />
-          <Route path="/drive" element={<DriveCompare />} />
+          <Route path="/hybrid-sim" element={<StaffOnly><HybridSim /></StaffOnly>} />
+          <Route path="/sign" element={<StaffOnly><EntranceSign /></StaffOnly>} />
+          <Route path="/drive" element={<StaffOnly><DriveCompare /></StaffOnly>} />
+          <Route path="/staff-account" element={<StaffAccounts />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Router>

@@ -17,9 +17,11 @@
 // Only the device that saved the lot may post its readings; only the latest
 // one is kept.
 //
-// Anyone can read. A lot can only be changed or removed with the secret token
-// of the device that first saved it (stored here only as a SHA-256 hash).
+// Anyone can read. Only signed-in staff can add a new lot (see staff.mjs).
+// A lot can only be changed or removed with the secret token of the device
+// that first saved it (stored here only as a SHA-256 hash).
 import { getStore } from "@netlify/blobs";
+import { staffFromRequest } from "../shared/staffAuth.mjs";
 
 const MAX_BYTES = 400_000; // one lot plan (thousands of spaces fit)
 const MAX_LOTS_PER_PLACE = 300;
@@ -70,7 +72,7 @@ export function cleanLot(raw) {
   return [lot, null];
 }
 
-export async function handle(req, store) {
+export async function handle(req, store, staffStore = null) {
   const url = new URL(req.url);
   try {
     if (req.method === "GET" && url.searchParams.has("readings")) {
@@ -127,6 +129,7 @@ export async function handle(req, store) {
       const old = await store.get(oldKey, { type: "json" });
       const ownerHash = owner?.tokenHash || old?.tokenHash;
       if (ownerHash && ownerHash !== hash) return json({ error: "this lot was saved by another device" }, 403);
+      if (!ownerHash && !(staffStore && await staffFromRequest(req, staffStore))) return json({ error: "Sign in as staff to add a lot." }, 401);
       if (!old || oldKey !== key) {
         const { blobs } = await store.list({ prefix: `${dir}/` });
         if (blobs.length >= MAX_LOTS_PER_PLACE) return json({ error: "too many lots at this place" }, 429);
@@ -161,4 +164,4 @@ export async function handle(req, store) {
   }
 }
 
-export default async (req) => handle(req, getStore({ name: "shared-lots", consistency: "strong" }));
+export default async (req) => handle(req, getStore({ name: "shared-lots", consistency: "strong" }), getStore({ name: "staff", consistency: "strong" }));

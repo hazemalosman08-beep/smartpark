@@ -35,7 +35,6 @@ import { addRecent, isSaved, readPlaces, removeRecent, toggleSaved } from "@/lib
 import { COUNTRIES, countryArea, countryByCode } from "@/lib/countries";
 import TypePick from "@/components/SmartPark/TypePick";
 import { getAccount, onAccountChange, saveAccount } from "@/lib/account";
-import { makeTestFeed, stepTestFeed } from "@/lib/testFeed"; // TEST FEED
 import { MAPS_APPS, clearParked, directionsUrl, getParked, parkHere, parkedAgo, updateParked, usualLot } from "@/lib/parkedCar";
 import { parkingCandidates, polyCentre, spaceAt } from "@/lib/parkConfirm";
 import { checkIn, checkOut, fetchCheckins, withCheckins } from "@/lib/checkins";
@@ -574,14 +573,6 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const mapLotIds = useMemo(() => (osm?.parking || []).map((p) => String(p.id)), [osm]);
   const lotSet = useMemo(() => new Set(mapLotIds), [mapLotIds]);
   const ofPlace = useCallback((f) => f.place === key || lotSet.has(String(f.lotId)) || (f.lotIds || []).some((id) => lotSet.has(String(id))), [key, lotSet]);
-  // TEST FEED: a pretend camera on a random Wayne State lot (testing only).
-  const [testFeed, setTestFeed] = useState(null);
-  useEffect(() => { setTestFeed(makeTestFeed(osm)); }, [osm?.name, osm?.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!testFeed) return undefined;
-    const id = setInterval(() => setTestFeed((f) => (f ? stepTestFeed(f) : f)), 5000);
-    return () => clearInterval(id);
-  }, [Boolean(testFeed)]); // eslint-disable-line react-hooks/exhaustive-deps
   // Lots built by hand on any device (saved on the server): loaded for this
   // place, again every 2 minutes. This device's own copy wins.
   const [shared, setShared] = useState([]);
@@ -629,10 +620,9 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       return { ...f, demo: true, statuses, reading: readingFrom(f.calibration, statuses) };
     }
     return { ...f, demo: true, statuses: d.statuses, reading: d.reading };
-  }), ...(testFeed && testFeed.place === key ? [testFeed] : [])], [allFeeds, key, ofPlace, testFeed, demos, locked?.feedId, locked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  })], [allFeeds, key, ofPlace, demos, locked?.feedId, locked?.spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const feedOcc = useMemo(() => {
     const m = feedOccupancy(placeFeeds.filter((f) => !noLiveData(f)).map((f) => (f.place === key ? f : { ...f, place: key })), key, clock); // already this place's (by name or by its map lots)
-    for (const [k, v] of m) if (v.feedId === "test-feed") m.set(k, { ...v, test: true }); // TEST FEED
     for (const f of placeFeeds) if (f.demo && m.has(f.lotId)) m.set(f.lotId, { ...m.get(f.lotId), demo: true });
     return m;
   }, [placeFeeds, key, clock]);
@@ -2106,7 +2096,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
             {touch ? "One finger: move · Two fingers: pinch to zoom, twist to turn, slide up or down to tilt" : "Drag: move · Scroll: zoom · Hold click + scroll, or right-drag: tilt and turn"}
           </p>
         )}
-        {occ && !(testFeed && !simOcc && feedOcc.size === 1) /* TEST FEED: no legend box for the pretend camera alone */ && (
+        {occ && (
           <div style={{ top: overlayTop }} className={`pointer-events-none absolute ${barsFolded ? "left-[68px] max-w-[calc(100%-200px)]" : "left-3 max-w-[70%]"} rounded-xl bg-black/65 px-3 py-2 text-xs text-white ring-1 backdrop-blur ${simOcc ? "ring-amber-400/40" : "ring-brand-400/40"}`}>
             <p className={`flex items-center gap-2 font-semibold ${simOcc ? "text-amber-200" : "text-brand-200"}`}>
               <span className="relative flex h-2 w-2"><span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /><span className={`relative inline-flex h-2 w-2 rounded-full ${simOcc ? "bg-amber-400" : "bg-green-400"}`} /></span>

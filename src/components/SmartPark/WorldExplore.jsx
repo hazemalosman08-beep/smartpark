@@ -132,7 +132,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const sel = doc.createElement("select");
     sel.setAttribute("aria-label", "More");
     sel.style.cssText = "max-width:110px;border:0;border-radius:10px;padding:7px 8px;font:inherit;color:#e5e5e5;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);cursor:pointer";
-    const items = [["", "More"], ...tabs.map((t) => [`tab:${t.key}`, t.label]), ["go:/find", "Find my car"], ["go:/account", "Account"]];
+    const items = [["", "More"], ...tabs.map((t) => [`tab:${t.key}`, t.label]), ["go:/find", "Find my car"], staff ? ["go:/staff-account", "Staff account"] : ["go:/account", "Account"]];
     for (const [v, label] of items) { const o = doc.createElement("option"); o.value = v; o.textContent = label; o.style.color = "#111"; sel.append(o); }
     sel.onchange = () => {
       const v = sel.value; sel.value = "";

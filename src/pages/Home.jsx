@@ -1,7 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Image as ImageIcon, Map as MapIcon, Navigation, Radio } from "lucide-react";
-import TopBar, { ROLES } from "@/components/SmartPark/TopBar";
+import TopBar, { ROLES, roleOf } from "@/components/SmartPark/TopBar";
+import StaffLogin from "@/components/SmartPark/StaffLogin";
+import { getStaff, onStaffChange, refreshStaff } from "@/lib/staffAuth";
 import LiveCamera from "@/components/SmartPark/LiveCamera";
 import LotView from "@/components/SmartPark/LotView";
 import DriverView from "@/components/SmartPark/DriverView";
@@ -74,6 +76,9 @@ const here = (osm, f) => f.place === placeKey(osm) || osm.parking.some((p) => p.
 
 export default function Home({ initialTab = "world" }) {
   const [tab, setTab] = useState(initialTab);
+  // Staff screens are for signed-in staff only (checked again by the server).
+  const [staffUser, setStaffUser] = useState(() => getStaff());
+  useEffect(() => { refreshStaff(); return onStaffChange(setStaffUser); }, []);
   // Opened with a lot's edit link (from the staff's other device): this device may edit that lot too.
   const [editGranted, setEditGranted] = useState(() => {
     const id = acceptEditLink();
@@ -527,6 +532,7 @@ export default function Home({ initialTab = "world" }) {
     ? `Camera: ${live.tracks.filter((t) => t.state !== "lost").length} vehicles tracked`
     : calibration.stalls.length ? `${calibration.stalls.length} stalls mapped` : "Lot not mapped yet";
 
+  if (roleOf(tab) === "staff" && !staffUser) return <StaffLogin onBack={() => setTab("world")} />;
   return (
     <div className="flex min-h-screen flex-col bg-[#0b111b] text-white">
       {editGranted && (
