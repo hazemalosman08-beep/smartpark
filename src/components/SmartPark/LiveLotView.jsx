@@ -71,7 +71,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
       </div>
       <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16">
         {lot.stalls.length ? (
-          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : feed.test ? "test" : "live"} targetId={trip?.targetId || null}
+          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={[]} source={feed.demo ? "demo" : feed.test ? "test" : "live"} targetId={trip?.targetId || feed.targetId || null}
             backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded />
         ) : (
           <p className="p-6 text-sm text-neutral-400">This lot&apos;s camera has no spaces mapped yet.</p>

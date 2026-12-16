@@ -59,3 +59,15 @@ test("test mode: a rotated lot elsewhere still gets a routable guide", () => {
     assert.ok(reached / lot.stalls.length > 0.95, `${deg}°: ${reached}/196 reachable`);
   }
 });
+
+test("test mode: the guide is sent to a space well into the lot, not the one at the entrance", () => {
+  for (const l of LOTS.filter((x) => x.spaces.length >= 60)) {
+    const f = testFeedFor(l, null, 1000, () => 0.5);
+    assert.ok(f.targetId, l.name);
+    const lot = deriveLot(f.calibration), graph = buildLaneGraph(lot.lanes);
+    const st = lot.stalls.find((s) => s.id === f.targetId);
+    const m = pathLength(routeToStall(lot, graph, st)) * lot.metersPerUnit;
+    assert.ok(m > 20, `${l.name}: ${m.toFixed(0)} m drive`);
+    assert.ok(directionsFor(routeToStall(lot, graph, st), st, lot.metersPerUnit).length >= 2, l.name);
+  }
+});

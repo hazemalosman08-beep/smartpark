@@ -8,7 +8,7 @@
 // the rows joins the aisles; the entrance is the lane end nearest the driver.
 // It is an approximation for testing, not a surveyed plan.
 import { readingFromSpaces } from "../campusFeeds.js";
-import { rowLetter } from "../vision/lot.js";
+import { buildLaneGraph, deriveLot, pathLength, routeToStall, rowLetter } from "../vision/lot.js";
 
 const M_LAT = 110540;
 const mLon = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -118,9 +118,27 @@ export function planFromWorldLot(lot, from = null) {
 }
 
 /** A pretend camera feed for a World lot: every space free, marked TEST. */
-export function testFeedFor(lot, from = null, now = Date.now()) {
+export function testFeedFor(lot, from = null, now = Date.now(), pick = Math.random) {
   const calibration = planFromWorldLot(lot, from);
   if (!calibration) return null;
   const reading = readingFromSpaces(calibration.stalls.map((st) => [st.id, "f"]), now);
-  return { id: `test-${lot.id}`, test: true, lotId: String(lot.id), lotName: lot.name || "Parking lot", calibration, camera: null, cameraLot: true, reading };
+  return { id: `test-${lot.id}`, test: true, lotId: String(lot.id), lotName: lot.name || "Parking lot", calibration, camera: null, cameraLot: true, reading, targetId: testTarget(calibration, pick) };
+}
+
+/** A space to drive to in test mode: every space is "free", so the nearest
+ * one is at the entrance (0 m). Instead one well into the lot (between 40% and
+ * 80% of the longest drive) so the guide has real turns to show. */
+export function testTarget(calibration, pick = Math.random) {
+  const lot = deriveLot(calibration), graph = buildLaneGraph(lot.lanes);
+  const step = Math.max(1, Math.floor(lot.stalls.length / 250));
+  const runs = [];
+  for (let i = 0; i < lot.stalls.length; i += step) {
+    const st = lot.stalls[i], r = routeToStall(lot, graph, st);
+    if (r.length > 2) runs.push([st.id, pathLength(r)]);
+  }
+  if (!runs.length) return null;
+  const far = Math.max(...runs.map((x) => x[1]));
+  const mid = runs.filter((x) => x[1] >= far * 0.4 && x[1] <= far * 0.8);
+  const from = mid.length ? mid : runs;
+  return from[Math.min(from.length - 1, Math.floor(pick() * from.length))][0];
 }
