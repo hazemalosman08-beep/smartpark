@@ -24,6 +24,7 @@ const BASE = `${import.meta.env.BASE_URL || "/"}smartpark-world-v3/`; // v3 buil
 const SRC = `${BASE}index.html?deferOrtho=1`;
 const loadLiveLotView = () => import("@/components/SmartPark/LiveLotView");
 const LiveLotView = lazy(loadLiveLotView);
+const BuildingSearch = lazy(() => import("./BuildingSearch"));
 const KIND = { mapped: "OpenStreetMap outline", traced: "traced from a photo", manual: "drawn by hand", detected: "detected" };
 const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual: "manual rows", proposed: "proposed layout (hypothetical)", inferred: "inferred (hidden)" };
 
@@ -74,7 +75,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [lotsKey, setLotsKey] = useState(""); // World's lots in view changed
   const [shared, setShared] = useState([]); // camera lots saved on the server
   const [readings, setReadings] = useState({}); // their latest readings
-  const [near, setNear] = useState(null); // { name, list } after a tap on a building
+  const [near, setNear] = useState(null); // building chosen by search or a map tap
+  const [findingBuilding, setFindingBuilding] = useState(false);
   const [inside, setInside] = useState(null); // the camera lot open in the live view
   // Test guide: the phone's GPS is the driver's car, so the route starts where they are.
   const [phonePos, setPhonePos] = useState(null);
@@ -205,8 +207,10 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (state !== "ready" || !api) return undefined;
     const update = () => setLotsKey([...api.campus, ...api.lots].map((l) => l.id).join(","));
     update();
+    // Tile lots can arrive after the flight to a searched building finishes.
     api.map.on("moveend", update);
-    return () => api.map.off("moveend", update);
+    api.map.on("idle", update);
+    return () => { api.map.off("moveend", update); api.map.off("idle", update); };
   }, [state]);
   const worldLots = useMemo(() => {
     const api = apiRef.current;
@@ -267,7 +271,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     }
     return m;
   }, [worldLots, liveFeeds, testMode, staff, now]);
-  const nearby = useMemo(() => near && rankParking(near.list, liveMap, permits).slice(0, 4), [near, liveMap, permits]);
+  const nearLots = useMemo(() => near ? nearestLots(worldLots, near.centre, worldLots.length, { inside: true }).filter(x => x.d <= 1000) : [], [near, worldLots]);
+  const nearby = useMemo(() => rankParking(nearLots, liveMap, permits).slice(0, 4), [nearLots, liveMap, permits]);
   const activeFeed = inside?.test ? inside : liveFeeds.find(f => f.id === inside?.id) || inside;
 
   // Live badges on World's map, kept on their lots as the map moves.
@@ -311,6 +316,27 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [campusBuildings, setCampusBuildings] = useState([]);
   useEffect(() => { fetch(`${BASE}campus.json`).then((r) => r.json()).then((c) => setCampusBuildings(c.buildings || [])).catch(() => {}); }, []);
   const campusHeights = useMemo(() => campusBuildingHeights(campusBuildings), [campusBuildings]);
+  useEffect(() => {
+    const doc = frameRef.current?.contentDocument;
+    const form = doc?.getElementById("search");
+    if (state !== "ready" || !form) return undefined;
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "sp-buildings";
+    button.textContent = "Buildings";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.onclick = () => setFindingBuilding(true);
+    form.append(button);
+    const clear = () => setNear(null);
+    const results = doc.getElementById("results");
+    form.addEventListener("submit", clear);
+    results?.addEventListener("pointerdown", clear, true);
+    return () => {
+      button.remove();
+      form.removeEventListener("submit", clear);
+      results?.removeEventListener("pointerdown", clear, true);
+    };
+  }, [state]);
   const lotsRef = useRef([]);
   lotsRef.current = worldLots;
   useEffect(() => {
@@ -336,8 +362,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: ring && inRing(mid, ring) ? mid : at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
-      const list = nearestLots(lots, b.centre, lots.length, { inside: true }).filter(x => x.d <= 1000);
-      setNear({ name: b.name || "This building", list, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
+      setNear({ name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
     };
     api.map.on("click", onClick);
     return () => api.map.off("click", onClick);
@@ -436,7 +461,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     style.textContent = worldStyle + `#drive{display:none!important}@media (max-width:760px){#results{left:0!important}}${staff ? "" : "#autoScan,#outline,#edit,#review,#detail button.alt:not([data-sp]){display:none!important}"}`;
     doc.head.append(style);
     const search = doc.getElementById("query");
-    if (search) search.placeholder = "Search places or addresses";
+    if (search) search.placeholder = "Search places";
     const swap = () => {
       for (const b of doc.querySelectorAll("button.go")) {
         if (b.dataset.sp || !/Drive here/.test(b.textContent)) continue;
@@ -737,14 +762,24 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     return () => { ro.disconnect(); st.remove(); };
   }, [state, bannerOn]);
 
-  // On a phone, World's own lot panel steps aside while the closest-parking card is open.
+  // The map measures its panel for camera padding. Keep it the same size as
+  // the replacement card on phones so both the building and lot stay in view.
+  const nearCard = useRef(null);
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
     if (state !== "ready" || !near || !doc?.head) return undefined;
     const st = doc.createElement("style");
-    st.textContent = "@media (max-width: 760px) { #panel { display: none !important } }";
+    const card = nearCard.current;
+    const fit = () => {
+      const rect = card.getBoundingClientRect();
+      const bottom = window.innerHeight - rect.bottom;
+      st.textContent = `@media (max-width:760px){ #panel { visibility:hidden!important; pointer-events:none; height:${Math.ceil(rect.height)}px!important; bottom:${bottom}px!important; } }`;
+    };
+    fit();
     doc.head.append(st);
-    return () => st.remove();
+    const observer = new ResizeObserver(fit);
+    observer.observe(card);
+    return () => { observer.disconnect(); st.remove(); };
   }, [state, Boolean(near)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The closest lot to the tapped building, outlined in blue on World's map.
@@ -782,10 +817,16 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     // Building and its closest lot both in view, clear of the card. (World already pads
     // the map for its own panel, which the card takes the place of on a phone; this adds to it.)
     try {
-      const pts = [...(shape?.ring || []), ...(best.ring || (best.pos ? [best.pos] : []))];
+      const pts = [...(shape?.ring || [near.centre]), ...(best.ring || (best.pos ? [best.pos] : []))];
       if (pts.length) {
         const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
-        const phone = (frameRef.current?.clientWidth || 999) < 640;
+        const phone = (frameRef.current?.clientWidth || 999) <= 760;
+        if (phone && nearCard.current) {
+          const view = map.getContainer().getBoundingClientRect();
+          const top = nearCard.current.getBoundingClientRect().top;
+          const bottom = Math.min(view.height - 160, view.bottom - top + 12);
+          map.setPadding({ top: 14, bottom: Math.max(30, Math.round(bottom)), left: 10, right: 58 });
+        }
         map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: phone ? { top: 40, bottom: 30, left: 30, right: 40 } : { top: 60, bottom: 60, left: 60, right: 360 }, maxZoom: 17.5, duration: 700 });
       }
     } catch { /* map busy */ }
@@ -813,11 +854,22 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     <div className="flex flex-1 flex-col" inert={trial ? "" : undefined}>
       <div className="relative w-full" style={{ height: "100dvh" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
+        {findingBuilding && apiRef.current && (
+          <Suspense fallback={<div role="status" className="absolute inset-x-4 top-24 z-30 rounded-xl bg-slate-900 p-4 text-center text-white">Loading building search…</div>}>
+            <BuildingSearch map={apiRef.current.map} buildings={campusBuildings} heights={campusHeights}
+              onClose={() => setFindingBuilding(false)}
+              onSelect={b => {
+                setFindingBuilding(false);
+                apiRef.current.go(b.centre, b.name, 16.5);
+                setNear(b);
+              }} />
+          </Suspense>
+        )}
         {near && (
-          <div className={`absolute z-10 overflow-auto rounded-xl bg-[#101826] p-2.5 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[42dvh] sm:right-3 sm:w-[320px] ${armed || arrived || checking ? "bottom-[calc(var(--sp-banner,80px)+48px)]" : "bottom-2 sm:bottom-8"}`} role="dialog" aria-label="Closest parking">
+          <div ref={nearCard} className={`absolute z-10 max-h-[55dvh] overflow-auto rounded-2xl bg-[#101c22] p-3 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[42dvh] sm:right-3 sm:w-[320px] ${armed || arrived || checking ? "bottom-[calc(var(--sp-banner,80px)+48px)]" : "bottom-[38px]"}`} role="dialog" aria-label="Closest parking">
             <div className="flex items-center gap-2">
-              <p className="min-w-0 flex-1 truncate"><span className="text-[11px] text-neutral-400">Suggested parking for </span><span className="font-semibold text-white">{near.name}</span></p>
-              <button type="button" onClick={() => setNear(null)} aria-label="Close" className="rounded px-1.5 text-neutral-400 hover:bg-white/10">✕</button>
+              <p className="min-w-0 flex-1"><span className="block text-[11px] font-semibold uppercase tracking-wider text-emerald-300">Parking near</span><span className="font-semibold text-white">{near.name}</span></p>
+              <button type="button" onClick={() => setNear(null)} aria-label="Close" className="h-9 w-9 shrink-0 rounded-full bg-white/5 text-neutral-300 hover:bg-white/10">✕</button>
             </div>
             {nearby.length ? nearby.map(({ lot: l, d }, i) => {
               const lv = liveMap.get(l.id);
@@ -825,23 +877,23 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
               return (
                 <React.Fragment key={l.id}>
                 <button type="button" onClick={() => { selectLot(apiRef.current, l); setNear(null); }}
-                  className={`mt-1 flex w-full items-center gap-2 rounded-lg bg-white/[0.04] px-2 py-1.5 text-left hover:bg-white/10 ${i > 2 ? "max-sm:hidden" : ""}`}>
+                  className={`mt-1.5 flex min-h-10 w-full items-center gap-2 rounded-lg bg-white/[0.05] px-2 py-1.5 text-left hover:bg-white/10 ${i > 2 ? "max-sm:hidden" : ""}`}>
                   <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${shut ? "bg-neutral-600" : "bg-blue-500"}`}>{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate">{l.name || "Unnamed lot"}
                     {shut && <span className="ml-1.5 rounded bg-amber-500/15 px-1 py-px text-[10px] font-medium text-amber-300">{shut}</span>}
                     {lv && <span className={lv.stale ? "block text-xs text-amber-200" : lv.test ? "block text-xs text-fuchsia-200" : "block text-xs text-emerald-300"}>{availabilityText(lv)}</span>}</span>
-                  <span className="shrink-0 text-[11px] text-neutral-400">{d > 0 ? `${Math.round(d)} m · ${walkMin(d)} min` : "around it"}</span>
+                  <span className="shrink-0 text-xs text-slate-300">{d > 0 ? `${Math.round(d)} m · ${walkMin(d)} min` : "around it"}</span>
                 </button>
                 {i === 0 && (
-                  <div className="mt-1.5 pl-7">
-                    <button type="button" onClick={() => { startParkHere(l); selectLot(apiRef.current, l); setNear(null); }} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-green-500">Park here</button>
-                    <p className="mt-1 text-xs text-neutral-400">{lv && !lv.stale ? "Check signs on arrival." : "Space availability is unknown."}</p>
+                  <div className="mt-1.5 flex items-center gap-2 pl-1">
+                    <button type="button" onClick={() => { startParkHere(l); selectLot(apiRef.current, l); setNear(null); }} className="min-h-10 shrink-0 rounded-xl bg-emerald-300 px-4 py-1.5 text-sm font-semibold text-emerald-950 hover:bg-emerald-200">Park here</button>
+                    <p className="text-xs text-slate-300">{lv && !lv.stale ? "Check signs on arrival." : "Availability unknown"}</p>
                   </div>
                 )}
                 </React.Fragment>
               );
-            }) : <p className="mt-1 text-xs text-neutral-400">No eligible lots nearby. Check access and availability on the map.</p>}
-            <p className="mt-1 text-[10px] text-neutral-500">Straight-line distance, estimated walk. Free spaces show only where a lot has a live camera.</p>
+            }) : <p className="mt-1 text-xs text-neutral-400">{nearLots.length ? "No eligible lots nearby. Check access and availability on the map." : "No mapped parking found within 1 km yet."}</p>}
+            <p className="mt-2 text-[11px] leading-tight text-slate-400">Straight-line distances · Estimated walking times</p>
           </div>
         )}
         {testMode && (

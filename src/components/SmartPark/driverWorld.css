@@ -4,9 +4,11 @@
 #sp-host-nav [role=tab][aria-selected=true] { color: #082721 !important; background: var(--mint) !important; }
 #sp-host-nav select { width: 85px; }
 #sp-host-nav select option { background: #fff; }
-#search { min-width: 0; flex-shrink: 1; }
+#search { min-width: 0; flex-shrink: 1; padding-right: 4px; gap: 6px; }
 #query { min-width: 0; }
 #search > button { min-height: 42px; min-width: 36px; }
+#search > .sp-buildings { flex-shrink: 0; min-height: 36px; padding: 0 10px; font-size: 13px; font-weight: 600; color: var(--mint); background: #54f0c114; border-radius: 9px; }
+#search > .sp-buildings:hover { background: #54f0c128; }
 #brand { flex-shrink: 0; }
 #detail .sp-actions { display: grid; gap: 8px; grid-template-columns: 1fr 1fr; margin: 13px 0 1px; }
 #detail .sp-actions button { min-height: 45px; padding: 6px; border-radius: 12px; font-weight: 640; font-size: 13px; margin: 0; }
@@ -29,6 +31,9 @@
   header { gap: 10px; padding: 0 12px; }
   #brand { font-size:0; gap:0; }
   #modes button { padding:0 8px; }
+  #search { padding-left: 7px; gap: 2px; }
+  #search > .sp-buildings { padding: 0 6px; }
+  #search > svg { display: none; }
 }
 @media (max-width:760px) {
   body { --head: calc(160px + env(safe-area-inset-top, 0px)); }
