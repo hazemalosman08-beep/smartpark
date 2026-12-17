@@ -8,6 +8,7 @@ import { buildLaneGraph, deriveLot, distancesFrom, normalizeCalibration } from "
 import { warpFrameToPlan } from "@/lib/vision/warp";
 import { feedPictures, feedStatuses } from "@/lib/campusFeeds";
 import { withSurroundings } from "@/lib/feedPlacement";
+import { closestSpace } from "@/lib/world/parkingTarget";
 import { phoneOnPlan } from "@/lib/world/testPlan";
 
 // Inside one lot of the campus: the lot's own 3D guide (the Driver screen)
@@ -71,6 +72,12 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return { href: picture.url, x: 0, y: 0, w: 100 * (calibration.aspect || picture.width / picture.height), h: 100 };
   }, [picture, lot, warped, calibration.aspect]);
   const { scene, features, rect } = useScene(backdrop, lot);
+  const [accessible, setAccessible] = useState(false);
+  const nearest = trip?.nearest || Boolean(trip?.onShuffle);
+  const destination = trip?.destination || feed.destination;
+  const goal = useMemo(() => nearest
+    ? closestSpace(feed, destination, statuses, lot, graph, accessible) : null,
+    [feed, nearest, destination, statuses, lot, graph, accessible]);
 
   if (camera && info.stale) return (
     <div className="absolute inset-0 z-20 grid place-items-center bg-[#0d171d] p-5 text-white">
@@ -86,8 +93,8 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   if (trip && lot.stalls.length) {
     return (
       <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source}
-        backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={trip.targetId || null}
-        nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
+        backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={goal ? goal.targetId : trip.targetId || null}
+        nav={{ goal, nearest, accessible, setAccessible: nearest && goal ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
   }
   return (

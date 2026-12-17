@@ -1,10 +1,11 @@
-import { readingFromSpaces } from "../campusFeeds.js";
+import { closestSpace } from "./parkingTarget.js";
+import { feedStatuses, readingFromSpaces } from "../campusFeeds.js";
 import { sampleCalibration } from "../vision/lot.js";
 import { planFromWorldLot, testTarget } from "./testPlan.js";
 
 // A disposable trip for the guide. Never register this with campus or camera feeds.
-export function directionsDemo(worldLot = null, previous = null, random = Math.random) {
-  const calibration = previous?.calibration || (worldLot ? planFromWorldLot(worldLot) : sampleCalibration());
+export function directionsDemo(worldLot = null, previous = null, random = Math.random, destination = previous?.destination || null) {
+  const calibration = previous?.calibration || (worldLot ? planFromWorldLot(worldLot) : { ...sampleCalibration(), building: { x: 70, y: 1, name: "Sample building" } });
   if (!calibration || calibration.stalls.length < 2) return null;
   const stalls = calibration.stalls;
   const rate = 0.45 + 0.45 * random();
@@ -21,8 +22,9 @@ export function directionsDemo(worldLot = null, previous = null, random = Math.r
   taken.delete(targetId);
   if (!taken.size) taken.add(stalls.find(s => s.id !== targetId).id);
   const reading = readingFromSpaces(stalls.map(s => [s.id, taken.has(s.id) ? "o" : "f"]), Date.now());
+  const goal = closestSpace({ calibration }, destination, feedStatuses({ reading }));
   return {
-    id: "driver-directions-test", demo: true, calibration, reading, targetId,
+    id: "driver-directions-test", demo: true, calibration, reading, targetId: goal?.targetId || targetId, goal, destination,
     lotName: previous?.lotName || (worldLot ? worldLot.name || "Selected lot" : "Sample lot"),
   };
 }

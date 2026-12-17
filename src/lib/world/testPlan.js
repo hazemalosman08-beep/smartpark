@@ -26,7 +26,9 @@ function ringOf(space) {
  * from: [lon, lat] of the driver (picks the entrance), optional.
  */
 export function planFromWorldLot(lot, from = null) {
-  const rings = (lot?.spaces || []).map((s) => ({ id: s?.properties?.id || "", pts: ringOf(s) })).filter((s) => s.pts);
+  const rings = (lot?.spaces || []).map((s) => ({ id: s?.properties?.id || "", pts: ringOf(s),
+    kind: s?.properties?.accessible === true ? "accessible" : s?.properties?.reserved === true ? "reserved" : s?.properties?.kind,
+    blocked: Boolean(s?.properties?.blocked) })).filter((s) => s.pts);
   if (rings.length < 3) return null;
   const all = rings.flatMap((s) => s.pts);
   const lon0 = all.reduce((a, p) => a + p[0], 0) / all.length, lat0 = all.reduce((a, p) => a + p[1], 0) / all.length;
@@ -43,7 +45,7 @@ export function planFromWorldLot(lot, from = null) {
       if (!best || len > best.len) best = { len, ang: Math.atan2(b.y - a.y, b.x - a.x) };
     }
     sx += Math.cos(2 * best.ang); sy += Math.sin(2 * best.ang);
-    return { id: s.id, q };
+    return { id: s.id, q, kind: s.kind, blocked: s.blocked };
   });
   const long = Math.atan2(sy, sx) / 2;
   // Turn everything so the long side points down (rows run left to right).
@@ -91,7 +93,7 @@ export function planFromWorldLot(lot, from = null) {
     row.items.sort((a, b) => a.cx - b.cx).forEach((sp, k) => {
       const pts = [...sp.r].sort((a, b) => (faceDown ? b.y - a.y : a.y - b.y)); // front two first
       const front = pts.slice(0, 2).sort((a, b) => a.x - b.x), back = pts.slice(2, 4).sort((a, b) => b.x - a.x);
-      stallsM.push({ id: `${letter}${k + 1}-${(sp.id || `${ri}-${k}`).replace(/[^A-Za-z0-9]/g, "").slice(-8)}`, row: letter, index: k + 1, label: `${letter}${k + 1}`, ptsM: [...front, ...back] });
+      stallsM.push({ kind: sp.kind, blocked: sp.blocked, id: `${letter}${k + 1}-${(sp.id || `${ri}-${k}`).replace(/[^A-Za-z0-9]/g, "").slice(-8)}`, row: letter, index: k + 1, label: `${letter}${k + 1}`, ptsM: [...front, ...back] });
     });
   });
 

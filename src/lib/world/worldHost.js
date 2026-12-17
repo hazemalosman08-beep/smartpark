@@ -23,7 +23,7 @@ export function inRing(p, ring = []) {
 
 const centre = (ring) => ring.reduce((a, q) => [a[0] + q[0] / ring.length, a[1] + q[1] / ring.length], [0, 0]);
 /** Nearest point of a ring's edges to p (for lots: walking starts at the lot's edge). */
-function nearestOnRing(p, ring) {
+export function nearestOnRing(p, ring) {
   let best = null, bestD = Infinity;
   for (let i = 0; i + 1 < ring.length; i++) {
     const [a, b] = [ring[i], ring[i + 1]];

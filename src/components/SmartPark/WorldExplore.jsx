@@ -4,6 +4,9 @@ import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
 import { arrivalHint, availability, availabilityText, rankParking, restriction, stillPermitted } from "@/lib/availability";
 import useReadingClock from "@/hooks/useReadingClock";
 import { AccessDialog, ArrivalCard } from "./DriverActions";
+import MobileDriverMap from "./MobileDriverMap";
+import { localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
+import { parkingDestination } from "@/lib/world/parkingTarget";
 import worldStyle from "./driverWorld.css?inline";
 import { readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
@@ -77,6 +80,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const [readings, setReadings] = useState({}); // their latest readings
   const [near, setNear] = useState(null); // building chosen by search or a map tap
   const [findingBuilding, setFindingBuilding] = useState(false);
+  const selectedBuilding = useRef(null);
+  const district = useRef([]);
+  const pickBuilding = b => {
+    setFindingBuilding(false);
+    selectedBuilding.current = b;
+    apiRef.current.go(b.centre, b.name, 16.5);
+    setNear(b);
+  };
   const [inside, setInside] = useState(null); // the camera lot open in the live view
   // Test guide: the phone's GPS is the driver's car, so the route starts where they are.
   const [phonePos, setPhonePos] = useState(null);
@@ -176,6 +187,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     for (const [r, label] of [["driver", "Drivers"], ["staff", "Staff"]]) {
       const b = doc.createElement("button");
       const on = (r === "staff") === staff;
+      b.id = "sp-" + r;
       b.type = "button"; b.textContent = label; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(on));
       b.style.cssText = `border:0;cursor:pointer;border-radius:999px;padding:6px 11px;font:inherit;${on ? "background:#fff;color:#0a0a0a" : "background:transparent;color:#d4d4d4"}`;
       b.onclick = () => { if (!on) navRef.current.onRole?.(r); };
@@ -192,7 +204,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       const v = sel.value; sel.value = "";
       if (v.startsWith("tab:")) navRef.current.onTab?.(v.slice(4));
       else if (v.startsWith("go:")) navRef.current.navigate(v.slice(3));
-      else if (v === "directions-demo") setTrial(directionsDemo(apiRef.current?.selected) || directionsDemo());
+      else if (v === "directions-demo") actRef.current.testDrive(apiRef.current?.selected);
       else if (v === "forget") navRef.current.clearAccess();
       else if (v.startsWith("test:")) navRef.current.setTest(v === "test:on");
     };
@@ -327,7 +339,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     button.setAttribute("aria-haspopup", "dialog");
     button.onclick = () => setFindingBuilding(true);
     form.append(button);
-    const clear = () => setNear(null);
+    const clear = () => { selectedBuilding.current = null; setNear(null); };
     const results = doc.getElementById("results");
     form.addEventListener("submit", clear);
     results?.addEventListener("pointerdown", clear, true);
@@ -337,6 +349,49 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       results?.removeEventListener("pointerdown", clear, true);
     };
   }, [state]);
+  useEffect(() => {
+    const map = apiRef.current?.map;
+    if (state !== "ready" || !map) return undefined;
+    const load = () => {
+      const c = map.getCenter();
+      if (Math.abs(c.lng + 83.07) < 0.05 && Math.abs(c.lat - 42.36) < 0.04 && !district.current.length) {
+        localIndex().then(rows => { district.current = rows; }).catch(() => {});
+      }
+    };
+    load();
+    map.on("moveend", load);
+    return () => map.off("moveend", load);
+  }, [state]);
+  const destinationFor = l => {
+    if (!l) return null;
+    const selected = selectedBuilding.current;
+    if (selected && distToLot(selected.centre, l) <= 1000) return selected;
+    const options = [...orchardBuildings(campusBuildings, campusHeights), ...district.current];
+    const map = apiRef.current?.map;
+    try {
+      // Campus POI pins may sit in a driveway. Only use actual buildings
+      // for automatic selection. A driver can still explicitly choose a pin.
+      options.push(...mapBuildings(map).filter(b => b.shape?.ring));
+      // Unlabelled footprints still give a useful nearest building on other campuses.
+      if (map?.getSource("world") && map.getZoom() >= 14) {
+        for (const f of map.querySourceFeatures("world", { sourceLayer: "building" })) {
+          const props = f.properties || {};
+          if (props.hide_3d || props.render_min_height > 0 ||
+              /^(parking|garage|garages|carport|roof|shed|ruins|construction)$/.test(props.building || props.class)) continue;
+          const ring = f.geometry.type === "Polygon" && f.geometry.coordinates[0];
+          if (!ring || ring.length < 4) continue;
+          const centre = ring.slice(0, -1).reduce(([x,y], p, _, r) => [x + p[0]/r.length, y + p[1]/r.length], [0,0]);
+          if (distToLot(centre, l) > 1000) continue;
+          options.push({ name: f.properties?.name || "Nearest building", centre, shape: { ring } });
+        }
+      }
+    } catch { /* bundled buildings still work without loaded vector tiles */ }
+    return parkingDestination(l, null, options);
+  };
+  const testDrive = l => {
+    const target = nearby[0]?.lot || l;
+    setTrial(directionsDemo(target, null, Math.random, destinationFor(target)) || directionsDemo());
+  };
   const lotsRef = useRef([]);
   lotsRef.current = worldLots;
   useEffect(() => {
@@ -362,7 +417,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: ring && inRing(mid, ring) ? mid : at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
-      setNear({ name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null });
+      selectedBuilding.current = { name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null };
+      setNear(selectedBuilding.current);
     };
     api.map.on("click", onClick);
     return () => api.map.off("click", onClick);
@@ -370,6 +426,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
 
   // ---- Directions in the phone's maps app (asked the first time, then remembered) ----
   const [mapsApp, setMapsApp] = useState(() => pref("smartpark.mapsApp"));
+  const resetMapsApp = () => { savePref("smartpark.mapsApp", ""); setMapsApp(""); };
   const [askMaps, setAskMaps] = useState(null); // { at, mode } waiting for the choice
   const dirUrl = (at, mode = "driving", app = mapsApp) => directionsUrl(at, { app: app || (appleDevice() ? "apple" : "google"), mode, appleDevice: appleDevice() });
 
@@ -395,7 +452,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const startParkHere = (l) => requireAccess(l, () => beginParking(l), "park");
   const beginParking = async (l) => {
     if (!l) return;
-    const rec = { source: "world", lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
+    const rec = { source: "world", destination: destinationFor(l), lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
     setArmed(null);
     setMe(null);
     setArrived(null);
@@ -421,7 +478,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const info = lv?.test ? lv : lv && availability(lv.feed);
     const text = info ? availabilityText(info) : "No camera here. Check signs and look for an open space.";
     const feed = info?.stale ? null : lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
-    if (feed) { setArrived(null); setInside(feed); }
+    if (feed) { setArrived(null); setInside({ ...feed, destination: a.destination || destinationFor(l) }); }
     else setArrived({ ...a, text });
     if (notify) notifyArrived(a.name + " · " + text);
   }
@@ -451,7 +508,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   // World's own lot panel: its "Drive here" (a drive simulator) becomes
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
   const actRef = useRef({});
-  actRef.current = { refresh: actRef.current.refresh, mapsApp, dirUrl, setAskMaps, startParkHere, requireAccess, lot, liveMap };
+  actRef.current = { refresh: actRef.current.refresh, mapsApp, dirUrl, setAskMaps, startParkHere, requireAccess, lot, liveMap, testDrive, openLive: (l, feed) => setInside({ ...feed, destination: destinationFor(l) }) };
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
     if (state !== "ready" || !doc?.body) return undefined;
@@ -490,12 +547,24 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         const actions = doc.createElement("div");
         actions.className = "sp-actions";
         actions.append(park, a);
+        if (!staff) {
+          const liveButton = doc.createElement("button");
+          liveButton.type = "button";
+          liveButton.className = "sp-live";
+          liveButton.textContent = "See the live lot";
+          liveButton.onclick = () => {
+            const l = current();
+            const reading = actRef.current.liveMap.get(l?.id);
+            if (reading?.feed && !reading.stale) actRef.current.openLive(l, reading.feed);
+          };
+          actions.append(liveButton);
+        }
         if (DRIVER_TEST && !staff) {
           const demo = doc.createElement("button");
           demo.type = "button";
           demo.className = "sp-trial";
           demo.textContent = current()?.spaces?.length >= 3 ? "Test directions · simulated cars" : "Test directions · sample lot";
-          demo.onclick = () => setTrial(directionsDemo(current()) || directionsDemo());
+          demo.onclick = () => actRef.current.testDrive(current());
           actions.append(demo);
         }
         b.replaceWith(actions);
@@ -505,6 +574,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       swap();
       const l = apiRef.current?.selected || actRef.current.lot;
       const v = actRef.current.liveMap.get(l?.id);
+      const liveButton = doc.querySelector(".sp-live");
+      if (liveButton) liveButton.hidden = !v?.feed || v.stale;
       const field = [...doc.querySelectorAll("#detail dt")].find(el => el.textContent === "Occupancy")?.nextElementSibling;
       if (field) {
         const text = v ? availabilityText(v) : "Unknown";
@@ -550,7 +621,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const keep = () => { try { const c = map.getCenter(); localStorage.setItem(VIEW_KEY, JSON.stringify({ center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() })); } catch { /* blocked */ } };
     map.on("moveend", keep);
     // World's own Home and logo fly to its campus: after it tidies up (pin, search box), go to ours instead.
-    const home = () => setTimeout(() => startRef.current(true), 0);
+    const home = () => { selectedBuilding.current = null; setNear(null); setTimeout(() => startRef.current(true), 0); };
     // Only load the full campus image when its actual footprint is in view.
     // Let the initial location jump finish before inspecting the bounds.
     const loaded = new WeakSet();
@@ -603,6 +674,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const sub = doc.getElementById("subtitle");
     x.onclick = () => {
       setNear(null);
+      selectedBuilding.current = null;
       api.goHome();
       // World keeps the place's name in its panel away from its campus: back to its plain heading.
       title.textContent = "Explore parking";
@@ -854,22 +926,23 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     <div className="flex flex-1 flex-col" inert={trial ? "" : undefined}>
       <div className="relative w-full" style={{ height: "100dvh" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
+        {!staff && state === "ready" && apiRef.current && (
+          <MobileDriverMap api={apiRef.current} doc={frameRef.current.contentDocument} buildings={campusBuildings}
+            heights={campusHeights} actions={actRef} canTest={DRIVER_TEST} onResetMaps={mapsApp ? resetMapsApp : null} hasPermits={Object.keys(permits).length > 0}
+            onBrowse={text => setFindingBuilding(text || true)} onSelect={pickBuilding} />
+        )}
         {findingBuilding && apiRef.current && (
           <Suspense fallback={<div role="status" className="absolute inset-x-4 top-24 z-30 rounded-xl bg-slate-900 p-4 text-center text-white">Loading building search…</div>}>
             <BuildingSearch map={apiRef.current.map} buildings={campusBuildings} heights={campusHeights}
               onClose={() => setFindingBuilding(false)}
-              onSelect={b => {
-                setFindingBuilding(false);
-                apiRef.current.go(b.centre, b.name, 16.5);
-                setNear(b);
-              }} />
+              initialText={typeof findingBuilding === "string" ? findingBuilding : ""} onSelect={pickBuilding} />
           </Suspense>
         )}
         {near && (
           <div ref={nearCard} className={`absolute z-10 max-h-[55dvh] overflow-auto rounded-2xl bg-[#101c22] p-3 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[42dvh] sm:right-3 sm:w-[320px] ${armed || arrived || checking ? "bottom-[calc(var(--sp-banner,80px)+48px)]" : "bottom-[38px]"}`} role="dialog" aria-label="Closest parking">
             <div className="flex items-center gap-2">
               <p className="min-w-0 flex-1"><span className="block text-[11px] font-semibold uppercase tracking-wider text-emerald-300">Parking near</span><span className="font-semibold text-white">{near.name}</span></p>
-              <button type="button" onClick={() => setNear(null)} aria-label="Close" className="h-9 w-9 shrink-0 rounded-full bg-white/5 text-neutral-300 hover:bg-white/10">✕</button>
+              <button type="button" onClick={() => { setNear(null); selectedBuilding.current = null; }} aria-label="Close" className="h-9 w-9 shrink-0 rounded-full bg-white/5 text-neutral-300 hover:bg-white/10">✕</button>
             </div>
             {nearby.length ? nearby.map(({ lot: l, d }, i) => {
               const lv = liveMap.get(l.id);
@@ -945,7 +1018,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         )}
       </div>
 
-      <section className="grid gap-3 p-3 lg:grid-cols-2 lg:p-4" aria-label="World map details">
+      <section className={`${staff ? "grid" : "hidden min-[761px]:grid"} gap-3 p-3 lg:grid-cols-2 lg:p-4`} aria-label="World map details">
         <div className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-3 text-sm text-neutral-300">
           <p className="text-[11px] uppercase tracking-[0.18em] text-neutral-500">Selected lot</p>
           {!lot ? <p className="mt-1 text-neutral-400">Tap a parking lot on the map.</p> : (
@@ -960,9 +1033,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 <span className={live?.test ? "text-fuchsia-300" : !live || live.stale ? "text-neutral-300" : "text-green-300"}>{availabilityText(live)}</span>
               </p>
               {!staff && mapsApp && (
-                <p className="mt-1 text-[11px] text-neutral-500">&quot;Take me here&quot; opens {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp} · <button type="button" onClick={() => { savePref("smartpark.mapsApp", ""); setMapsApp(""); }} className="text-brand-300 underline">Change</button></p>
+                <p className="mt-1 text-[11px] text-neutral-500">&quot;Take me here&quot; opens {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp} · <button type="button" onClick={resetMapsApp} className="text-brand-300 underline">Change</button></p>
               )}
-              {live && !live.stale && <button type="button" onClick={() => setInside(live.test ? testFeedFor(lot, fixRef.current) : live.feed)} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
+              {live && !live.stale && <button type="button" onClick={() => setInside({ ...(live.test ? testFeedFor(lot, fixRef.current) : live.feed), destination: destinationFor(lot) })} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
               {bay && <p className="mt-1 rounded bg-white/5 px-2 py-1 text-xs text-neutral-300">Space {bay.properties?.id} · {bay.properties?.source || "source not given"} · status {bay.properties?.status || "unknown"}{bay.properties?.reviewRequired ? " · needs review" : ""}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {staff && <button type="button" onClick={openReview} disabled={state !== "ready"} className="rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-400 disabled:opacity-40">Scan / review this lot</button>}
@@ -1010,7 +1083,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView feed={activeFeed} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} phone={inside.test ? phonePos || fixRef.current : null} />
+            <LiveLotView feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} phone={inside.test ? phonePos || fixRef.current : null} />
           </div>
         </Suspense>
       )}

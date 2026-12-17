@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
   Accessibility, ArrowUp, ArrowUpLeft, ArrowUpRight, Box, Building2, Camera, CarFront, CornerUpLeft, CornerUpRight, Expand, Eye,
-  Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Shuffle, Sun, X,
+  Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Shuffle, Sun, X, Settings2, ChevronUp,
 } from "lucide-react";
 import DriverMap from "@/components/SmartPark/DriverMap";
 import { webglAvailable } from "@/lib/three/webgl";
@@ -39,8 +39,10 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [view, setView] = useState(() => (nav ? "driver" : loadPref("smartpark.guide.view", "driver")));
   const [theme, setTheme] = useState(() => loadPref("smartpark.guide.theme", "dark"));
   const [photo, setPhoto] = useState(false);
-  const [destinationId, setDestinationId] = useState(null);
-  const [accessible, setAccessible] = useState(false);
+  const [destinationId, setDestinationId] = useState(nav?.goal?.destinationId || null);
+  const [localAccessible, setLocalAccessible] = useState(false);
+  const accessible = nav?.setAccessible ? nav.accessible : localAccessible;
+  const setAccessible = nav?.setAccessible || setLocalAccessible;
   const [driverId, setDriverId] = useState(followId);
   // A position that follows the driver by itself (test mode: the phone's GPS).
   useEffect(() => { if (followId && tracks.some((t) => t.vehicle_id === followId)) setDriverId((d) => d || followId); }, [followId, tracks]);
@@ -57,9 +59,9 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [startAt, setStartAt] = useState(() => Math.min(nav?.startAt || 0, Math.max(0, entrances.length - 1)));
   const startLot = useMemo(() => (startAt > 0 && entrances[startAt] ? { ...lot, entrance: entrances[startAt] } : lot), [lot, startAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const fromStart = useMemo(() => (startLot === lot ? fromEntrance : distancesFrom(graph, startLot.entrance)), [startLot, lot, graph, fromEntrance]);
-  const [showSteps, setShowSteps] = useState(true);
+  const [settings, setSettings] = useState(false);
   // The bottom card slides down to just the space (drag or tap its handle), and back up.
-  const [sheetOpen, setSheetOpen] = useState(true);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetDrag, setSheetDrag] = useState(0);
   const sheetStart = useRef(null);
   const sheetDown = (e) => { sheetStart.current = { y: e.clientY, moved: false }; e.currentTarget.setPointerCapture?.(e.pointerId); };
@@ -76,9 +78,9 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
     setSheetDrag(0);
     if (!st) return;
     const dy = e.clientY - st.y;
-    if (!st.moved) setSheetOpen((v) => !v); // a tap
+    if (!st.moved) { setSettings(false); setSheetOpen((v) => !v); }
     else if (dy > 40) setSheetOpen(false);
-    else if (dy < -40) setSheetOpen(true);
+    else if (dy < -28) { setSettings(false); setSheetOpen(true); }
   };
   // The turn-by-turn card's height: the 3D view keeps the car above it.
   const cardRef = useRef(null);
@@ -90,7 +92,11 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
     ro.observe(el);
     return () => ro.disconnect();
   }, [Boolean(nav)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const g = useGuidance({ lot: startLot, graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
+  // A geographic destination takes precedence over any unrelated default
+  // door drawn on the camera plan.
+  const geographic = nav?.goal && !nav.goal.destinationId;
+  const guideLot = useMemo(() => geographic ? { ...startLot, buildings: [], building: null } : startLot, [geographic, startLot]);
+  const g = useGuidance({ lot: guideLot, requireTarget: Boolean(nav?.goal), graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
   const { total, open, unknown, percent: pct } = occupancyCounts(lot.stalls, statuses);
   const full = total > 0 && open === 0;
   const steps = useMemo(() => directionsFor(g.route, g.target, lot.metersPerUnit), [g.route, g.target, lot.metersPerUnit]);
@@ -126,6 +132,20 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const ManeuverIcon = next ? MANEUVER_ICON[next.kind] || ArrowUp : ArrowUp;
   const scale = lot.scaleSource === "measured" ? "" : " (estimated)";
 
+  const banner = useRef(null);
+  const [topH, setTopH] = useState(0);
+  useEffect(() => {
+    const el = banner.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setTopH(Math.ceil(el.getBoundingClientRect().bottom)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [nav != null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const driving = nav && can3d && dim === "3d" && view === "driver";
+  const eta = remaining < 60 * 2.8 ? "< 1 min" : Math.round(remaining / 2.8 / 60) + " min";
+  const simulated = trial || nav?.test || source === "demo";
+  const toggleSettings = () => { setSheetOpen(!settings || !sheetOpen); setSettings(true); };
+
   const view_ = (
     <div ref={rootRef} style={nav ? { height: "100dvh" } : undefined}
       className={nav ? "fixed inset-0 z-[1000] flex flex-col overflow-hidden bg-[#070b0e] text-slate-100" : `flex flex-col bg-[#070b0e] text-slate-100 ${embedded ? "min-h-full" : "h-full min-h-[calc(100vh-57px)]"}`}>
@@ -150,12 +170,13 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
       <div className={nav ? "relative flex min-h-0 flex-1" : "flex flex-1 flex-col gap-4 p-3 sm:p-4 lg:flex-row lg:p-5"}>
         {/* map: first on phones */}
         <section className={nav ? `relative h-full w-full flex-1 overflow-hidden ${light ? "bg-[#e8edf2]" : "bg-[#0a0f14]"}` : `relative order-first h-[68vh] w-full overflow-hidden rounded-2xl ring-1 lg:order-last lg:h-auto lg:min-h-[60vh] lg:flex-1 ${light ? "bg-[#e8edf2] ring-black/10" : "bg-[#0a0f14] ring-white/5"}`}>
+          <div className="absolute inset-0" style={nav && !driving ? { top: topH, bottom: cardH + 12 } : undefined}>
           {can3d ? (
             // 3D and 2D: one scene; 2D looks straight down and moves by hand.
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
               <Guide3D
                 lot={lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={setProgress} resetKey={resetKey} insetBottom={nav ? cardH : 0}
+                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={setProgress} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
               />
             </Suspense>
           ) : (
@@ -164,8 +185,19 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             </div>
           )}
 
+          </div>
+          {nav && <div ref={banner} className="absolute inset-x-3 z-10 mx-auto flex max-w-lg items-center gap-3 rounded-[20px] bg-[#084c3b]/95 p-2.5 pl-4 text-white shadow-lg ring-1 ring-emerald-200/20 backdrop-blur"
+            style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}>
+            <ManeuverIcon className="h-8 w-8 shrink-0 text-emerald-100" strokeWidth={2.6} />
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="text-xl font-bold tabular-nums">{next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No open space"}</p>
+              {next && <p className="text-sm font-medium text-emerald-50">{next.text}</p>}
+            </div>
+            <button type="button" aria-label="View settings" aria-expanded={sheetOpen && settings} onClick={toggleSettings}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/10 hover:bg-white/20"><Settings2 size={21} /></button>
+          </div>}
           {/* next turn */}
-          {g.target && next && (
+          {!nav && g.target && next && (
             <div className={nav ? "pointer-events-none absolute inset-x-3 z-10 mx-auto max-w-xl" : "pointer-events-none absolute left-1/2 top-14 z-10 w-[min(92%,420px)] -translate-x-1/2 md:top-3 md:w-[min(52%,420px)]"}
               style={nav ? { top: "calc(env(safe-area-inset-top) + 12px)" } : undefined}>
               <div className="flex items-center gap-3 rounded-2xl bg-[#0f5132]/95 px-4 py-3 text-white shadow-xl ring-1 ring-emerald-300/30 backdrop-blur">
@@ -193,8 +225,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           </div>
 
           {/* view controls */}
-          <div className={`absolute right-3 z-10 flex flex-col items-end gap-1.5 ${nav ? "" : "top-3"}`} style={nav ? { top: "calc(env(safe-area-inset-top) + 104px)" } : undefined}>
-            {nav && can3d && <Segmented dark={!light} value={dim} onChange={setDim} options={[["3d", <><Box className="h-3.5 w-3.5" /> 3D</>], ["2d", <><MapIcon className="h-3.5 w-3.5" /> 2D</>]]} />}
+          {!nav && <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-1.5">
             {can3d ? (
               <>
                 {dim === "3d" ? <Segmented
@@ -214,59 +245,64 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             ) : backdrop && (
               <Segmented value={photo} onChange={setPhoto} options={[[false, "Map"], [true, "Photo"]]} />
             )}
-          </div>
+          </div>}
 
           {/* turn-by-turn: the bottom card (space, walk, drive there, exit), as a maps app */}
           {nav && (
-            <div ref={cardRef} className={`absolute inset-x-0 bottom-0 z-20 rounded-t-3xl bg-[#0d1318]/95 px-4 pt-1 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur ${sheetDrag ? "" : "transition-transform duration-200"}`}
-              style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 12px)", transform: sheetDrag ? `translateY(${sheetDrag}px)` : undefined }}>
-              <div role="button" tabIndex={0} aria-label={sheetOpen ? "Slide the card down" : "Slide the card up"} aria-expanded={sheetOpen}
-                onPointerDown={sheetDown} onPointerMove={sheetMove} onPointerUp={sheetUp} onPointerCancel={() => { sheetStart.current = null; setSheetDrag(0); }}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSheetOpen((v) => !v); } }}
-                className="-mx-4 flex cursor-grab justify-center pb-2 pt-1.5" style={{ touchAction: "none" }}>
-                <span className="h-1.5 w-10 rounded-full bg-white/30" />
-              </div>
-              {trial && (
-                <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-violet-400/10 py-1 pl-3 pr-1 text-xs">
-                  <div aria-live="polite">
-                    <p className="font-semibold text-violet-200">Directions test · simulated</p>
-                    <p className="mt-0.5 text-slate-200">{open} of {total} open · {pct}% occupied</p>
+            <div ref={cardRef} className={`absolute inset-x-2.5 z-20 mx-auto max-w-lg overflow-hidden rounded-[22px] bg-[#101d22]/95 px-3 text-white shadow-xl ring-1 ring-white/10 backdrop-blur ${sheetDrag ? "" : "transition-transform duration-200"}`}
+              style={{ bottom: "calc(env(safe-area-inset-bottom) + 10px)", transform: sheetDrag ? `translateY(${sheetDrag}px)` : undefined }}>
+              <div className="flex items-center gap-2">
+                <button onClick={nav.onExit} className="mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X size={20} /></button>
+                <div role="button" tabIndex={0} aria-label={sheetOpen ? "Collapse directions" : "Show directions"} aria-expanded={sheetOpen}
+                  onPointerDown={sheetDown} onPointerMove={sheetMove} onPointerUp={sheetUp} onPointerCancel={() => { sheetStart.current = null; setSheetDrag(0); }}
+                  onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSettings(false); setSheetOpen(v => !v); } }}
+                  onClick={e => { if (e.detail === 0) { setSettings(false); setSheetOpen(v => !v); } }}
+                  className="flex min-h-[76px] min-w-0 flex-1 cursor-pointer select-none items-center gap-2 pb-2 pt-4" style={{ touchAction: "none" }}>
+                  <span className="absolute left-1/2 top-2 h-1 w-9 -translate-x-1/2 rounded-full bg-white/30" />
+                  <div className="min-w-0 flex-1">
+                    {g.target ? <div className="flex flex-wrap items-center gap-x-2 text-[15px] font-medium tabular-nums">
+                      <strong className="text-[22px] leading-7 text-[#54edc1]">{g.target.label}</strong>
+                      <span aria-hidden className="text-slate-500">·</span><span>{Math.round(remaining)} m</span>
+                      <span aria-hidden className="text-slate-500">·</span><span>{eta}</span>
+                    </div> : <p className="text-sm">{accessible ? "No open accessible space" : "No available space found"}</p>}
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-slate-300">
+                      {simulated && <span className="shrink-0 rounded bg-violet-300/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-200">Simulated</span>}
+                      {nav.unconfirmed ? <span className="text-amber-200">Unverified · may be taken</span>
+                        : <span className="truncate">{nav.goal?.name || nav.title}</span>}
+                    </div>
                   </div>
-                  <button type="button" onClick={nav.onShuffle} className="flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-200 px-3 font-semibold text-violet-950 hover:bg-violet-100">
-                    <Shuffle className="h-4 w-4" /> Shuffle
-                  </button>
+                  <ChevronUp className={`h-5 w-5 shrink-0 text-slate-300 ${sheetOpen ? "rotate-180" : ""}`} />
                 </div>
-              )}
-              {nav.unconfirmed && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/30">No live camera reading · closest space, may be taken</p>}
-              {nav.test && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
-              <div className="flex items-center gap-3">
-                <button onClick={nav.onExit} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X className="h-5 w-5" /></button>
-                <div className="min-w-0 flex-1 leading-tight">
-                  <p className="truncate text-lg font-bold">{g.target ? <>Space <span className="text-emerald-300">{g.target.label}</span></> : "No free space right now"}{g.target ? <span className="text-sm font-normal text-slate-300"> · {Math.round(remaining)} m drive</span> : null}</p>
-                  <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", trial ? "Preview from entrance" : source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
-                </div>
-                {g.target && sheetOpen && <button onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps}
-                  className="shrink-0 rounded-full bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 lg:hidden">{showSteps ? "Hide steps" : "Steps"}</button>}
               </div>
-              {sheetOpen && <>
-              {g.target && (
-                <div className="mt-2 flex items-center justify-around gap-2 rounded-2xl bg-white/5 px-3 py-1.5 text-center lg:hidden">
-                  <Stat value={remaining < 60 * 2.8 ? "< 1 min" : `${Math.round(remaining / 2.8 / 60)} min`} label="arrival est." />
-                  <Stat value={`${Math.round(remaining)} m`} label="to go" />
-                  {wk && <Stat value={`${wk.meters} m`} label="walk" />}
-                </div>
-              )}
-              {entrances.length > 1 && (
-                <div className="mt-2 flex items-center gap-1.5 overflow-x-auto text-xs">
-                  <span className="shrink-0 text-slate-400">Coming in at</span>
-                  {entrances.map((_, i) => (
-                    <button key={i} onClick={() => setStartAt(i)} aria-pressed={startAt === i}
-                      className={`shrink-0 rounded-full px-2.5 py-1 font-semibold ring-1 ${startAt === i ? "bg-white text-[#0d1318] ring-white" : "text-slate-200 ring-white/20 hover:bg-white/10"}`}>Entrance {i + 1}</button>
-                  ))}
-                </div>
-              )}
-              {g.target && showSteps && (
-                <ol className="mt-2 max-h-[15vh] space-y-1.5 overflow-y-auto pr-1 sm:max-h-[26vh] lg:hidden">
+              {sheetOpen && <div className="max-h-[min(42dvh,370px)] overflow-auto overscroll-contain border-t border-white/10 pb-3 pt-2">
+                {settings ? <div className="space-y-3">
+                  <h3 className="text-sm font-semibold">View settings</h3>
+                  {nav.setAccessible && lot.stalls.some(s => s.kind === "accessible") &&
+                    <label className="flex min-h-11 items-center gap-2 text-sm"><Accessibility size={18} /> Accessible spaces only
+                      <input type="checkbox" checked={accessible} onChange={e => setAccessible(e.target.checked)} className="ml-auto h-5 w-5 accent-emerald-400" />
+                    </label>}
+                  {can3d ? <>
+                    <Choices items={[["3d","3D"],["2d","2D"]]} value={dim} onChange={setDim} />
+                    {dim === "3d" ? <Choices items={[["driver","Driver"],["bird","Bird's-eye"],["free","Free"]]} value={view} onChange={setView} />
+                      : <button className="min-h-11 text-sm text-emerald-300" onClick={() => setResetKey(k => k + 1)}>Show whole lot</button>}
+                    <Choices items={[["dark","Dark"],["light","Light"]]} value={theme} onChange={setTheme} />
+                  </> : backdrop ? <Choices items={[[false,"Map"],[true,"Photo"]]} value={photo} onChange={setPhoto} />
+                    : <p className="text-sm text-slate-300">2D map · 3D requires WebGL</p>}
+                  <button className="min-h-11 w-full rounded-xl bg-white/10 text-sm" onClick={() => setSettings(false)}>Show steps</button>
+                </div> : <>
+                <p className="text-sm font-semibold">{nav.title}</p>
+                {nav.goal && <p className="mt-1 text-xs text-slate-300">{nav.goal.name !== "Nearest building" && (nav.goal.automatic ? "Nearest building · " : "Destination · ")}{nav.goal.name}{nav.goal.meters != null && ` · ~${Math.round(nav.goal.meters)} m straight-line`}</p>}
+                {nav.nearest && !nav.goal && <p className="mt-1 text-xs text-amber-200">Building distance unavailable for this layout</p>}
+                {trial && <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-violet-300/10 pl-3 text-xs text-violet-100">
+                  <span>{open} of {total} open · {pct}% occupied</span>
+                  <button type="button" onClick={nav.onShuffle} className="flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-200 px-3 font-semibold text-violet-950"><Shuffle size={15} /> Shuffle</button>
+                </div>}
+                {simulated && <p className="mt-1.5 text-xs text-violet-200">Test route from the entrance · simulated cars</p>}
+                {entrances.length > 1 && <div className="mt-2 flex gap-2 overflow-auto">
+                  {entrances.map((_,i) => <button key={i} aria-pressed={startAt === i} onClick={() => setStartAt(i)} className="min-h-11 shrink-0 rounded-xl bg-white/10 px-3 text-sm aria-pressed:text-emerald-300">Entrance {i+1}</button>)}
+                </div>}
+                {g.target && (
+                <ol className="mt-3 space-y-1.5">
                   {allSteps.map((step, i) => {
                     const Icon = STEP_ICON[step.text.startsWith("Make a U-turn") ? "uturn" : step.kind] || ArrowUp;
                     const last = step.kind === "park";
@@ -280,6 +316,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                 </ol>
               )}
               </>}
+              </div>}
             </div>
           )}
           {/* trip summary */}
@@ -310,8 +347,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
         </section>
 
         {/* information */}
-        {/* the side panel: also on the drivers' full-screen guide on wide screens */}
-        {<aside className={nav ? "hidden min-h-0 w-[360px] shrink-0 flex-col gap-3 overflow-y-auto p-4 lg:order-first lg:flex" : "flex flex-col gap-3 lg:w-[340px] lg:shrink-0"}>
+        {!nav && <aside className="flex flex-col gap-3 lg:w-[340px] lg:shrink-0">
           <section className="rounded-2xl bg-white/[0.03] p-5 ring-1 ring-white/5">
             <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">Spaces available</p>
             <div className="mt-2 flex items-end gap-2">
@@ -420,6 +456,13 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
 
 // Walking time, rounded the way people say it.
 const walkTime = (seconds) => (seconds < 55 ? `${Math.max(10, Math.round(seconds / 10) * 10)} sec` : `${Math.max(1, Math.round(seconds / 60))} min`);
+
+function Choices({ items, value, onChange }) {
+  return <div className="flex gap-1 rounded-2xl bg-white/5 p-1">
+    {items.map(([key,label]) => <button key={String(key)} aria-pressed={value === key} onClick={() => onChange(key)}
+      className={`min-h-11 flex-1 rounded-xl text-sm font-semibold ${value === key ? "bg-emerald-300 text-emerald-950" : "text-slate-200"}`}>{label}</button>)}
+  </div>;
+}
 
 function Segmented({ value, onChange, options, dark = true }) {
   return (

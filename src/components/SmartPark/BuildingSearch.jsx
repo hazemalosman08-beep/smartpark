@@ -1,23 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Building2, ChevronRight, Globe2, Search, X } from "lucide-react";
 import { searchPlaces } from "@/lib/osm";
-import { detroitBuildings, findBuildings, mapBuildings, onlineBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
+import { localIndex, findBuildings, mapBuildings, onlineBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
 
 const scopes = [["all", "All"], ["occ", "Orchard Ridge"], ["wsu", "Wayne State"]];
-let detroit;
-function localIndex() {
-  if (!detroit) {
-    detroit = fetch(`${import.meta.env.BASE_URL}demo/wayne-state-osm.json`)
-      .then(r => r.json()).then(data => detroitBuildings(data.elements))
-      .catch(error => { detroit = null; throw error; });
-  }
-  return detroit;
-}
-
-export default function BuildingSearch({ map, buildings, heights, onClose, onSelect }) {
+export default function BuildingSearch({ map, buildings, heights, onClose, onSelect, initialText = "" }) {
   const dialog = useRef(null);
   const request = useRef(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [scope, setScope] = useState("all");
   const [online, setOnline] = useState([]);
   const [status, setStatus] = useState("");

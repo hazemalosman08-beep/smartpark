@@ -51,7 +51,7 @@ export function mapBuildings(map) {
       const name = p["name:en"] || p.name;
       if (!name) continue;
       const kind = String(p.class || "").replaceAll("_", " ");
-      if (other.test(kind)) continue;
+      if (other.test(kind) || /^(parking|garage|garages|carport|roof|shed|ruins|construction)$/.test(p.building || kind)) continue;
       if (layer === "poi" && !/^(college|library|university|school|hospital|museum|theatre|place of worship|town hall|office|community centre|clinic|lodging)$/i.test(kind)
         && !/\b(hall|building|library|center|centre|tower|pavilion|laborator(y|ies)|gymnasium|auditorium)\b/i.test(name)) continue;
       const g = f.geometry;
@@ -102,4 +102,14 @@ export function findBuildings(items, text, scope, origin, limit = 100) {
     if (results.length >= limit) break;
   }
   return results;
+}
+
+let detroit;
+export function localIndex() {
+  if (!detroit) {
+    detroit = fetch(`${import.meta.env.BASE_URL}demo/wayne-state-osm.json`)
+      .then(r => r.json()).then(data => detroitBuildings(data.elements))
+      .catch(error => { detroit = null; throw error; });
+  }
+  return detroit;
 }

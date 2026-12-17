@@ -5,6 +5,7 @@
 // the camera picture (sceneFeatures) or drawn by hand, cars from the occupancy
 // and the camera tracker. Nothing is added for decoration. One lot unit is
 // lot.metersPerUnit metres; 3D units are metres (x = east, z = south, y = up).
+import { driveFrame } from "./driveFrame.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -206,7 +207,12 @@ export class LotScene {
   declutter() {
     const sprites = [...this.groups.labels.children, ...this.groups.marker.children.flatMap((o) => (o.isSprite ? [o] : o.children || []))]
       .filter((o) => o.isSprite && o.userData.priority !== undefined);
-    if (this.mode !== "top") { for (const sp of sprites) sp.visible = true; return; }
+    if (this.mode !== "top") {
+      // The entrance label sits on top of the car at the start of a trip.
+      const guiding = this.mode === "driver" && this.insetTop;
+      for (const sp of sprites) sp.visible = !guiding || sp.userData.priority === 100;
+      return;
+    }
     const size = this.renderer.getSize(new THREE.Vector2());
     const k = size.y / (2 * Math.tan((this.camera.fov * Math.PI) / 360)); // sprite scale -> pixels
     const taken = [];
@@ -239,7 +245,9 @@ export class LotScene {
   }
 
   /** Pixels at the bottom covered by a card (the turn-by-turn card). */
-  setInset(px) {
+  setInset(px, top = 0) {
+    this.insetTop = top;
+    if (!top) this.camera.zoom = 1;
     this.insetBottom = Math.max(0, px || 0);
     if (this.size) this.resize(this.size.w, this.size.h);
   }
@@ -397,7 +405,8 @@ export class LotScene {
     const b = rect || lot.bounds;
     const cx = (b.x + b.w / 2) * this.m, cz = (b.y + b.h / 2) * this.m;
     if (!this.embedded) {
-      const base = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshBasicMaterial({ color: t.ground }));
+      // Smaller triangles keep the base below the road on low-precision GPUs.
+      const base = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000, 64, 64), new THREE.MeshBasicMaterial({ color: t.ground }));
       base.rotation.x = -Math.PI / 2;
       base.position.set(cx, -0.05, cz);
       g.add(base);
@@ -750,12 +759,54 @@ export class LotScene {
     }
   }
 
+  frameNavigation(ego, dt) {
+    if (!this.insetTop || !ego || this.mode !== "driver" || !this.size) return;
+    const { w, h } = this.size;
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const k = h / (2 * Math.tan(cam.fov * Math.PI / 360));
+    const project = v => {
+      v.applyMatrix4(cam.matrixWorldInverse);
+      return v.z < -0.5 ? { x: -v.x*k/v.z, y: v.y*k/v.z } : null;
+    };
+    const car = project(new THREE.Vector3(ego.x, 0.4, ego.z));
+    if (!car) return;
+    const pin = this.marker && project(this.marker.pin.position.clone().add(new THREE.Vector3(0,2.2,0)));
+    // A turn can be outside the rectangle between the car and its pin.
+    const upcoming = [];
+    const route = this.data.route;
+    if (route?.length > 1) {
+      const start = nearestAlong(route, { x:ego.x/this.m, y:ego.z/this.m });
+      for (let d = 4; d <= 20; d += 4) {
+        const p = pointAlong(route, start + d / this.m);
+        const pixel = project(new THREE.Vector3(p.x*this.m, 0, p.y*this.m));
+        if (pixel) upcoming.push(pixel);
+        if (p.done) break;
+      }
+    }
+    const frame = driveFrame(w, h, this.insetTop, this.insetBottom, car, pin, cam.zoom, dt, upcoming);
+    cam.zoom = frame.zoom;
+    cam.setViewOffset(w, h, frame.x, frame.y, w, h);
+  }
+
   driverView(ego, remaining) {
     const dir = new THREE.Vector3(Math.cos(ego.heading), 0, Math.sin(ego.heading));
+    // Look partway into the next turn to keep the destination and car visible
+    // together on a narrow screen. Ease out as the car reaches the stall.
+    if (this.insetTop && this.marker && this.camera.aspect < 1) {
+      const p = this.marker.pin.position;
+      const x = p.x - ego.x, z = p.z - ego.z;
+      const dist = Math.hypot(x, z);
+      const turn = Math.atan2(dir.x*z - dir.z*x, dir.x*x + dir.z*z);
+      const yaw = ego.heading + Math.max(-1.65, Math.min(1.65, turn)) * Math.min(0.7, dist / (dist + 7));
+      dir.set(Math.cos(yaw), 0, Math.sin(yaw));
+    }
     const near = remaining < 12;
     // Low, just behind the car, looking down the aisle (a tall phone screen: a little higher).
     const k = this.camera.aspect < 1 ? 1.3 : 1;
-    const back = (near ? 11 : 15) * k, up = (near ? 8.5 : 8) * k, ahead = near ? 6 : 24;
+    const back = (near ? 11 : 15) * k;
+    const up = (this.insetTop ? (near ? 10 : 14) : (near ? 8.5 : 8)) * k;
+    const ahead = near ? 6 : this.insetTop ? 14 : 24;
     const p = new THREE.Vector3(ego.x, 0, ego.z);
     return { pos: p.clone().addScaledVector(dir, -back).setY(up), look: p.clone().addScaledVector(dir, ahead) };
   }
@@ -915,6 +966,7 @@ export class LotScene {
       this.camera.position.copy(this.cam.pos);
       this.camera.lookAt(this.cam.look);
     }
+    this.frameNavigation(egoPose, dt);
     this.fadeBlockers();
     this.declutter();
     // The 2D view looks from high up: no haze between it and the lot.
@@ -930,7 +982,7 @@ export class LotScene {
     {
       const top = this.mode === "top";
       const h = this.camera.position.y;
-      const near = top ? Math.max(0.5, h * 0.5) : this.mode === "cockpit" ? 0.2 : 0.5, far = top ? Math.max(4000, h * 2) : 4000;
+      const near = top ? Math.max(0.5, h * 0.5) : this.mode === "cockpit" ? 0.2 : this.insetTop && this.mode === "driver" ? 2 : 0.5, far = top ? Math.max(4000, h * 2) : 4000;
       if (this.camera.near !== near || this.camera.far !== far) { this.camera.near = near; this.camera.far = far; this.camera.updateProjectionMatrix(); }
     }
     this.renderer.render(this.scene, this.camera);

@@ -416,7 +416,7 @@ export function buildLaneGraph(lanes, { step, snap } = {}) {
   return { nodes, edges };
 }
 
-function nearestNode(graph, p) {
+export function nearestNode(graph, p) {
   let best = -1, bd = Infinity;
   graph.nodes.forEach((n, i) => { const d = dist(n, p); if (d < bd) { bd = d; best = i; } });
   return best;
