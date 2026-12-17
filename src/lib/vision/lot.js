@@ -475,10 +475,12 @@ export function routeToStall(lot, graph, stall, from = lot.entrance, { obstacle 
   // Lanes drawn by hand are followed exactly; otherwise the route is planned
   // over the open pavement between the spaces (found aisles can be incomplete).
   const manualLanes = graph.controlled || lot.lanes.some((l) => !l.auto);
-  let path = manualLanes ? routeBetween(graph, from, aisle, 6 / (lot.metersPerUnit || 1)) : gridRoute(lot, from, aisle, { ignore: stall.id, obstacle, strict });
+  // Approach cross rows from the mouth, never through the back of the target.
+  const ignore = lot.calibration?.mixedRows ? null : stall.id;
+  let path = manualLanes ? routeBetween(graph, from, aisle, 6 / (lot.metersPerUnit || 1)) : gridRoute(lot, from, aisle, { ignore, obstacle, strict });
   // Islands/buildings read from the picture are avoided; if they seem to wall
   // the space off completely, the picture was misread: plan without them.
-  if (!strict && !manualLanes && obstacle && path.length <= 2) path = gridRoute(lot, from, aisle, { ignore: stall.id });
+  if (!strict && !manualLanes && obstacle && path.length <= 2) path = gridRoute(lot, from, aisle, { ignore });
   return path.length ? [...path, stall.front, stall.centroid] : [];
 }
 

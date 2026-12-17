@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
+import { parkedScale } from "@/lib/three/parkingFit";
 import { LotScene } from "@/lib/three/lotScene";
 
 // Realistic paint colours for cars whose colour the camera could not read.
@@ -60,7 +61,7 @@ export default function Guide3D({ lot, features, scene, rect, statuses, tracks =
       if (t && t.motion === "moving") continue;
       const key = st.vehicle_id || `stall:${s.id}`;
       placed.add(key);
-      cars.push({ key, x: s.centroid.x, y: s.centroid.y, heading: s.heading, color: t?.color || paintFor(s.id), you: key === driverId });
+      cars.push({ key, x: s.centroid.x, y: s.centroid.y, heading: s.heading, scale: parkedScale(s, lot.metersPerUnit), color: t?.color || paintFor(s.id), you: key === driverId });
     }
     for (const t of tracks) {
       // Only cars the camera currently sees are drawn moving about.

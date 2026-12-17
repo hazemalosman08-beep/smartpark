@@ -112,10 +112,15 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const paused = Boolean(nav?.gps?.active && !g.driver);
   const previewing = !stationary && !g.driver && can3d; // the 2D view is the same scene, from above
   const done = previewing && progress?.id === g.target?.id ? progress?.meters || 0 : 0;
-  const next = paused ? null : nextManeuver(g.maneuvers, done);
+  const remaining = Math.max(0, g.summary.meters - done);
+  const arrived = g.arrived || Boolean(trial && previewing && g.route.length && remaining < 0.1);
+  const upcoming = paused ? null : nextManeuver(g.maneuvers, done);
+  // After turning into the bay, left/right no longer describes the approach.
+  const next = upcoming?.kind === "park" && done > upcoming.at && g.target
+    ? { ...upcoming, side:"ahead", text:"Park in " + g.target.label } : upcoming;
   const simulated = trial || nav?.test || source === "demo" || source === "test";
-  const voice = useTurnVoice({ target:g.target, next, route:g.route, unit:lot.metersPerUnit,
-    done, paused, preview:stationary, simulated, arrived:g.arrived });
+  const voice = useTurnVoice({ active:Boolean(nav), target:g.target, next, route:g.route, unit:lot.metersPerUnit,
+    paused, preview:stationary, simulated, arrived });
   const [alternates,setAlternates] = useState(false);
   const [reroute,setReroute] = useState("");
   const previous = useRef(null);
@@ -140,7 +145,6 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
     const p = pointAlong(g.route.slice(0,-2),done/lot.metersPerUnit);
     return p ? {x:p.x,y:p.y} : null;
   };
-  const remaining = Math.max(0, g.summary.meters - done);
 
   // Cars the camera sees moving: one of them is the driver being guided.
   const candidates = tracks.filter((t) => (t.state !== "lost" && t.motion === "moving") || t.vehicle_id === driverId).slice(0, 6);
@@ -220,14 +224,14 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}>
             <ManeuverIcon className="h-8 w-8 shrink-0 text-emerald-100" strokeWidth={2.6} />
             <div className="min-w-0 flex-1 leading-tight">
-              <p className="text-xl font-bold tabular-nums">{paused ? "Guidance paused" : next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No eligible space"}</p>
-              {next && <p className="text-sm font-medium text-emerald-50">{next.text}</p>}
+              <p className="text-xl font-bold tabular-nums">{paused ? "Guidance paused" : arrived ? "Arrived" : next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No eligible space"}</p>
+              {next && <p className="text-sm font-medium text-emerald-50">{arrived ? "Space " + g.target?.label : next.text}</p>}
               {reroute && <p role="status" className="mt-1 text-xs text-amber-200">{reroute}</p>}
-              {voice.error && <p role="status" className="text-xs text-amber-200">Voice unavailable</p>}
+              {voice.error && <p role="status" className="text-xs text-amber-200">Voice paused · Tap speaker to retry</p>}
             </div>
             {voice.supported && <button type="button" aria-label={voice.enabled ? "Mute directions" : "Enable voice directions"}
-              aria-pressed={voice.enabled} onClick={voice.toggle} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl aria-pressed:bg-emerald-200 aria-pressed:text-emerald-950">
-              {voice.enabled ? <Volume2 size={21} /> : <VolumeX size={21} />}
+              aria-pressed={voice.enabled} onClick={voice.toggle} className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-2xl bg-white/10 aria-pressed:bg-emerald-200 aria-pressed:text-emerald-950">
+              {voice.enabled ? <Volume2 size={21} /> : <><VolumeX size={18} /><span className="text-[10px] font-semibold">Off</span></>}
             </button>}
             <button type="button" aria-label="View settings" aria-expanded={sheetOpen && settings} onClick={toggleSettings}
               className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/10 hover:bg-white/20"><Settings2 size={21} /></button>
@@ -298,8 +302,9 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   <div className="min-w-0 flex-1">
                     {g.target ? <div className="flex flex-wrap items-center gap-x-2 text-[15px] font-medium tabular-nums">
                       <strong className="text-[22px] leading-7 text-[#54edc1]">{g.target.label}</strong>
-                      <span aria-hidden className="text-slate-500">·</span><span>{Math.round(remaining)} m</span>
-                      <span aria-hidden className="text-slate-500">·</span><span>{eta}</span>
+                      <span aria-hidden className="text-slate-500">·</span>
+                      {arrived ? <span>Arrived</span> : <><span>{Math.round(remaining)} m</span>
+                        <span aria-hidden className="text-slate-500">·</span><span>{eta}</span></>}
                     </div> : <p className="text-sm">{accessible ? "No open accessible space" : "No available space found"}</p>}
                     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-slate-300">
                       {simulated && <span className="shrink-0 rounded bg-violet-300/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-200">Simulated</span>}
@@ -313,7 +318,15 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
               {sheetOpen && <div className="max-h-[min(42dvh,370px)] overflow-auto overscroll-contain border-t border-white/10 pb-3 pt-2">
                 {settings ? <div className="space-y-3">
                   <h3 className="text-sm font-semibold">View settings</h3>
-                  {!voice.supported && <p className="text-sm text-slate-300">Voice unavailable in this browser</p>}
+                  {voice.supported ? <div className="rounded-2xl bg-white/5 px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">Voice volume · {voice.volume}%</span>
+                      <button type="button" onClick={voice.test} className="min-h-11 rounded-xl bg-emerald-300 px-3 text-sm font-semibold text-emerald-950">Test voice</button>
+                    </div>
+                    <input type="range" aria-label="Voice volume" min="5" max="100" step="5" value={voice.volume}
+                      onChange={e => voice.setVolume(Number(e.target.value))} className="block h-11 w-full accent-emerald-300" />
+                    <p className="text-xs text-slate-300">{voice.enabled ? "Adjust your phone’s media volume if needed." : "Test voice turns on spoken directions."}</p>
+                  </div> : <p className="text-sm text-slate-300">Voice unavailable in this browser</p>}
                   {nav.gps?.available && <label className="flex min-h-11 items-center gap-2 text-sm"><Navigation size={18} /> Follow my GPS
                     <input className="ml-auto h-5 w-5 accent-emerald-400" type="checkbox" checked={nav.gps.active} onChange={e => nav.gps.setFollowing(e.target.checked)} />
                   </label>}

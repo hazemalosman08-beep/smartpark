@@ -5,6 +5,7 @@
 // the camera picture (sceneFeatures) or drawn by hand, cars from the occupancy
 // and the camera tracker. Nothing is added for decoration. One lot unit is
 // lot.metersPerUnit metres; 3D units are metres (x = east, z = south, y = up).
+import { CAR, parkedScale } from "./parkingFit.js";
 import { driveFrame } from "./driveFrame.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -36,7 +37,6 @@ export const THEMES = {
 
 const BUILDING_HEIGHT = 9; // m: three storeys; the picture gives no heights
 const CURB_HEIGHT = 0.15; // m
-const CAR = { length: 4.6, width: 1.85 };
 const MAX_CARS = 1500;
 const LABEL = 0.036; // label height, share of the screen height
 const TOP_FOV = 24; // 2D view lens (degrees): close to a flat map
@@ -296,15 +296,16 @@ export class LotScene {
     this.colorStalls();
   }
 
-  /** cars: [{ key, x, y, heading, color, you }] in lot units. */
+  /** cars: [{ key, x, y, heading, scale?, color, you }] in lot units. */
   setCars(cars) {
     const seen = new Set();
     for (const c of cars) {
       seen.add(c.key);
       const prev = this.cars.get(c.key);
       const x = c.x * this.m, z = c.y * this.m, h = Number.isFinite(c.heading) ? c.heading : prev?.th ?? 0;
-      if (prev) Object.assign(prev, { tx: x, tz: z, th: h, color: c.color, you: c.you });
-      else this.cars.set(c.key, { x, z, h, tx: x, tz: z, th: h, color: c.color, you: c.you });
+      const pose = { tx: x, tz: z, th: h, color: c.color, you: c.you, scale: c.scale || 1 };
+      if (prev) Object.assign(prev, pose);
+      else this.cars.set(c.key, { x, z, h, ...pose });
     }
     for (const key of [...this.cars.keys()]) if (!seen.has(key)) this.cars.delete(key);
   }
@@ -318,6 +319,7 @@ export class LotScene {
     this.routeKey = key;
     this.data.route = route;
     this.data.target = target;
+    this.targetScale = parkedScale(target, this.m);
     // A new space: from the start. The same space, re-planned: the car carries on
     // from where it is on the new route (no jump back to the entrance).
     if (newTarget || !this.ghostPose) this.ghost = { d: 0, pause: 0 };
@@ -886,6 +888,7 @@ export class LotScene {
         car.z += (car.tz - car.z) * k;
         const dh = Math.atan2(Math.sin(car.th - car.h), Math.cos(car.th - car.h));
         car.h += dh * k;
+        one.setScalar(car.scale);
         q.setFromAxisAngle(up, -car.h);
         mtx.compose(new THREE.Vector3(car.x, 0, car.z), q, one);
         body.setMatrixAt(i, mtx);
@@ -931,6 +934,7 @@ export class LotScene {
       g.visible = true;
       g.position.set(egoPose.x, 0, egoPose.z);
       g.rotation.y = -egoPose.heading;
+      g.scale.setScalar(1 + (this.targetScale - 1) * Math.max(0, 1 - remaining / 6));
       this.ghostCar.halo.material.opacity = 0.35 + 0.35 * Math.sin(time * 4) ** 2;
       if (this.onProgress && time - (this.lastProgress || 0) > 0.25) { this.lastProgress = time; this.onProgress(this.ghost.d * this.m); }
     } else {

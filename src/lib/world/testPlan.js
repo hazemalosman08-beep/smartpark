@@ -7,6 +7,7 @@
 // gap of 3 m or more between two rows is an aisle. A lane along each end of
 // the rows joins the aisles; the entrance is the lane end nearest the driver.
 // It is an approximation for testing, not a surveyed plan.
+import { dist, pointInPolygon } from "../vision/geometry.js";
 import { eligibleSpace } from "../vision/traffic.js";
 import { readingFromSpaces } from "../campusFeeds.js";
 import { buildLaneGraph, deriveLot, pathLength, routeToStall, rowLetter } from "../vision/lot.js";
@@ -20,6 +21,31 @@ function ringOf(space) {
   if (!Array.isArray(r) || r.length < 4) return null;
   const pts = r.slice(0, -1);
   return pts.length >= 3 && pts.every((p) => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1])) ? pts : null;
+}
+
+// Keep the perimeter in order. Sorting all four corners by the lot-wide
+// y-axis turns cars sideways in transverse rows and can cross angled quads.
+function faceAisle(sp, faceDown, spaces, boundary) {
+  const r = sp.r;
+  const offset = dist(r[0], r[1]) + dist(r[2], r[3]) <= dist(r[1], r[2]) + dist(r[3], r[0]) ? 0 : 1;
+  const q = r.slice(offset).concat(r.slice(0, offset));
+  const dx = (q[0].x + q[1].x) / 2 - sp.cx, dy = (q[0].y + q[1].y) / 2 - sp.cy;
+  const across = Math.abs(dx) > Math.abs(dy);
+  // Prefer the inferred aisle. For a cross row prefer the lot interior.
+  // A neighbour immediately behind the bay beats either tie breaker.
+  const preferred = across ? dx * sp.cx < 0 : (dy > 0) === faceDown;
+  const nearby = spaces.filter(o => o !== sp && Math.abs(o.cx-sp.cx) < 10 && Math.abs(o.cy-sp.cy) < 10);
+  function score(sign) {
+    let value = (sign > 0) === preferred ? 1 : 0;
+    for (const gap of [0.8, 2.1]) {
+      const d = sign * (1 + gap / Math.max(0.01, Math.hypot(dx, dy)));
+      const pt = { x: sp.cx + dx * d, y: sp.cy + dy * d };
+      if (boundary.length && !pointInPolygon(pt, boundary)) value -= 2;
+      if (nearby.some(o => pointInPolygon(pt, o.r))) value -= 6;
+    }
+    return value;
+  }
+  return { across, points: score(1) > score(-1) ? q : [q[2],q[3],q[0],q[1]] };
 }
 
 /**
@@ -41,12 +67,19 @@ export function planFromWorldLot(lot, from = null) {
   // The spaces' long side, averaged (angles doubled, so opposite directions agree).
   let sx = 0, sy = 0;
   const spaces = rings.map((s) => {
-    const q = s.pts.map(toM);
+    let q = s.pts.map(toM);
     let best = null;
     for (let i = 0; i < q.length; i += 1) {
       const a = q[i], b = q[(i + 1) % q.length];
       const len = Math.hypot(b.x - a.x, b.y - a.y);
       if (!best || len > best.len) best = { len, ang: Math.atan2(b.y - a.y, b.x - a.x) };
+    }
+    // The guide needs four corners, including for outlines with extra vertices.
+    if (q.length !== 4) {
+      const u = Math.cos(best.ang), v = Math.sin(best.ang);
+      const xs = q.map(p => u*p.x + v*p.y), ys = q.map(p => u*p.y - v*p.x);
+      const a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
+      q = [[a,c],[b,c],[b,d],[a,d]].map(([x,y]) => ({ x:u*x-v*y, y:v*x+u*y }));
     }
     sx += Math.cos(2 * best.ang); sy += Math.sin(2 * best.ang);
     return { id: s.id, q, rules: s.rules };
@@ -90,14 +123,17 @@ export function planFromWorldLot(lot, from = null) {
 
   // Stalls: front edge (the aisle side) first, as the guide expects.
   const stallsM = [];
+  const boundary = Array.isArray(lot.ring) && lot.ring.length >= 3 && lot.ring.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+    ? lot.ring.map(toM).map(rot) : [];
+  let mixedRows = false;
   rows.forEach((row, ri) => {
     const letter = rowLetter(ri);
     const aisle = aisles.reduce((a, y) => (Math.abs(y - row.y) < Math.abs(a - row.y) ? y : a), aisles[0]);
     const faceDown = aisle > row.y;
     row.items.sort((a, b) => a.cx - b.cx).forEach((sp, k) => {
-      const pts = [...sp.r].sort((a, b) => (faceDown ? b.y - a.y : a.y - b.y)); // front two first
-      const front = pts.slice(0, 2).sort((a, b) => a.x - b.x), back = pts.slice(2, 4).sort((a, b) => b.x - a.x);
-      stallsM.push({ ...sp.rules, id: `${letter}${k + 1}-${(sp.id || `${ri}-${k}`).replace(/[^A-Za-z0-9]/g, "").slice(-8)}`, row: letter, index: k + 1, label: `${letter}${k + 1}`, ptsM: [...front, ...back] });
+      const { across, points } = faceAisle(sp, faceDown, spaces, boundary);
+      mixedRows ||= across;
+      stallsM.push({ ...sp.rules, id: `${letter}${k + 1}-${(sp.id || `${ri}-${k}`).replace(/[^A-Za-z0-9]/g, "").slice(-8)}`, row: letter, index: k + 1, label: `${letter}${k + 1}`, ptsM: points });
     });
   });
 
@@ -117,7 +153,10 @@ export function planFromWorldLot(lot, from = null) {
     aspect: W / H,
     ground: { quad: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }], width: W, length: H },
     stalls: stallsM.map(({ ptsM, ...st }) => ({ ...st, poly: ptsM.map(pc) })),
-    lanes: lanes.map((l) => ({ ...l, points: l.points.map(pc) })),
+    // A cross row can interrupt an inferred straight lane. In that case
+    // let the open-pavement router find a path around the mapped bays.
+    mixedRows,
+    lanes: lanes.map((l) => ({ ...l, auto: mixedRows, points: l.points.map(pc) })),
     entrance: pc(entranceM),
     test: true,
     // How to put a GPS point on this plan (phoneOnPlan).
@@ -152,11 +191,17 @@ export function testFeedFor(lot, from = null, now = Date.now(), pick = Math.rand
  * 80% of the longest drive) so the guide has real turns to show. */
 export function testTarget(calibration, pick = Math.random, eligible = () => true) {
   const lot = deriveLot(calibration), graph = buildLaneGraph(lot.lanes);
+  // Limit expensive pavement searches when sampling a random demo target.
+  // Building-based selection still evaluates every eligible space.
   const step = Math.max(1, Math.floor(lot.stalls.length / 250));
   const runs = [];
   for (let i = 0; i < lot.stalls.length; i += step) {
     const st = lot.stalls[i];
     if (!eligibleSpace(st) || !eligible(st)) continue;
+    if (calibration.mixedRows) {
+      runs.push([st.id, dist(lot.entrance, st.centroid)]);
+      continue;
+    }
     const r = routeToStall(lot, graph, st);
     if (r.length > 2) runs.push([st.id, pathLength(r)]);
   }
@@ -164,5 +209,11 @@ export function testTarget(calibration, pick = Math.random, eligible = () => tru
   const far = Math.max(...runs.map((x) => x[1]));
   const mid = runs.filter((x) => x[1] >= far * 0.4 && x[1] <= far * 0.8);
   const from = mid.length ? mid : runs;
-  return from[Math.min(from.length - 1, Math.floor(pick() * from.length))][0];
+  const index = Math.min(from.length - 1, Math.floor(pick() * from.length));
+  if (!calibration.mixedRows) return from[index][0];
+  for (const [id] of [...from.slice(index), ...from.slice(0, index), ...runs.filter(r => !from.includes(r))]) {
+    const st = lot.stalls.find(s => s.id === id);
+    if (routeToStall(lot, graph, st, lot.entrance, { strict:true }).length > 2) return id;
+  }
+  return null;
 }
