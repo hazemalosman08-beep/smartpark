@@ -9,7 +9,6 @@
 // It is an approximation for testing, not a surveyed plan.
 import { readingFromSpaces } from "../campusFeeds.js";
 import { buildLaneGraph, deriveLot, pathLength, routeToStall, rowLetter } from "../vision/lot.js";
-import { buildManeuvers } from "../vision/navigation.js";
 
 const M_LAT = 110540;
 const mLon = (lat) => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -158,43 +157,4 @@ export function testTarget(calibration, pick = Math.random) {
   const mid = runs.filter((x) => x[1] >= far * 0.4 && x[1] <= far * 0.8);
   const from = mid.length ? mid : runs;
   return from[Math.min(from.length - 1, Math.floor(pick() * from.length))][0];
-}
-
-/** A point on a test plan (lot units, metres) back on the map: [lon, lat]. */
-export function planToGeo(calibration, p) {
-  const g = calibration?.geo;
-  if (!g || !p) return null;
-  const xr = p.x + g.x0, yr = p.y + g.y0, c = Math.cos(g.turn), s = Math.sin(g.turn);
-  const mx = xr * c + yr * s, my = -xr * s + yr * c;
-  return [g.lon0 + mx / mLon(g.lat0), g.lat0 - my / M_LAT];
-}
-
-const derived = new WeakMap();
-/**
- * Directions to a space for World's map: the route as a line on the map, the
- * space's outline, the next turn and how far. at: [lon, lat] of the phone (in
- * or next to the lot), else the route starts at the plan's entrance.
- */
-export function testRoute(calibration, targetId, at = null) {
-  if (!calibration) return null;
-  let d = derived.get(calibration);
-  if (!d) { const lot = deriveLot(calibration); d = { lot, graph: buildLaneGraph(lot.lanes) }; derived.set(calibration, d); }
-  const { lot, graph } = d;
-  const st = lot.stalls.find((x) => x.id === targetId) || lot.stalls[0];
-  if (!st) return null;
-  const me = phoneOnPlan(calibration, at);
-  const route = routeToStall(lot, graph, st, me || lot.entrance);
-  if (!route || route.length < 2) return null;
-  const meters = pathLength(route) * lot.metersPerUnit;
-  const steps = buildManeuvers(route, st, lot.metersPerUnit);
-  const next = steps.find((m) => m.at > 4) || steps[steps.length - 1] || null;
-  const geo = (p) => planToGeo(calibration, p);
-  return {
-    label: st.label, meters, fromPhone: Boolean(me),
-    line: route.map(geo),
-    space: [...st.poly, st.poly[0]].map(geo),
-    start: geo(route[0]),
-    next: next && { kind: next.kind, text: next.text, in: Math.max(0, Math.round(next.at)) },
-    arrived: meters < 6,
-  };
 }

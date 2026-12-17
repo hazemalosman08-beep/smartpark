@@ -89,18 +89,3 @@ test("test mode: the phone's GPS lands on the right place in the plan (route sta
   const graph = buildLaneGraph(lot.lanes), mid = phoneOnPlan(cal, lot4.pos);
   assert.ok(routeToStall(lot, graph, lot.stalls[5], mid).length >= 2, "a route from inside the lot");
 });
-
-test("test mode on World's map: the route and the space are drawn back on the map", async () => {
-  const { planToGeo, testRoute } = await import("../../src/lib/world/testPlan.js");
-  const lot4 = LOTS.find((l) => l.name === "Lot 4");
-  const f = testFeedFor(lot4, null, 1000, () => 0.5);
-  const back = phoneOnPlan(f.calibration, planToGeo(f.calibration, { x: 30, y: 20 }));
-  assert.ok(Math.hypot(back.x - 30, back.y - 20) < 0.01, "plan → map → plan");
-  const r = testRoute(f.calibration, f.targetId, lot4.pos);
-  assert.ok(r.fromPhone && r.line.length >= 2 && r.space.length === 5 && r.next?.text, JSON.stringify(r.next));
-  // The space drawn on the map is where World has it (within a metre or two).
-  const ring = lot4.spaces.find((s) => f.targetId.endsWith(String(s.properties.id).replace(/[^A-Za-z0-9]/g, "").slice(-8))).geometry.coordinates[0];
-  const mid = (pts) => [pts.slice(0, -1).reduce((a, p) => a + p[0], 0) / (pts.length - 1), pts.slice(0, -1).reduce((a, p) => a + p[1], 0) / (pts.length - 1)];
-  const [a, b] = [mid(r.space), mid(ring)];
-  assert.ok(Math.hypot((a[0] - b[0]) * 81900, (a[1] - b[1]) * 111320) < 2);
-});
