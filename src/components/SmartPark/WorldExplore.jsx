@@ -1,3 +1,4 @@
+import { approachFix } from "@/lib/world/mapMatching";
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { mountSmartPark } from "@/lib/world/vendor/mountSmartPark.js";
@@ -10,7 +11,7 @@ import { parkingDestination } from "@/lib/world/parkingTarget";
 import worldStyle from "./driverWorld.css?inline";
 import { readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
-import { directionsDemo } from "@/lib/world/directionsDemo";
+import { directionsDemo, takeDemoSpace } from "@/lib/world/directionsDemo";
 import { testFeedFor } from "@/lib/world/testPlan";
 import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
@@ -31,11 +32,6 @@ const BuildingSearch = lazy(() => import("./BuildingSearch"));
 const KIND = { mapped: "OpenStreetMap outline", traced: "traced from a photo", manual: "drawn by hand", detected: "detected" };
 const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual: "manual rows", proposed: "proposed layout (hypothetical)", inferred: "inferred (hidden)" };
 
-// "Park here" opens the guide the moment the phone is in the lot: inside its
-// outline (with a little room for GPS error), or this close to a lot with only a pin.
-const IN_LOT_M = 15;
-const PIN_ONLY_M = 60;
-const inLot = (at, lot) => { const d = distToLot(at, lot); return lot?.ring?.length >= 4 ? d <= IN_LOT_M : d <= PIN_ONLY_M; };
 const ARMED_KEY = "smartpark.parkHere";
 const VIEW_KEY = "smartpark.worldView"; // the last map view, to reopen where the driver was
 const WIDE_VIEW = { center: [-83.25, 42.45], zoom: 10.3, pitch: 0, bearing: 0 }; // Metro Detroit, when there is nothing better
@@ -89,14 +85,6 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     setNear(b);
   };
   const [inside, setInside] = useState(null); // the camera lot open in the live view
-  // Test guide: the phone's GPS is the driver's car, so the route starts where they are.
-  const [phonePos, setPhonePos] = useState(null);
-  const insideTest = Boolean(inside?.test);
-  useEffect(() => {
-    if (!insideTest || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
-    const id = navigator.geolocation.watchPosition((q) => setPhonePos([q.coords.longitude, q.coords.latitude]), () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
-    return () => navigator.geolocation.clearWatch(id);
-  }, [insideTest]);
   const [state, setState] = useState("loading"); // loading | ready | error
   const [error, setError] = useState("");
   const [lot, setLot] = useState(null); // the selected World lot
@@ -390,7 +378,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   };
   const testDrive = l => {
     const target = nearby[0]?.lot || l;
-    setTrial(directionsDemo(target, null, Math.random, destinationFor(target)) || directionsDemo());
+    const start = () => setTrial(directionsDemo(target, null, Math.random, destinationFor(target)) || directionsDemo());
+    if (target) requireAccess(target,start,"park");
+    else start();
   };
   const lotsRef = useRef([]);
   lotsRef.current = worldLots;
@@ -440,11 +430,16 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   // Where the phone is right now: [lon, lat], or null (no GPS, refused or too slow).
   // Our own limit too: a phone's timeout doesn't count the time a permission
   // prompt is open (or stuck), so the check could otherwise wait forever.
-  const locateOnce = (limit = 12000) => new Promise((done) => {
+  const locateOnce = (lot, limit = 12000) => new Promise((done) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) { done(null); return; }
     const stop = setTimeout(() => done(null), limit);
     const end = (v) => { clearTimeout(stop); done(v); };
-    navigator.geolocation.getCurrentPosition((q) => { fixRef.current = [q.coords.longitude, q.coords.latitude]; end(fixRef.current); }, () => end(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+    navigator.geolocation.getCurrentPosition(q => {
+      if (!lot) { end([q.coords.longitude,q.coords.latitude]); return; }
+      const fix = approachFix(q,apiRef.current?.map,lot);
+      fixRef.current = fix?.point || null;
+      end(fix);
+    }, () => end(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
   });
   const checkRef = useRef(0); // which "Park here" check is running (Cancel ends it)
   // "Park here": already in range, straight into the lot. Not yet: directions in
@@ -452,7 +447,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const startParkHere = (l) => requireAccess(l, () => beginParking(l), "park");
   const beginParking = async (l) => {
     if (!l) return;
-    const rec = { source: "world", destination: destinationFor(l), lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
+    const rec = { source: "world", access:l.access, destination: destinationFor(l), lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
     setArmed(null);
     setMe(null);
     setArrived(null);
@@ -461,24 +456,28 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const run = ++checkRef.current;
     // Asked, but never waited on: an unanswered prompt must not hold up directions.
     if (typeof Notification !== "undefined" && Notification.permission === "default") { try { Notification.requestPermission().catch(() => {}); } catch { /* old browsers */ } }
-    const here = await locateOnce();
+    const here = await locateOnce(rec);
     if (run !== checkRef.current) return; // cancelled
     setChecking("");
-    if (here && inLot(here, rec)) { arrive(rec, false); return; }
+    if (here?.arrived) { arrive(rec, false, true); return; }
     // Not in the lot yet: SmartPark waits and opens the guide the moment the
     // phone enters it. Directions stay a quiet link of their own (a tap of its
     // own, so phones don't block it or leave a blank page).
     setMe(here);
     setArmed(rec);
   };
-  function arrive(a, notify = true) {
+  function arrive(a, notify = true, gps = false) {
     const l = worldLots.find((x) => x.id === a.lotId);
     const lv = l ? liveMap.get(l.id) : null;
     if (l) selectLot(apiRef.current, l);
     const info = lv?.test ? lv : lv && availability(lv.feed);
     const text = info ? availabilityText(info) : "No camera here. Check signs and look for an open space.";
     const feed = info?.stale ? null : lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
-    if (feed) { setArrived(null); setInside({ ...feed, destination: a.destination || destinationFor(l) }); }
+    if (feed) {
+      const open = () => { setArrived(null); setInside({ ...feed, gps, destination:a.destination || destinationFor(l) }); };
+      if (l.access === "no" || l.access !== a.access) requireAccess(l,open,"park");
+      else open();
+    }
     else setArrived({ ...a, text });
     if (notify) notifyArrived(a.name + " · " + text);
   }
@@ -492,23 +491,33 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       else new Notification("You're here: SmartPark is guiding you", opts);
     } catch { /* not allowed */ }
   };
-  const [me, setMe] = useState(null); // [lon, lat] from the phone's GPS, only while waiting
+  const [me, setMe] = useState(null); // Road match while waiting for arrival
   useEffect(() => {
     if (trial || !armed || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
-    const id = navigator.geolocation.watchPosition((p) => { fixRef.current = [p.coords.longitude, p.coords.latitude]; setMe(fixRef.current); }, () => setMe(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    const id = navigator.geolocation.watchPosition(p => {
+      const fix = approachFix(p,apiRef.current?.map,armed);
+      fixRef.current = fix?.point || null;
+      setMe(fix);
+    }, () => setMe(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     return () => navigator.geolocation.clearWatch(id);
   }, [armed, trial]);
-  const armedAway = armed && me ? distToLot(me, armed) : null;
+  const armedAway = armed && me ? distToLot(me.point, armed) : null;
   useEffect(() => {
-    if (trial || !armed || !me || !inLot(me, armed)) return;
+    if (trial || !armed || !me?.arrived || Date.now()-me.timestamp > 10000) return;
     setArmed(null);
-    arrive(armed);
+    arrive(armed, true, true);
   }, [armed, me, worldLots, liveMap, trial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // World's own lot panel: its "Drive here" (a drive simulator) becomes
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
+  const openLive = (l, feed) => {
+    if (!l || !feed) return;
+    const open = () => setInside({ ...feed, destination:destinationFor(l) });
+    if (staff) open();
+    else requireAccess(l,open,"park");
+  };
   const actRef = useRef({});
-  actRef.current = { refresh: actRef.current.refresh, mapsApp, dirUrl, setAskMaps, startParkHere, requireAccess, lot, liveMap, testDrive, openLive: (l, feed) => setInside({ ...feed, destination: destinationFor(l) }) };
+  actRef.current = { refresh: actRef.current.refresh, mapsApp, dirUrl, setAskMaps, startParkHere, requireAccess, lot, liveMap, testDrive, openLive };
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
     if (state !== "ready" || !doc?.body) return undefined;
@@ -1035,7 +1044,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
               {!staff && mapsApp && (
                 <p className="mt-1 text-[11px] text-neutral-500">&quot;Take me here&quot; opens {MAPS_APPS.find((m) => m.id === mapsApp)?.label || mapsApp} · <button type="button" onClick={resetMapsApp} className="text-brand-300 underline">Change</button></p>
               )}
-              {live && !live.stale && <button type="button" onClick={() => setInside({ ...(live.test ? testFeedFor(lot, fixRef.current) : live.feed), destination: destinationFor(lot) })} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
+              {live && !live.stale && <button type="button" onClick={() => openLive(lot, live.test ? testFeedFor(lot,fixRef.current) : live.feed)} className="mt-2 rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">{live.test ? "Open the test guide" : "See the live lot"}</button>}
               {bay && <p className="mt-1 rounded bg-white/5 px-2 py-1 text-xs text-neutral-300">Space {bay.properties?.id} · {bay.properties?.source || "source not given"} · status {bay.properties?.status || "unknown"}{bay.properties?.reviewRequired ? " · needs review" : ""}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {staff && <button type="button" onClick={openReview} disabled={state !== "ready"} className="rounded-md bg-brand-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-400 disabled:opacity-40">Scan / review this lot</button>}
@@ -1077,13 +1086,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {trial && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] grid place-items-center bg-[#0b111b] text-sm text-white">Opening directions test…</div>}>
           <LiveLotView key={trial.targetId} feed={trial} onBack={endTrial}
-            trip={{ targetId: trial.targetId, onShuffle: () => setTrial(directionsDemo(null, trial)) }} />
+            trip={{ targetId: trial.targetId, onTaken: id => setTrial(t => takeDemoSpace(t,id)),
+              onShuffle: () => setTrial(directionsDemo(null, trial)) }} />
         </Suspense>
       )}
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} phone={inside.test ? phonePos || fixRef.current : null} />
+            <LiveLotView feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
           </div>
         </Suspense>
       )}

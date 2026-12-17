@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { eligibleSpace } from "@/lib/vision/traffic";
 import { recommendStall, routeToStall, walkDistance } from "@/lib/vision/lot";
 import { buildManeuvers, routeSummary } from "@/lib/vision/navigation";
 import { WALK_SPEED_MPS, walkPlanner } from "@/lib/vision/walking";
@@ -37,15 +38,15 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   const seen = driverId ? tracks.find((t) => t.vehicle_id === driverId && t.ground) || null : null;
   const lastSeen = useRef(null);
   if (seen && seen.state !== "lost") lastSeen.current = { track: seen, at: Date.now() };
-  const recent = lastSeen.current && lastSeen.current.track.vehicle_id === driverId && Date.now() - lastSeen.current.at < 15000;
+  const recent = driverId !== "Your phone" && lastSeen.current && lastSeen.current.track.vehicle_id === driverId && Date.now() - lastSeen.current.at < 15000;
   const driver = seen && seen.state !== "lost" ? seen : recent ? { ...lastSeen.current.track, stale: true, lastSeenAt: lastSeen.current.at } : null;
   const occupiedKey = lot.stalls.map((s) => ({ occupied: 1, unknown: 2 }[statuses?.get(s.id)?.status] || 0)).join("");
   // The space picked on the campus map ("Take me there"), while it is free;
   // else the guide's own best space.
   const best = useMemo(() => {
-    if (requireTarget) return lot.stalls.find(s => s.id === targetId && !s.blocked && s.kind !== "reserved"
-      && (s.kind === "accessible") === accessible && statuses?.get(s.id)?.status === "free") || null;
-    const picked = targetId && !accessible ? lot.stalls.find((s) => s.id === targetId && !s.blocked && !["accessible", "reserved"].includes(s.kind) && statuses?.get(s.id)?.status === "free") : null;
+    const picked = targetId ? lot.stalls.find(s => s.id === targetId && eligibleSpace(s, accessible)
+      && statuses?.get(s.id)?.status === "free") : null;
+    if (requireTarget) return picked || null;
     return picked || recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible });
   }, [navLot, graph, fromEntrance, occupiedKey, accessible, targetId, requireTarget]);
 
@@ -55,7 +56,7 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   const [notice, setNotice] = useState(null);
   const heldStall = held ? lot.stalls.find((s) => s.id === held) : null;
   useEffect(() => {
-    if (!driverId) { setHeld(null); return; }
+    if (!driverId || requireTarget) { setHeld(null); return; }
     if (!heldStall) { setHeld(best?.id || null); return; }
     const st = statuses?.get(heldStall.id);
     if (st?.status !== "free" && st?.vehicle_id !== driverId) {
@@ -64,7 +65,7 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
         setHeld(best.id);
       } else setHeld(null);
     }
-  }, [driverId, best?.id, occupiedKey, heldStall?.id]);
+  }, [driverId, best?.id, occupiedKey, heldStall?.id, requireTarget]);
   useEffect(() => { setHeld(null); }, [destinationId, accessible]);
   useEffect(() => {
     if (!notice) return undefined;
@@ -72,7 +73,7 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
     return () => clearTimeout(t);
   }, [notice]);
 
-  const target = driverId ? heldStall || best : best;
+  const target = driverId && !requireTarget ? heldStall || best : best;
 
   // Route from the driver's live position (re-planned every metre or so),
   // otherwise from the entrance.
@@ -81,8 +82,8 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   const route = useMemo(() => {
     const from = driver?.ground || lot.entrance;
     if (!target || !from) return [];
-    return routeToStall(navLot, graph, target, from, { obstacle });
-  }, [navLot, graph, target?.id, fromKey, obstacle]);
+    return routeToStall(navLot, graph, target, from, { obstacle, strict:requireTarget });
+  }, [navLot, graph, target?.id, fromKey, obstacle, requireTarget]);
 
   const maneuvers = useMemo(() => buildManeuvers(route, target, lot.metersPerUnit), [route, target, lot.metersPerUnit]);
   const summary = useMemo(() => routeSummary(route, lot.metersPerUnit), [route, lot.metersPerUnit]);

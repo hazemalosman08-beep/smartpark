@@ -1,6 +1,7 @@
 // Traffic simulation on the real lot plan: cars enter at the entrance, drive the
 // drawn lanes to a free stall, pull in, stay a while, back out and leave by the
 // exit. Used when no camera is running, so the plan can be explored and demoed.
+import { eligibleSpace } from "./traffic.js";
 import { dist } from "./geometry.js";
 import { gridRoute, routeBetween, routeToStall } from "./lot.js";
 import { makeVehicleId } from "../vehicleSessions.js";
@@ -66,7 +67,7 @@ export function createSimulation(lot, graph, { fill = 0.55, arrivalsPerMinute = 
   }
 
   function pickStall() {
-    const free = lot.stalls.filter((s) => !reserved.has(s.id));
+    const free = lot.stalls.filter(s => eligibleSpace(s) && !reserved.has(s.id));
     if (!free.length || !lot.entrance) return null;
     if (rank) return free.reduce((best, s) => (rank(s) < rank(best) ? s : best));
     // Drivers mostly take one of the closest few free stalls.
@@ -79,9 +80,9 @@ export function createSimulation(lot, graph, { fill = 0.55, arrivalsPerMinute = 
   function spawn(events, now) {
     const stall = pickStall();
     if (!stall) return;
-    reserved.add(stall.id);
     const path = routeToStall(lot, graph, stall);
     if (path.length < 2) return;
+    reserved.add(stall.id);
     const agent = {
       key: `sim${key++}`,
       vehicle_id: nextId(),
@@ -107,8 +108,9 @@ export function createSimulation(lot, graph, { fill = 0.55, arrivalsPerMinute = 
     const target = lot.exit || lot.entrance;
     // Same rule as arriving cars: hand-drawn lanes if any, otherwise around the
     // parking spaces over open pavement.
-    const manualLanes = lot.lanes.some((l) => !l.auto);
+    const manualLanes = graph.controlled || lot.lanes.some((l) => !l.auto);
     const out = manualLanes ? routeBetween(graph, aisle, target) : gridRoute(lot, aisle, target);
+    if (!out.length) return;
     agent.path = [{ ...s.centroid }, aisle, ...out.slice(1)];
     agent.seg = 0;
     agent.reverseUntil = 1; // back out of the stall

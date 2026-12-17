@@ -1,3 +1,4 @@
+import { direction } from "@/lib/vision/traffic";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, Eraser, FileVideo, Grid3x3, Loader2, MapPin, Pause, Play, Route, ScanSearch,
   Smartphone, Sparkles, Square, SquareDashed, Trash2, Video, VideoOff, LogOut as ExitIcon,
@@ -29,6 +30,7 @@ const TOOLS = {
   fill: { label: "Fill missed row", icon: Wand2, points: 0, color: "#a3e635", hint: ["Click inside a row of spaces the app missed: the whole row is filled from its painted lines. Click again for another row."] },
   row: { label: "Add row of spaces", icon: Grid3x3, points: 4, color: "#22d3ee", hint: ["Click the front-left corner of the row (aisle side)", "Front-right corner", "Back-right corner", "Back-left corner"] },
   stall: { label: "Single stall", icon: Square, points: 4, color: "#22d3ee", hint: ["Front-left corner (aisle side)", "Front-right corner", "Back-right corner", "Back-left corner"] },
+  direction: { label: "Aisle direction", icon: Route, points: 0, color: "#fbbf24", hint: ["Tap a lane to cycle through forward, reverse and two-way travel"] },
   lane: { label: "Driving lane", icon: Route, points: Infinity, color: "#60a5fa", hint: ["Click along the centre of the lane, in driving direction. Double-click or press Enter to finish."] },
   entrance: { label: "Entrance", icon: MapPin, points: 1, color: "#4ade80", hint: ["Click where cars enter the lot"] },
   building: { label: "Building", icon: Building2, points: 1, color: "#fbbf24", hint: ["Click a building entrance drivers walk to. Each click adds one destination (drivers choose on the Driver tab); the guide picks the free space with the shortest walk."] },
@@ -692,6 +694,17 @@ export default function LiveCamera({
     if (!tool) return;
     e.preventDefault();
     const p = pointFrom(e);
+    if (tool === "direction") {
+      const lanes = calRef.current.lanes;
+      const hit = lanes.map(l => ({ l, d: Math.min(...l.points.slice(1).map((b,i) => projectOnSegment(p,l.points[i],b).distance)) }))
+        .sort((a,b) => a.d-b.d)[0];
+      if (!hit || hit.d > 2) { setNotice("Tap a marked lane to change its direction."); return; }
+      const lane = hit.l;
+      const oneWay = direction(lane) === 1 ? -1 : direction(lane) === -1 ? false : true;
+      update({ lanes:lanes.map(l => l === lane ? { ...l, oneWay, auto:false } : l) });
+      setNotice(oneWay ? "One-way aisle. Follow the arrows." : "Two-way aisle.");
+      return;
+    }
     if (tool === "fill") {
       const el = mediaRef.current();
       if (!mediaReady(el)) return;
@@ -890,6 +903,19 @@ export default function LiveCamera({
             onDoubleClick={() => (tool === "lane" || tool === "outline") && finishLane(draft.slice(0, -1).length >= 2 ? draft.slice(0, -1) : draft)}
           >
             <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
+            {(tool === "lane" || tool === "direction") &&
+              <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <defs><marker id="sp-flow" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#ffcc41" /></marker></defs>
+                {calibration.lanes.map((lane,i) => {
+                  const dir = direction(lane);
+                  const pts = dir < 0 ? [...lane.points].reverse() : lane.points;
+                  return pts.slice(1).map((b,j) => {
+                    const a = pts[j];
+                    return <polyline key={i+"-"+j} points={[[a.x,a.y],[(a.x+b.x)/2,(a.y+b.y)/2],[b.x,b.y]].join(" ")}
+                      fill="none" stroke={dir ? "#ffcc41" : "#60a5fa"} strokeWidth=".65" markerMid={dir ? "url(#sp-flow)" : undefined} />;
+                  });
+                })}
+              </svg>}
           </div>
         )}
 

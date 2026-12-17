@@ -1,4 +1,5 @@
 import { autoToPlacement, toCampus } from "../feedPlacement.js";
+import { eligibleSpace } from "../vision/traffic.js";
 import { buildLaneGraph, deriveLot, distancesFrom, nearestNode, routeToStall } from "../vision/lot.js";
 import { distM, distToLot, lotPoint, nearestOnRing } from "./worldHost.js";
 
@@ -51,7 +52,8 @@ function projector(feed) {
 
 // Rank every eligible bay, even on large lots. Straight-line distances are
 // estimates to a footprint (or its pin), not pedestrian routes.
-export function closestSpace(feed, destination, statuses, lot = deriveLot(feed.calibration), graph = buildLaneGraph(lot.lanes), accessible = false) {
+export function closestSpace(feed, destination, statuses, lot = deriveLot(feed.calibration), graph = buildLaneGraph(lot.lanes), accessible = false, options = {}) {
+  const { from = lot.entrance, preferred, fallback = false, limit = 1 } = options;
   const project = projector(feed);
   const geo = project && coord(destination?.centre);
   let local = null, nearest = Infinity;
@@ -64,24 +66,33 @@ export function closestSpace(feed, destination, statuses, lot = deriveLot(feed.c
       }
     }
   }
-  if (!geo && !local) return null;
-  const table = lot.lanes.some(l => !l.auto) && graph.nodes.length ? distancesFrom(graph, lot.entrance) : null;
+  if (!geo && !local && !fallback) return null;
+  const table = !graph.controlled && lot.lanes.some(l => !l.auto) && graph.nodes.length ? distancesFrom(graph, from) : null;
   const candidates = [];
   for (const st of lot.stalls) {
-    if (st.blocked || st.kind === "reserved" || (st.kind === "accessible") !== accessible || statuses.get(st.id)?.status !== "free") continue;
+    const status = statuses.get(st.id);
+    if (!from || !eligibleSpace(st, accessible) || status?.status !== "free" || status.changing || status.held) continue;
     if (table) {
       const aisle = { x: st.front.x + 0.35*(st.front.x-st.back.x), y: st.front.y + 0.35*(st.front.y-st.back.y) };
       if (!Number.isFinite(table[nearestNode(graph, aisle)])) continue;
     }
     const d = geo ? atBuilding(project(st.centroid), destination)
-      : Math.hypot(st.centroid.x-local.x, st.centroid.y-local.y) * lot.metersPerUnit;
+      : Math.hypot(st.centroid.x-(local || from).x, st.centroid.y-(local || from).y) * lot.metersPerUnit;
     if (Number.isFinite(d)) candidates.push({ st, d });
   }
-  candidates.sort((a,b) => a.d - b.d);
-  const result = candidates.find(({st}) => routeToStall(lot, graph, st).length > 2);
+  // Keep an accepted space while it is free and reachable. Sort backups
+  // by the same building distance, without generating a route for every bay.
+  candidates.sort((a,b) => Number(b.st.id === preferred) - Number(a.st.id === preferred) || a.d - b.d);
+  const picks = [];
+  for (const {st,d} of candidates) {
+    if (routeToStall(lot, graph, st, from, { strict:true, obstacle:options.obstacle }).length <= 2) continue;
+    picks.push({ id:st.id, label:st.label, meters:geo || local ? d : null });
+    if (picks.length >= limit) break;
+  }
+  const [result, ...alternatives] = picks;
   return {
-    targetId: result?.st.id || null, meters: result?.d ?? null,
-    name: geo ? destination.name : local.name, automatic: geo ? destination.automatic : !destination || destination.automatic,
+    targetId: result?.id || null, meters: result?.meters ?? null, alternatives,
+    name: geo ? destination.name : local?.name, automatic: geo ? destination.automatic : !destination || destination.automatic,
     destinationId: local?.id || null,
   };
 }

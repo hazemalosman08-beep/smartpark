@@ -6,6 +6,7 @@
 //   * with a ground calibration (four lot corners + real size) the picture is
 //     rectified with a homography, so the plan is metric and undistorted;
 //   * without one, the frame itself is used (aspect ratio preserved).
+import { attachTrip, closedLane, direction, eligibleSpace, trafficGraph } from "./traffic.js";
 import {
   applyHomography, boxToPolygon, center, clamp, dist, homographyFromPoints, invertHomography,
   hungarian, pointInPolygon, polygonArea, polygonCentroid, polygonOverlapArea, projectOnSegment,
@@ -360,6 +361,7 @@ export function stallUnder(stalls, box, view = "angled") {
 // Routing along the drawn lanes (lot space).
 
 export function buildLaneGraph(lanes, { step, snap } = {}) {
+  if (lanes.some(l => direction(l) || closedLane(l))) return trafficGraph(lanes);
   const nodes = [];
   const edges = new Map();
   const add = (a, b) => {
@@ -422,10 +424,15 @@ export function nearestNode(graph, p) {
   return best;
 }
 
-export function routeBetween(graph, from, to) {
-  if (!graph.nodes.length || !from || !to) return from && to ? [from, to] : [];
-  const start = nearestNode(graph, from);
-  const goal = nearestNode(graph, to);
+export function routeBetween(graph, from, to, limit = Infinity) {
+  if (!from || !to) return [];
+  if (graph.controlled) {
+    graph = attachTrip(graph, from, to, limit);
+    if (!graph) return [];
+  }
+  if (!graph.nodes.length) return [from, to];
+  const start = graph.start ?? nearestNode(graph, from);
+  const goal = graph.goal ?? nearestNode(graph, to);
   const distTo = new Float64Array(graph.nodes.length).fill(Infinity);
   const prev = new Int32Array(graph.nodes.length).fill(-1);
   const done = new Uint8Array(graph.nodes.length);
@@ -439,9 +446,13 @@ export function routeBetween(graph, from, to) {
       if (distTo[u] + w < distTo[v]) { distTo[v] = distTo[u] + w; prev[v] = u; }
     }
   }
-  if (!Number.isFinite(distTo[goal])) return [from, to];
+  if (!Number.isFinite(distTo[goal])) return [];
   const path = [];
   for (let u = goal; u >= 0; u = prev[u]) path.unshift(graph.nodes[u]);
+  // A GPS fix between sampled nodes may be a few centimetres ahead of
+  // the first node. Remove the backwards stub before computing turn prompts.
+  if (path.length >= 2 && projectOnSegment(from,path[0],path[1]).distance < 1e-5) path.shift();
+  if (path.length >= 2 && projectOnSegment(to,path.at(-2),path.at(-1)).distance < 1e-5) path.pop();
   return simplifyPath([from, ...path, to]);
 }
 
@@ -458,17 +469,17 @@ function simplifyPath(points) {
 }
 
 // The route a driver takes to a stall: lanes to the point in front of it, then in.
-export function routeToStall(lot, graph, stall, from = lot.entrance, { obstacle = null } = {}) {
+export function routeToStall(lot, graph, stall, from = lot.entrance, { obstacle = null, strict = false } = {}) {
   if (!stall || !from) return [];
   const aisle = { x: stall.front.x + (stall.front.x - stall.back.x) * 0.35, y: stall.front.y + (stall.front.y - stall.back.y) * 0.35 };
   // Lanes drawn by hand are followed exactly; otherwise the route is planned
   // over the open pavement between the spaces (found aisles can be incomplete).
-  const manualLanes = lot.lanes.some((l) => !l.auto);
-  let path = manualLanes ? routeBetween(graph, from, aisle) : gridRoute(lot, from, aisle, { ignore: stall.id, obstacle });
+  const manualLanes = graph.controlled || lot.lanes.some((l) => !l.auto);
+  let path = manualLanes ? routeBetween(graph, from, aisle, 6 / (lot.metersPerUnit || 1)) : gridRoute(lot, from, aisle, { ignore: stall.id, obstacle, strict });
   // Islands/buildings read from the picture are avoided; if they seem to wall
   // the space off completely, the picture was misread: plan without them.
-  if (!manualLanes && obstacle && path.length <= 2) path = gridRoute(lot, from, aisle, { ignore: stall.id });
-  return [...path, stall.front, stall.centroid];
+  if (!strict && !manualLanes && obstacle && path.length <= 2) path = gridRoute(lot, from, aisle, { ignore: stall.id });
+  return path.length ? [...path, stall.front, stall.centroid] : [];
 }
 
 export function pathLength(points) {
@@ -498,6 +509,10 @@ export function distancesFrom(graph, from) {
 // Driving distance from the entrance to a stall (lot units).
 export function driveDistance(lot, graph, stall, from = lot.entrance, distances = null) {
   if (!from) return 0;
+  if (graph.controlled) {
+    const path = routeToStall(lot, graph, stall, from);
+    return path.length ? pathLength(path) : Infinity;
+  }
   const table = graph.nodes.length ? distances || distancesFrom(graph, from) : null;
   if (!table) return dist(from, stall.centroid);
   const aisle = { x: stall.front.x + (stall.front.x - stall.back.x) * 0.35, y: stall.front.y + (stall.front.y - stall.back.y) * 0.35 };
@@ -528,11 +543,8 @@ export function stallCost(lot, graph, stall, distances = null) {
 // need one (and then first).
 export function recommendStall(lot, graph, statuses, from = lot.entrance, distances = null, { accessible = false, exclude = null } = {}) {
   // A space no camera sees ("unknown") is not offered: it may be taken.
-  let free = lot.stalls.filter((s) => !["occupied", "unknown"].includes(statuses?.get(s.id)?.status) && !s.blocked && s.kind !== "reserved" && !exclude?.has(s.id));
-  if (accessible) {
-    const acc = free.filter((s) => s.kind === "accessible");
-    if (acc.length) free = acc;
-  } else free = free.filter((s) => s.kind !== "accessible");
+  const free = lot.stalls.filter(s => eligibleSpace(s, accessible) && !exclude?.has(s.id)
+    && (!statuses?.has(s.id) || statuses.get(s.id)?.status === "free"));
   if (!free.length) return null;
   if (!from && !lot.building) return free[0];
   const table = from && graph.nodes.length ? distances || distancesFrom(graph, from) : null;
@@ -687,7 +699,7 @@ function simplifyRDP(points, eps) {
   return [...simplifyRDP(points.slice(0, index + 1), eps).slice(0, -1), ...simplifyRDP(points.slice(index), eps)];
 }
 
-export function gridRoute(lot, from, to, { ignore = null, obstacle = null } = {}) {
+export function gridRoute(lot, from, to, { ignore = null, obstacle = null, strict = false } = {}) {
   if (!from || !to) return [];
   const widths = lot.stalls.map((s) => dist(s.poly[0], s.poly[1])).filter(Number.isFinite).sort((x, y) => x - y);
   const stallW = widths.length ? widths[Math.floor(widths.length / 2)] : lot.bounds.w / 40;
@@ -726,7 +738,7 @@ export function gridRoute(lot, from, to, { ignore = null, obstacle = null } = {}
     return null;
   };
   const s0 = open(from), g0 = open(to);
-  if (!s0 || !g0) return [from, to];
+  if (!s0 || !g0) return strict ? [] : [from, to];
   const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
   const N = nx * ny * 8;
   const gScore = new Float64Array(N).fill(Infinity);
@@ -754,7 +766,7 @@ export function gridRoute(lot, from, to, { ignore = null, obstacle = null } = {}
       if (cost < gScore[ns]) { gScore[ns] = cost; came[ns] = s; push(cost + h(ni, nj), ns); }
     }
   }
-  if (goal < 0) return [from, to];
+  if (goal < 0) return strict ? [] : [from, to];
   const cells = [];
   for (let s = goal; s >= 0; s = came[s]) { const c = s >> 3; cells.unshift({ x: b.x + ((c % nx) + 0.5) * cell, y: b.y + (Math.floor(c / nx) + 0.5) * cell }); }
   return simplifyRDP([from, ...cells, to], cell * 0.9);

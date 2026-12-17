@@ -2,14 +2,15 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "rea
 import { Link } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
-  Accessibility, ArrowUp, ArrowUpLeft, ArrowUpRight, Box, Building2, Camera, CarFront, CornerUpLeft, CornerUpRight, Expand, Eye,
+  Volume2, VolumeX, Accessibility, ArrowUp, ArrowUpLeft, ArrowUpRight, Box, Building2, Camera, CarFront, CornerUpLeft, CornerUpRight, Expand, Eye,
   Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Shuffle, Sun, X, Settings2, ChevronUp,
 } from "lucide-react";
 import DriverMap from "@/components/SmartPark/DriverMap";
 import { webglAvailable } from "@/lib/three/webgl";
+import useTurnVoice from "@/hooks/useTurnVoice";
 import useGuidance from "@/hooks/useGuidance";
 import { directionsFor, distancesFrom, occupancyCounts } from "@/lib/vision/lot";
-import { nextManeuver } from "@/lib/vision/navigation";
+import { nextManeuver, pointAlong } from "@/lib/vision/navigation";
 
 const Guide3D = lazy(() => import("@/components/SmartPark/Guide3D"));
 
@@ -46,7 +47,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [driverId, setDriverId] = useState(followId);
   // A position that follows the driver by itself (test mode: the phone's GPS).
   useEffect(() => { if (followId && tracks.some((t) => t.vehicle_id === followId)) setDriverId((d) => d || followId); }, [followId, tracks]);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState(null);
   const [resetKey, setResetKey] = useState(0); // "show the whole lot" in the 2D view
   const trial = Boolean(nav?.onShuffle);
   useEffect(() => { if (!trial) savePref("smartpark.guide.dim", dim); }, [dim, trial]);
@@ -57,7 +58,8 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   // driver arrives at (picked on the trip, or here).
   const entrances = lot.entrances?.length ? lot.entrances : lot.entrance ? [lot.entrance] : [];
   const [startAt, setStartAt] = useState(() => Math.min(nav?.startAt || 0, Math.max(0, entrances.length - 1)));
-  const startLot = useMemo(() => (startAt > 0 && entrances[startAt] ? { ...lot, entrance: entrances[startAt] } : lot), [lot, startAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const origin = nav?.resume || entrances[startAt] || lot.entrance;
+  const startLot = useMemo(() => origin && origin !== lot.entrance ? { ...lot, entrance:origin } : lot,[lot,origin]);
   const fromStart = useMemo(() => (startLot === lot ? fromEntrance : distancesFrom(graph, startLot.entrance)), [startLot, lot, graph, fromEntrance]);
   const [settings, setSettings] = useState(false);
   // The bottom card slides down to just the space (drag or tap its handle), and back up.
@@ -105,16 +107,45 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const allSteps = wk ? [...steps, { kind: "walk", text: `Walk ${walkTime(wk.seconds)} (${wk.meters} m) to ${g.navLot.destination?.name || "the building"}${via}` }] : steps;
   // Progress along the route: the preview car's, or zero (the route is
   // re-planned from your live position).
-  const previewing = !g.driver && can3d; // the 2D view is the same scene, from above
-  const done = previewing ? progress : 0;
-  const next = nextManeuver(g.maneuvers, done);
+  // A simulation animates a preview. Never advance real instructions on a timer.
+  const stationary = Boolean(nav && !g.driver && (!trial || !can3d));
+  const paused = Boolean(nav?.gps?.active && !g.driver);
+  const previewing = !stationary && !g.driver && can3d; // the 2D view is the same scene, from above
+  const done = previewing && progress?.id === g.target?.id ? progress?.meters || 0 : 0;
+  const next = paused ? null : nextManeuver(g.maneuvers, done);
+  const simulated = trial || nav?.test || source === "demo" || source === "test";
+  const voice = useTurnVoice({ target:g.target, next, route:g.route, unit:lot.metersPerUnit,
+    done, paused, preview:stationary, simulated, arrived:g.arrived });
+  const [alternates,setAlternates] = useState(false);
+  const [reroute,setReroute] = useState("");
+  const previous = useRef(null);
+  useEffect(() => {
+    const old = previous.current;
+    if (nav && old && old.id !== g.target?.id && statuses.get(old.id)?.status !== "free") {
+      setReroute(g.target ? old.label + " unavailable · Rerouted to " + g.target.label : old.label + " unavailable · No open alternative");
+      setSheetOpen(false);
+      setAlternates(false);
+    } else if (old?.id !== g.target?.id) setReroute("");
+    previous.current = g.target;
+  }, [nav,g.target,statuses]);
+  useEffect(() => {
+    if (!reroute) return undefined;
+    const timer = setTimeout(() => setReroute(""),6000);
+    return () => clearTimeout(timer);
+  },[reroute]);
+  // Keep the simulated car at its latest position on the aisle when the
+  // driver switches spaces. Never start a new route from inside a bay.
+  const previewPosition = () => {
+    if (!trial || g.route.length < 3) return null;
+    const p = pointAlong(g.route.slice(0,-2),done/lot.metersPerUnit);
+    return p ? {x:p.x,y:p.y} : null;
+  };
   const remaining = Math.max(0, g.summary.meters - done);
 
   // Cars the camera sees moving: one of them is the driver being guided.
   const candidates = tracks.filter((t) => (t.state !== "lost" && t.motion === "moving") || t.vehicle_id === driverId).slice(0, 6);
   // A stopped camera means no live position any more.
   useEffect(() => { if (driverId && source === "simulated") setDriverId(null); }, [source, driverId]);
-  useEffect(() => { setProgress(0); }, [g.target?.id]); // a re-planned route keeps the progress (the scene carries on)
 
   useEffect(() => {
     const t = setInterval(() => setClock(new Date()), 15000);
@@ -143,7 +174,6 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   }, [nav != null]); // eslint-disable-line react-hooks/exhaustive-deps
   const driving = nav && can3d && dim === "3d" && view === "driver";
   const eta = remaining < 60 * 2.8 ? "< 1 min" : Math.round(remaining / 2.8 / 60) + " min";
-  const simulated = trial || nav?.test || source === "demo";
   const toggleSettings = () => { setSheetOpen(!settings || !sheetOpen); setSettings(true); };
 
   const view_ = (
@@ -176,7 +206,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
               <Guide3D
                 lot={lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={setProgress} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
+                stationary={stationary} guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
               />
             </Suspense>
           ) : (
@@ -190,9 +220,15 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}>
             <ManeuverIcon className="h-8 w-8 shrink-0 text-emerald-100" strokeWidth={2.6} />
             <div className="min-w-0 flex-1 leading-tight">
-              <p className="text-xl font-bold tabular-nums">{next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No open space"}</p>
+              <p className="text-xl font-bold tabular-nums">{paused ? "Guidance paused" : next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No eligible space"}</p>
               {next && <p className="text-sm font-medium text-emerald-50">{next.text}</p>}
+              {reroute && <p role="status" className="mt-1 text-xs text-amber-200">{reroute}</p>}
+              {voice.error && <p role="status" className="text-xs text-amber-200">Voice unavailable</p>}
             </div>
+            {voice.supported && <button type="button" aria-label={voice.enabled ? "Mute directions" : "Enable voice directions"}
+              aria-pressed={voice.enabled} onClick={voice.toggle} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl aria-pressed:bg-emerald-200 aria-pressed:text-emerald-950">
+              {voice.enabled ? <Volume2 size={21} /> : <VolumeX size={21} />}
+            </button>}
             <button type="button" aria-label="View settings" aria-expanded={sheetOpen && settings} onClick={toggleSettings}
               className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/10 hover:bg-white/20"><Settings2 size={21} /></button>
           </div>}
@@ -268,7 +304,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-slate-300">
                       {simulated && <span className="shrink-0 rounded bg-violet-300/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-200">Simulated</span>}
                       {nav.unconfirmed ? <span className="text-amber-200">Unverified · may be taken</span>
-                        : <span className="truncate">{nav.goal?.name || nav.title}</span>}
+                        : <span className="truncate">{(!trial || !can3d) && (stationary || nav.gps?.active) && (nav.gps?.message || "Preview") + " · "}{nav.goal?.name || nav.title}</span>}
                     </div>
                   </div>
                   <ChevronUp className={`h-5 w-5 shrink-0 text-slate-300 ${sheetOpen ? "rotate-180" : ""}`} />
@@ -277,6 +313,10 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
               {sheetOpen && <div className="max-h-[min(42dvh,370px)] overflow-auto overscroll-contain border-t border-white/10 pb-3 pt-2">
                 {settings ? <div className="space-y-3">
                   <h3 className="text-sm font-semibold">View settings</h3>
+                  {!voice.supported && <p className="text-sm text-slate-300">Voice unavailable in this browser</p>}
+                  {nav.gps?.available && <label className="flex min-h-11 items-center gap-2 text-sm"><Navigation size={18} /> Follow my GPS
+                    <input className="ml-auto h-5 w-5 accent-emerald-400" type="checkbox" checked={nav.gps.active} onChange={e => nav.gps.setFollowing(e.target.checked)} />
+                  </label>}
                   {nav.setAccessible && lot.stalls.some(s => s.kind === "accessible") &&
                     <label className="flex min-h-11 items-center gap-2 text-sm"><Accessibility size={18} /> Accessible spaces only
                       <input type="checkbox" checked={accessible} onChange={e => setAccessible(e.target.checked)} className="ml-auto h-5 w-5 accent-emerald-400" />
@@ -291,15 +331,28 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   <button className="min-h-11 w-full rounded-xl bg-white/10 text-sm" onClick={() => setSettings(false)}>Show steps</button>
                 </div> : <>
                 <p className="text-sm font-semibold">{nav.title}</p>
-                {nav.goal && <p className="mt-1 text-xs text-slate-300">{nav.goal.name !== "Nearest building" && (nav.goal.automatic ? "Nearest building · " : "Destination · ")}{nav.goal.name}{nav.goal.meters != null && ` · ~${Math.round(nav.goal.meters)} m straight-line`}</p>}
-                {nav.nearest && !nav.goal && <p className="mt-1 text-xs text-amber-200">Building distance unavailable for this layout</p>}
+                {nav.goal?.name && <p className="mt-1 text-xs text-slate-300">{nav.goal.name !== "Nearest building" && (nav.goal.automatic ? "Nearest building · " : "Destination · ")}{nav.goal.name}{nav.goal.meters != null && ` · ~${Math.round(nav.goal.meters)} m straight-line`}</p>}
+                {nav.nearest && !nav.goal?.name && <p className="mt-1 text-xs text-amber-200">Building distance unavailable for this layout</p>}
                 {trial && <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-violet-300/10 pl-3 text-xs text-violet-100">
                   <span>{open} of {total} open · {pct}% occupied</span>
                   <button type="button" onClick={nav.onShuffle} className="flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-200 px-3 font-semibold text-violet-950"><Shuffle size={15} /> Shuffle</button>
                 </div>}
-                {simulated && <p className="mt-1.5 text-xs text-violet-200">Test route from the entrance · simulated cars</p>}
+                {nav.take && g.target && <button type="button" onClick={() => nav.take(g.target.id, previewPosition())}
+                  className="min-h-11 text-sm text-violet-200">Simulate {g.target.label} taken</button>}
+                {nav.goal?.alternatives?.length > 0 && <div className="border-y border-white/10">
+                  <button type="button" aria-expanded={alternates} onClick={() => setAlternates(!alternates)}
+                    className="flex min-h-11 w-full items-center justify-between text-sm text-emerald-200">
+                    Other open spaces ({nav.goal.alternatives.length})<ChevronUp size={16} className={alternates ? "" : "rotate-180"} />
+                  </button>
+                  {alternates && <div className="mb-2 flex gap-2">{nav.goal.alternatives.map(option =>
+                    <button key={option.id} className="min-h-11 flex-1 rounded-xl bg-white/10 px-2 text-sm"
+                      onClick={() => { nav.choose(option.id,previewPosition()); setAlternates(false); setSheetOpen(false); }}>
+                      Use {option.label}{option.meters != null && <span className="block text-xs text-slate-300">~{Math.round(option.meters)} m to building</span>}
+                    </button>)}</div>}
+                </div>}
+                {simulated && <p className="mt-1.5 text-xs text-violet-200">Simulation · Availability and routes are for testing</p>}
                 {entrances.length > 1 && <div className="mt-2 flex gap-2 overflow-auto">
-                  {entrances.map((_,i) => <button key={i} aria-pressed={startAt === i} onClick={() => setStartAt(i)} className="min-h-11 shrink-0 rounded-xl bg-white/10 px-3 text-sm aria-pressed:text-emerald-300">Entrance {i+1}</button>)}
+                  {entrances.map((_,i) => <button key={i} aria-pressed={startAt === i} onClick={() => { setStartAt(i); nav.changeGate?.(i); }} className="min-h-11 shrink-0 rounded-xl bg-white/10 px-3 text-sm aria-pressed:text-emerald-300">Entrance {i+1}</button>)}
                 </div>}
                 {g.target && (
                 <ol className="mt-3 space-y-1.5">

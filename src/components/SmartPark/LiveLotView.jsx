@@ -6,23 +6,19 @@ import DriverView from "@/components/SmartPark/DriverView";
 import useScene from "@/hooks/useScene";
 import { buildLaneGraph, deriveLot, distancesFrom, normalizeCalibration } from "@/lib/vision/lot";
 import { warpFrameToPlan } from "@/lib/vision/warp";
+import { fetchHolds, heldByOthers } from "@/lib/holds";
 import { feedPictures, feedStatuses } from "@/lib/campusFeeds";
 import { withSurroundings } from "@/lib/feedPlacement";
 import { closestSpace } from "@/lib/world/parkingTarget";
-import { phoneOnPlan } from "@/lib/world/testPlan";
+import useAislePosition from "@/hooks/useAislePosition";
 
 // Inside one lot of the campus: the lot's own 3D guide (the Driver screen)
 // from its live feed: every space free or taken as the camera sees it, the
 // best free space and the route to it from the entrance.
 // trip (from "Take me there"): { targetId, label, driveLink } — the guide
 // leads to that space, and the driver can start driving directions.
-// phone: [lon, lat] from the phone's GPS. In test mode it is the driver's car,
-// so the route starts where the driver is in the lot (not the entrance).
 const PHONE = "Your phone";
-export default function LiveLotView({ feed, lotName, surroundings = null, onBack, trip = null, phone = null }) {
-  const phoneAt = feed.test ? phoneOnPlan(feed.calibration, phone) : null;
-  const tracks = phoneAt ? [{ vehicle_id: PHONE, ground: phoneAt, state: "tracking", motion: "moving" }] : [];
-  const followId = feed.test ? PHONE : null;
+export default function LiveLotView({ feed, lotName, surroundings = null, onBack, trip = null }) {
   // By content: a copy of the same plan (reloaded from the server) must not rebuild the guide.
   const calKey = JSON.stringify(feed.calibration);
   const calibration = useMemo(() => normalizeCalibration(feed.calibration), [calKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -36,14 +32,36 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const now = useReadingClock(camera);
   const info = availability(feed, Math.max(now, Date.now()));
   const source = feed.demo ? "demo" : feed.test ? "test" : camera ? info.state : "photo";
+  // Respect existing SmartPark holds on other drivers' trips. Do not create a
+  // hold just because somebody opens a guide or looks at another space.
+  const [holds,setHolds] = useState(null);
+  const holdFeed = camera && trip?.nearest ? feed.id : null;
+  useEffect(() => {
+    if (!holdFeed) return undefined;
+    let stopped = false, timer;
+    const poll = async () => {
+      const value = await fetchHolds([holdFeed]);
+      if (stopped) return;
+      if (value) setHolds(value);
+      timer = setTimeout(poll,5000);
+    };
+    poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  },[holdFeed]);
   const statuses = useMemo(() => {
     const observed = feedStatuses(feed);
     // Missing stall IDs can occur during a camera remap. Never treat them as free.
     if (camera) for (const s of lot.stalls) {
       if (!observed.has(s.id) || info.stale) observed.set(s.id, { status: "unknown" });
     }
+    if (holds && holdFeed) {
+      const unavailable = heldByOthers(holds);
+      for (const [id,status] of observed) {
+        if (unavailable.has(holdFeed+"|"+id)) observed.set(id,{...status,held:true,status:"unknown"});
+      }
+    }
     return observed;
-  }, [feed, camera, lot, info.stale]);
+  }, [feed, camera, lot, info.stale, holds, holdFeed]);
 
   // The picture the lot was mapped on: the ground under the 3D lot.
   const [picture, setPicture] = useState(null); // { url, width, height }
@@ -75,9 +93,29 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const [accessible, setAccessible] = useState(false);
   const nearest = trip?.nearest || Boolean(trip?.onShuffle);
   const destination = trip?.destination || feed.destination;
-  const goal = useMemo(() => nearest
-    ? closestSpace(feed, destination, statuses, lot, graph, accessible) : null,
-    [feed, nearest, destination, statuses, lot, graph, accessible]);
+  const gps = useAislePosition(feed, lot, trip?.nearest && !feed.demo && !info.stale, trip?.gps || feed.test);
+  const phoneAt = gps.match?.point;
+  const tracks = phoneAt ? [{ vehicle_id:PHONE, ground:phoneAt, heading:gps.match.heading, state:"tracking", motion:"moving" }] : [];
+  const followId = phoneAt ? PHONE : null;
+  const [gate,setGate] = useState(trip?.startAt || 0);
+  const [preferred, setPreferred] = useState(null);
+  const [resume,setResume] = useState(null);
+  const from = phoneAt || resume || lot.entrances[gate] || lot.entrance;
+  const goal = useMemo(() => nearest ? closestSpace(feed,destination,statuses,lot,graph,accessible,
+    {from, preferred, fallback:true, limit:3, obstacle:features?.obstacle}) : null,
+    [feed, nearest, destination, statuses, lot, graph, accessible, from, preferred, features?.obstacle]);
+  useEffect(() => {
+    if (nearest) setPreferred(goal?.targetId || null);
+  }, [nearest,goal?.targetId]);
+  const choose = (id,position) => {
+    if (position) setResume(position);
+    setPreferred(id);
+  };
+  const take = trip?.onTaken && ((id,position) => {
+    if (position) setResume(position);
+    trip.onTaken(id);
+  });
+  const changeGate = i => { setGate(i); setPreferred(null); setResume(null); };
 
   if (camera && info.stale) return (
     <div className="absolute inset-0 z-20 grid place-items-center bg-[#0d171d] p-5 text-white">
@@ -94,7 +132,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return (
       <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={goal ? goal.targetId : trip.targetId || null}
-        nav={{ goal, nearest, accessible, setAccessible: nearest && goal ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
+        nav={{ goal, nearest, gps, resume, choose, take, changeGate, accessible, setAccessible: nearest && goal ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
   }
   return (

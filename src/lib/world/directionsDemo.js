@@ -1,3 +1,4 @@
+import { eligibleSpace } from "../vision/traffic.js";
 import { closestSpace } from "./parkingTarget.js";
 import { feedStatuses, readingFromSpaces } from "../campusFeeds.js";
 import { sampleCalibration } from "../vision/lot.js";
@@ -10,7 +11,7 @@ export function directionsDemo(worldLot = null, previous = null, random = Math.r
   const stalls = calibration.stalls;
   const rate = 0.45 + 0.45 * random();
   const taken = new Set(stalls.filter(() => random() < rate).map(s => s.id));
-  const allowed = s => !s.blocked && !["reserved", "accessible"].includes(s.kind);
+  const allowed = s => eligibleSpace(s);
   const fresh = s => allowed(s) && s.id !== previous?.targetId;
   if (previous) taken.add(previous.targetId);
   // Give the normal guide a reachable free target. Even a very small lot can
@@ -27,4 +28,12 @@ export function directionsDemo(worldLot = null, previous = null, random = Math.r
     id: "driver-directions-test", demo: true, calibration, reading, targetId: goal?.targetId || targetId, goal, destination,
     lotName: previous?.lotName || (worldLot ? worldLot.name || "Selected lot" : "Sample lot"),
   };
+}
+
+// A local test event. Leave the route mounted so it can react to the same
+// transition a real camera reading would produce, even if the lot fills up.
+export function takeDemoSpace(trip,id) {
+  if (!trip?.demo || trip.id !== "driver-directions-test") return trip;
+  const spaces = trip.reading.spaces.map(([key,status]) => [key, key === id ? "o" : status]);
+  return { ...trip, reading:readingFromSpaces(spaces,Date.now()) };
 }
