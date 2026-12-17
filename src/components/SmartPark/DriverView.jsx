@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
   Accessibility, ArrowUp, ArrowUpLeft, ArrowUpRight, Box, Building2, Camera, CarFront, CornerUpLeft, CornerUpRight, Expand, Eye,
-  Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Sun, X,
+  Footprints, Map as MapIcon, Minimize, Moon, Move3d, Navigation, ParkingSquare, RotateCcw, Shuffle, Sun, X,
 } from "lucide-react";
 import DriverMap from "@/components/SmartPark/DriverMap";
 import { webglAvailable } from "@/lib/three/webgl";
@@ -46,9 +46,10 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   useEffect(() => { if (followId && tracks.some((t) => t.vehicle_id === followId)) setDriverId((d) => d || followId); }, [followId, tracks]);
   const [progress, setProgress] = useState(0);
   const [resetKey, setResetKey] = useState(0); // "show the whole lot" in the 2D view
-  useEffect(() => savePref("smartpark.guide.dim", dim), [dim]);
-  useEffect(() => savePref("smartpark.guide.view", view), [view]);
-  useEffect(() => savePref("smartpark.guide.theme", theme), [theme]);
+  const trial = Boolean(nav?.onShuffle);
+  useEffect(() => { if (!trial) savePref("smartpark.guide.dim", dim); }, [dim, trial]);
+  useEffect(() => { if (!trial) savePref("smartpark.guide.view", view); }, [view, trial]);
+  useEffect(() => { if (!trial) savePref("smartpark.guide.theme", theme); }, [theme, trial]);
 
   // Lots with more than one way in: the route starts at the entrance the
   // driver arrives at (picked on the trip, or here).
@@ -225,13 +226,24 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                 className="-mx-4 flex cursor-grab justify-center pb-2 pt-1.5" style={{ touchAction: "none" }}>
                 <span className="h-1.5 w-10 rounded-full bg-white/30" />
               </div>
+              {trial && (
+                <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-violet-400/10 py-1 pl-3 pr-1 text-xs">
+                  <div aria-live="polite">
+                    <p className="font-semibold text-violet-200">Directions test · simulated</p>
+                    <p className="mt-0.5 text-slate-200">{open} of {total} open · {pct}% occupied</p>
+                  </div>
+                  <button type="button" onClick={nav.onShuffle} className="flex min-h-11 items-center gap-1.5 rounded-xl bg-violet-200 px-3 font-semibold text-violet-950 hover:bg-violet-100">
+                    <Shuffle className="h-4 w-4" /> Shuffle
+                  </button>
+                </div>
+              )}
               {nav.unconfirmed && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/30">No live camera reading · closest space, may be taken</p>}
               {nav.test && sheetOpen && <p className="mb-2 inline-flex rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 ring-1 ring-violet-400/30">TEST · your car starts at the lot entrance</p>}
               <div className="flex items-center gap-3">
                 <button onClick={nav.onExit} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/15" aria-label="Exit navigation"><X className="h-5 w-5" /></button>
                 <div className="min-w-0 flex-1 leading-tight">
                   <p className="truncate text-lg font-bold">{g.target ? <>Space <span className="text-emerald-300">{g.target.label}</span></> : "No free space right now"}{g.target ? <span className="text-sm font-normal text-slate-300"> · {Math.round(remaining)} m drive</span> : null}</p>
-                  <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
+                  <p className="truncate text-xs text-slate-400">{[nav.title, wk ? `${walkTime(wk.seconds)} walk to ${g.navLot.destination?.name || "the building"}` : "", trial ? "Preview from entrance" : source === "demo" ? "demo cars" : ""].filter(Boolean).join(" · ")}</p>
                 </div>
                 {g.target && sheetOpen && <button onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps}
                   className="shrink-0 rounded-full bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/15 lg:hidden">{showSteps ? "Hide steps" : "Steps"}</button>}
@@ -314,7 +326,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           </section>
 
           {/* trip options */}
-          <section className="space-y-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/5 text-sm">
+          {!trial && <section className="space-y-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/5 text-sm">
             {lot.buildings?.length > 1 && (
               <label className="flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-amber-300" />
@@ -352,7 +364,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                 <p className="text-xs text-slate-500">No moving car in view. Pick yours when it drives in.</p>
               )}
             </div>
-          </section>
+          </section>}
 
           {g.target ? (
             <section className="rounded-2xl bg-emerald-500/10 p-5 ring-1 ring-emerald-400/30">

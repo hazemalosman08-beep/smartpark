@@ -87,7 +87,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return (
       <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={trip.targetId || null}
-        nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
+        nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
   }
   return (

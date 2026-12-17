@@ -1,0 +1,28 @@
+import { readingFromSpaces } from "../campusFeeds.js";
+import { sampleCalibration } from "../vision/lot.js";
+import { planFromWorldLot, testTarget } from "./testPlan.js";
+
+// A disposable trip for the guide. Never register this with campus or camera feeds.
+export function directionsDemo(worldLot = null, previous = null, random = Math.random) {
+  const calibration = previous?.calibration || (worldLot ? planFromWorldLot(worldLot) : sampleCalibration());
+  if (!calibration || calibration.stalls.length < 2) return null;
+  const stalls = calibration.stalls;
+  const rate = 0.45 + 0.45 * random();
+  const taken = new Set(stalls.filter(() => random() < rate).map(s => s.id));
+  const allowed = s => !s.blocked && !["reserved", "accessible"].includes(s.kind);
+  const fresh = s => allowed(s) && s.id !== previous?.targetId;
+  if (previous) taken.add(previous.targetId);
+  // Give the normal guide a reachable free target. Even a very small lot can
+  // roll all occupied, so in that case open a reachable space for this trial.
+  const targetId = testTarget(calibration, random, s => fresh(s) && !taken.has(s.id))
+    || testTarget(calibration, random, fresh)
+    || testTarget(calibration, random, allowed);
+  if (!targetId) return null;
+  taken.delete(targetId);
+  if (!taken.size) taken.add(stalls.find(s => s.id !== targetId).id);
+  const reading = readingFromSpaces(stalls.map(s => [s.id, taken.has(s.id) ? "o" : "f"]), Date.now());
+  return {
+    id: "driver-directions-test", demo: true, calibration, reading, targetId,
+    lotName: previous?.lotName || (worldLot ? worldLot.name || "Selected lot" : "Sample lot"),
+  };
+}

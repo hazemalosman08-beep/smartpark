@@ -7,6 +7,7 @@ import { AccessDialog, ArrivalCard } from "./DriverActions";
 import worldStyle from "./driverWorld.css?inline";
 import { readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
+import { directionsDemo } from "@/lib/world/directionsDemo";
 import { testFeedFor } from "@/lib/world/testPlan";
 import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
@@ -54,7 +55,8 @@ const savePref = (key, value) => { try { localStorage.setItem(key, value); } cat
 // World's own "Park here" record ({ source: "world", lotId, name, pos, ring, at }); older records were for the old map.
 // Search history: on this device only (never sent anywhere).
 const HISTORY_KEY = "smartpark.searchHistory";
-// Simulations are isolated to the authenticated staff view, never a driver preference.
+// The temporary driver preview never changes live availability or the staff test mode.
+const DRIVER_TEST = import.meta.env.VITE_DRIVER_DIRECTIONS_TEST !== "off";
 const readHistory = () => { try { const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); return Array.isArray(h) ? h : []; } catch { return []; } };
 const saveHistory = (h) => { try { if (h.length) localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); else localStorage.removeItem(HISTORY_KEY); } catch { /* blocked */ } };
 const readArmed = () => { try { const a = JSON.parse(localStorage.getItem(ARMED_KEY) || "null"); return a?.source === "world" ? a : null; } catch { return null; } };
@@ -133,6 +135,15 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
 
   // ---- Drivers / Staff and the app's other screens, in World's own header ----
   const [testMode, setTest] = useState(() => staff && new URLSearchParams(location.search).get("test") === "allfree");
+  const [trial, setTrial] = useState(() => DRIVER_TEST && !staff && new URLSearchParams(location.search).get("test") === "directions" ? directionsDemo() : null);
+  const endTrial = () => {
+    setTrial(null);
+    const url = new URL(location.href);
+    if (url.searchParams.get("test") === "directions") {
+      url.searchParams.delete("test");
+      window.history.replaceState(window.history.state, "", url);
+    }
+  };
   const [accessRequest, setAccessRequest] = useState(null);
   const [permits, setPermits] = useState(readPermits);
   const rememberAccess = (entries) => {
@@ -173,11 +184,13 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     sel.setAttribute("aria-label", "More");
     sel.style.cssText = "max-width:110px;border:0;border-radius:10px;padding:7px 8px;font:inherit;color:#e5e5e5;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);cursor:pointer";
     const items = [["", "More"], ...tabs.map((t) => [`tab:${t.key}`, t.label]), ["go:/find", "Find my car"], staff ? ["go:/staff-account", "Staff account"] : ["go:/account", "Account"], ...(staff ? [testMode ? ["test:off", "Turn off test mode"] : ["test:on", "Test mode (all free)"]] : Object.keys(permits).length ? [["forget", "Forget lot permissions"]] : [])];
+    if (DRIVER_TEST && !staff) items.splice(1, 0, ["directions-demo", "Test directions"]);
     for (const [v, label] of items) { const o = doc.createElement("option"); o.value = v; o.textContent = label; o.style.color = "#111"; sel.append(o); }
     sel.onchange = () => {
       const v = sel.value; sel.value = "";
       if (v.startsWith("tab:")) navRef.current.onTab?.(v.slice(4));
       else if (v.startsWith("go:")) navRef.current.navigate(v.slice(3));
+      else if (v === "directions-demo") setTrial(directionsDemo(apiRef.current?.selected) || directionsDemo());
       else if (v === "forget") navRef.current.clearAccess();
       else if (v.startsWith("test:")) navRef.current.setTest(v === "test:on");
     };
@@ -399,16 +412,16 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   };
   const [me, setMe] = useState(null); // [lon, lat] from the phone's GPS, only while waiting
   useEffect(() => {
-    if (!armed || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
+    if (trial || !armed || typeof navigator === "undefined" || !navigator.geolocation) return undefined;
     const id = navigator.geolocation.watchPosition((p) => { fixRef.current = [p.coords.longitude, p.coords.latitude]; setMe(fixRef.current); }, () => setMe(null), { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     return () => navigator.geolocation.clearWatch(id);
-  }, [armed]);
+  }, [armed, trial]);
   const armedAway = armed && me ? distToLot(me, armed) : null;
   useEffect(() => {
-    if (!armed || !me || !inLot(me, armed)) return;
+    if (trial || !armed || !me || !inLot(me, armed)) return;
     setArmed(null);
     arrive(armed);
-  }, [armed, me, worldLots, liveMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [armed, me, worldLots, liveMap, trial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // World's own lot panel: its "Drive here" (a drive simulator) becomes
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
@@ -452,6 +465,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         const actions = doc.createElement("div");
         actions.className = "sp-actions";
         actions.append(park, a);
+        if (DRIVER_TEST && !staff) {
+          const demo = doc.createElement("button");
+          demo.type = "button";
+          demo.className = "sp-trial";
+          demo.textContent = current()?.spaces?.length >= 3 ? "Test directions · simulated cars" : "Test directions · sample lot";
+          demo.onclick = () => setTrial(directionsDemo(current()) || directionsDemo());
+          actions.append(demo);
+        }
         b.replaceWith(actions);
       }
     };
@@ -483,7 +504,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const map = api.map;
     let perm = null;
     try { perm = (await navigator.permissions?.query({ name: "geolocation" }))?.state; } catch { /* not supported */ }
-    if (perm === "granted" || (asked && perm !== "denied")) {
+    if (!trial && (perm === "granted" || (asked && perm !== "denied"))) {
       const here = await locateOnce();
       if (here) { map.easeTo({ center: here, zoom: 15.5, pitch: 0, bearing: 0, duration: asked ? 700 : 0 }); return; }
     }
@@ -789,7 +810,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const openReview = () => { const api = apiRef.current; if (api && lot) api.review(api.selected || null).catch(() => {}); };
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="flex flex-1 flex-col" inert={trial ? "" : undefined}>
       <div className="relative w-full" style={{ height: "100dvh" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
         {near && (
@@ -928,6 +949,12 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
           </div>
         )}
       </section>
+      {trial && (
+        <Suspense fallback={<div className="fixed inset-0 z-[80] grid place-items-center bg-[#0b111b] text-sm text-white">Opening directions test…</div>}>
+          <LiveLotView key={trial.targetId} feed={trial} onBack={endTrial}
+            trip={{ targetId: trial.targetId, onShuffle: () => setTrial(directionsDemo(null, trial)) }} />
+        </Suspense>
+      )}
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">

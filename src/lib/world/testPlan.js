@@ -144,12 +144,14 @@ export function testFeedFor(lot, from = null, now = Date.now(), pick = Math.rand
 /** A space to drive to in test mode: every space is "free", so the nearest
  * one is at the entrance (0 m). Instead one well into the lot (between 40% and
  * 80% of the longest drive) so the guide has real turns to show. */
-export function testTarget(calibration, pick = Math.random) {
+export function testTarget(calibration, pick = Math.random, eligible = () => true) {
   const lot = deriveLot(calibration), graph = buildLaneGraph(lot.lanes);
   const step = Math.max(1, Math.floor(lot.stalls.length / 250));
   const runs = [];
   for (let i = 0; i < lot.stalls.length; i += step) {
-    const st = lot.stalls[i], r = routeToStall(lot, graph, st);
+    const st = lot.stalls[i];
+    if (!eligible(st)) continue;
+    const r = routeToStall(lot, graph, st);
     if (r.length > 2) runs.push([st.id, pathLength(r)]);
   }
   if (!runs.length) return null;
