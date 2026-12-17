@@ -17,11 +17,16 @@ import { approve, discard, draftFromWorldLot, draftsFromWorldExport, loadStore, 
 // index.html named outright: a dev server would answer the bare folder with the app's own page.
 const BASE = `${import.meta.env.BASE_URL || "/"}smartpark-world-v3/`; // v3 build (a fresh, versioned folder)
 const SRC = `${BASE}index.html`;
-const LiveLotView = lazy(() => import("@/components/SmartPark/LiveLotView"));
+const loadLiveLotView = () => import("@/components/SmartPark/LiveLotView");
+const LiveLotView = lazy(loadLiveLotView);
 const KIND = { mapped: "OpenStreetMap outline", traced: "traced from a photo", manual: "drawn by hand", detected: "detected" };
 const SPACE_KIND = { detected: "detected paint", estimated: "estimates", manual: "manual rows", proposed: "proposed layout (hypothetical)", inferred: "inferred (hidden)" };
 
-const NEAR_M = 400; // "Park here" fires this close to the lot (the same distance as the old campus map)
+// "Park here" opens the guide the moment the phone is in the lot: inside its
+// outline (with a little room for GPS error), or this close to a lot with only a pin.
+const IN_LOT_M = 15;
+const PIN_ONLY_M = 60;
+const inLot = (at, lot) => { const d = distToLot(at, lot); return lot?.ring?.length >= 4 ? d <= IN_LOT_M : d <= PIN_ONLY_M; };
 const ARMED_KEY = "smartpark.parkHere";
 const VIEW_KEY = "smartpark.worldView"; // the last map view, to reopen where the driver was
 const WIDE_VIEW = { center: [-83.25, 42.45], zoom: 10.3, pitch: 0, bearing: 0 }; // Metro Detroit, when there is nothing better
@@ -322,10 +327,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const startParkHere = async (l) => {
     if (!l) return;
     const rec = { source: "world", lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
-    const to = lotPoint(l);
     setArrived(null);
-    // Test mode is pretend: straight into the lot's guide, wherever the phone is.
-    if (liveMap.get(l.id)?.test) { setArmed(null); setChecking(""); checkRef.current += 1; arrive(rec, false); return; }
+    loadLiveLotView().catch(() => {}); // ready before the driver gets there, so the switch is instant
     setChecking(rec.name);
     const run = ++checkRef.current;
     // Asked, but never waited on: an unanswered prompt must not hold up directions.
@@ -333,12 +336,11 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const here = await locateOnce();
     if (run !== checkRef.current) return; // cancelled
     setChecking("");
-    if (here && distToLot(here, rec) <= NEAR_M) { arrive(rec, false); return; }
-    // Not here (or no location yet): SmartPark waits; the banner's Directions
-    // button opens the maps app (a tap of its own, so phones don't block it or
-    // leave a blank page) and "I'm here" opens the lot now.
+    if (here && inLot(here, rec)) { arrive(rec, false); return; }
+    // Not in the lot yet: SmartPark waits and opens the guide the moment the
+    // phone enters it. Directions stay a quiet link of their own (a tap of its
+    // own, so phones don't block it or leave a blank page).
     setArmed(rec);
-    if (to && !mapsApp) setAskMaps({ at: to, mode: "driving" });
   };
   function arrive(a, notify = true) {
     const l = worldLots.find((x) => x.id === a.lotId);
@@ -346,10 +348,10 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (l) selectLot(apiRef.current, l);
     const text = lv?.test ? `Tap to open: TEST: all ${lv.total} spaces in ${a.name} shown free (no camera).`
       : lv ? `Tap to open: ${lv.free} free of ${lv.total} in ${a.name} (live camera).` : `Tap to open: you're at ${a.name}. No live camera here, so free spaces aren't known.`;
-    setArrived({ name: a.name, text: text.replace(/^Tap to open: /, "") });
-    // The guide: the lot's live view (test mode: a plan from the map, from where the phone is).
+    // The guide: the lot's live view (test mode: a plan from the map, from where
+    // the phone is), straight away. Without one, a note says why there is none.
     const feed = lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
-    if (feed) setInside(feed);
+    if (feed) { setArrived(null); setInside(feed); } else setArrived({ name: a.name, text: text.replace(/^Tap to open: /, "") });
     if (notify) notifyArrived(text);
   }
   const notifyArrived = async (text) => {
@@ -370,10 +372,10 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   }, [Boolean(armed)]); // eslint-disable-line react-hooks/exhaustive-deps
   const armedAway = armed && me ? distToLot(me, armed) : null;
   useEffect(() => {
-    if (!armed || armedAway === null || armedAway > NEAR_M) return;
+    if (!armed || !me || !inLot(me, armed)) return;
     setArmed(null);
     arrive(armed);
-  }, [armed, armedAway, worldLots, liveMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [armed, me, worldLots, liveMap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // World's own lot panel: its "Drive here" (a drive simulator) becomes
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
@@ -393,11 +395,9 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         const current = () => apiRef.current?.selected || actRef.current.lot;
         const at = lotPoint(current());
         const a = doc.createElement("a");
-        a.className = "go"; a.dataset.sp = "1"; a.target = "_blank"; a.rel = "noreferrer";
-        a.style.cssText = "box-sizing:border-box;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:6px";
-        const icon = b.querySelector("svg, i");
-        if (icon) a.append(icon);
-        a.append(doc.createTextNode("Take me here"));
+        a.dataset.sp = "1"; a.target = "_blank"; a.rel = "noreferrer";
+        a.style.cssText = "display:block;margin-top:6px;text-align:center;font-size:12px;color:#9ca3af;text-decoration:underline;text-underline-offset:2px";
+        a.textContent = "Directions to this lot";
         a.href = at ? actRef.current.dirUrl(at) : "#";
         a.onclick = (e) => {
           const p = lotPoint(current());
@@ -406,11 +406,15 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
           if (!actRef.current.mapsApp) { e.preventDefault(); actRef.current.setAskMaps({ at: p, mode: "driving" }); }
         };
         const park = doc.createElement("button");
-        park.type = "button"; park.className = "alt"; park.dataset.sp = "1";
+        park.type = "button"; park.className = "go"; park.dataset.sp = "1";
+        park.style.cssText = "background:#16a34a;color:#fff;border-color:#16a34a";
         park.textContent = "Park here";
-        park.title = "SmartPark waits and tells you when you're close";
+        const note = doc.createElement("div");
+        note.dataset.sp = "1";
+        note.style.cssText = "margin-top:4px;text-align:center;font-size:12px;color:#9ca3af";
+        note.textContent = "We'll notify you when you arrive.";
         park.onclick = () => actRef.current.startParkHere(current());
-        b.replaceWith(a, park);
+        b.replaceWith(park, note, a);
       }
     };
     swap();
@@ -727,11 +731,12 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                   <span className="shrink-0 text-[11px] text-neutral-400">{d > 0 ? `${Math.round(d)} m · ${walkMin(d)} min` : "around it"}</span>
                 </button>
                 {i === 0 && (
-                  <div className="mt-1 flex gap-1.5 pl-7">
+                  <div className="mt-1.5 pl-7">
+                    <button type="button" onClick={() => { startParkHere(l); selectLot(apiRef.current, l); setNear(null); }} className="rounded-md bg-green-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-green-500">Park here</button>
+                    <p className="mt-1 text-[11px] text-neutral-400">We&apos;ll notify you when you arrive.</p>
                     <a href={lotPoint(l) ? dirUrl(lotPoint(l)) : "#"} target="_blank" rel="noreferrer"
                       onClick={(e) => { selectLot(apiRef.current, l); if (!mapsApp) { e.preventDefault(); if (lotPoint(l)) setAskMaps({ at: lotPoint(l), mode: "driving" }); } }}
-                      className="rounded-md bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-500">Take me here</a>
-                    <button type="button" onClick={() => { startParkHere(l); selectLot(apiRef.current, l); setNear(null); }} className="rounded-md px-2.5 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Park here</button>
+                      className="mt-0.5 inline-block text-[11px] text-neutral-400 underline underline-offset-2 hover:text-neutral-200">Directions to this lot</a>
                   </div>
                 )}
                 </React.Fragment>
@@ -751,17 +756,15 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
             {checking && !armed ? (
               <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here · {checking}</span><span className="block text-xs text-neutral-400">Checking where you are…</span></p>
             ) : armed ? (
-              <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here is on · {armed.name}</span>
-                <span className="block text-xs text-neutral-400">{armedAway === null ? "Waiting for your location…" : `Waiting until you're close… (${armedAway < 1000 ? `${Math.round(armedAway)} m` : `${(armedAway / 1000).toFixed(1)} km`} away)`} We&apos;ll notify you when you get there.</span></p>
+              <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">Park here · {armed.name}</span>
+                <span className="block text-xs text-neutral-400">We&apos;ll notify you when you arrive{armedAway === null ? "." : ` · ${armedAway < 1000 ? `${Math.round(armedAway)} m` : `${(armedAway / 1000).toFixed(1)} km`} away`}</span>
+                {lotPoint(armed) && <a href={dirUrl(lotPoint(armed))} target="_blank" rel="noreferrer"
+                  onClick={(e) => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: lotPoint(armed), mode: "driving" }); } }}
+                  className="text-[11px] text-neutral-400 underline underline-offset-2 hover:text-neutral-200">Directions to this lot</a>}
+                <button type="button" onClick={() => { const a = armed; setArmed(null); arrive(a, false); }} className="ml-3 text-[11px] text-neutral-500 underline underline-offset-2 hover:text-neutral-200">I&apos;m here</button></p>
             ) : (
               <p className="min-w-0 flex-1"><span className="block truncate font-semibold text-white">You&apos;re at {arrived.name}</span><span className="block text-xs text-neutral-400">{arrived.text}</span></p>
             )}
-            {armed && lotPoint(armed) && (
-              <a href={dirUrl(lotPoint(armed))} target="_blank" rel="noreferrer"
-                onClick={(e) => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: lotPoint(armed), mode: "driving" }); } }}
-                className="shrink-0 rounded-md bg-green-600 px-2 py-1 text-xs font-semibold text-white hover:bg-green-500">Directions</a>
-            )}
-            {armed && <button type="button" onClick={() => { const a = armed; setArmed(null); arrive(a, false); }} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">I&apos;m here</button>}
             {checking && !armed && <button type="button" onClick={() => { checkRef.current += 1; setChecking(""); }} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">Cancel</button>}
             {!(checking && !armed) && <button type="button" onClick={() => (armed ? setArmed(null) : setArrived(null))} className="shrink-0 rounded-md px-2 py-1 text-xs text-neutral-200 ring-1 ring-white/15 hover:bg-white/5">{armed ? "Cancel" : "OK"}</button>}
           </div>
@@ -851,7 +854,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         )}
       </section>
       {inside && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
             <LiveLotView feed={inside} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} phone={inside.test ? phonePos || fixRef.current : null} />
           </div>
