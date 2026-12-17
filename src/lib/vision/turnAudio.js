@@ -1,111 +1,95 @@
-import index from "./guide-voice.json";
+// Use a single native utterance for each maneuver. Voice names and IDs
+// vary by device, and on mobile the list can initially be empty.
+export function voiceID(v) {
+  return v.voiceURI || v.lang + "/" + v.name;
+}
 
-// Retain the unlocked context across a route remount (Shuffle). Release it
-// promptly when leaving the guide so other audio can resume normally.
-let session;
-let dispose;
-const Audio = window.AudioContext || window.webkitAudioContext;
-const native = window.speechSynthesis && window.SpeechSynthesisUtterance;
-export const voiceSupported = Boolean(Audio || native);
+// iOS can give compact and downloaded versions the same display name.
+export function voiceName(v) {
+  const tier = v.voiceURI?.match(/(?:^|[.\s_-])(enhanced|premium)(?:[.\s_-]|$)/i)?.[1];
+  if (!tier || /enhanced|premium/i.test(v.name)) return v.name;
+  return v.name + (tier.toLowerCase() === "premium" ? " (Premium)" : " (Enhanced)");
+}
 
-function openSession() {
-  if (session) return session;
-  const ctx = new Audio();
-  const gain = ctx.createGain();
-  gain.connect(ctx.destination);
-  const previous = navigator.audioSession?.type;
+function rank(v) {
+  const desc = v.name + " " + v.voiceURI;
+  // Apple also exposes novelty voices and very old compact synthesizers.
+  if (/\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|junior|organ|superstar|trinoids|whisper|wobble|zarvox)\b/i.test(v.name)) return -1;
+  const enhanced = /enhanced|premium|neural|natural|siri/i.test(desc);
+  const samantha = /samantha/i.test(desc);
+  return (v.localService ? 100 : 0) + (enhanced ? 40 : 0) +
+    (/^en[-_]US$/i.test(v.lang) ? 20 : 0) + (samantha ? 10 : 0) +
+    (v.default ? 4 : 0) + (/ava|zoe|allison/i.test(desc) ? 2 : 0);
+}
+
+export function englishVoices(synth) {
+  const choices = new Map();
+  for (const v of synth?.getVoices?.() || []) {
+    if (!/^en(?:[-_]|$)/i.test(v.lang) || rank(v) < 0) continue;
+    choices.set(voiceID(v), v);
+  }
+  return [...choices.values()].sort((a,b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+}
+
+export function selectVoice(voices, preferred) {
+  return voices.find(v => voiceID(v) === preferred) || voices[0] || null;
+}
+
+export function retainPlayback() {
+  const session = navigator.audioSession;
+  if (!session) return;
   try {
-    if (previous) navigator.audioSession.type = "playback";
+    const old = session.type;
+    session.type = "playback";
+    return () => {
+      try { if (session.type === "playback") session.type = old; } catch { /* unsupported */ }
+    };
   } catch { /* older iOS */ }
-  session = { ctx, gain, previous };
-  return session;
 }
 
-export function retainAudio() {
-  clearTimeout(dispose);
-  return () => {
-    dispose = setTimeout(() => {
-      if (!session) return;
-      const { ctx, previous } = session;
-      session = null;
-      ctx.close().catch(() => {});
-      try {
-        if (previous && navigator.audioSession?.type === "playback") navigator.audioSession.type = previous;
-      } catch { /* unsupported */ }
-    }, 500);
-  };
-}
-
-export function setLevel(level) {
-  if (session) session.gain.gain.value = level;
-}
-
-async function load(ctx) {
-  const response = await fetch(new URL("./guide-voice.mp3", import.meta.url));
-  if (!response.ok) throw new Error("Missing voice asset");
-  return ctx.decodeAudioData(await response.arrayBuffer());
-}
-
-// Play immediately from the tap handler. Each instruction owns a cancellation
-// handle, including while resume(), download or decoding is still pending.
-export function speak(cue, clips, level, onFailure, onEnd) {
-  let stopped = false, utterance, timer;
-  const nodes = [];
-  function stop() {
-    stopped = true;
+// Start synchronously within the tap handler on iOS. Cancellation invalidates
+// callbacks before touching the browser queue, including delayed WebKit errors.
+export function speak({ text, voice, level, onFailure, onEnd }, browser = window) {
+  const synth = browser.speechSynthesis;
+  let active, timer;
+  function clear(cancel = false) {
     clearTimeout(timer);
-    for (const node of nodes) { node.onended = null; node.stop(); }
-    if (utterance) {
-      utterance.onerror = utterance.onend = null;
-      window.speechSynthesis.cancel();
+    if (!active) return;
+    active.onstart = active.onend = active.onerror = null;
+    active = null;
+    if (cancel) synth.cancel();
+  }
+  function play(choice) {
+    let started = false;
+    function fail(error) {
+      clear(true);
+      // A downloaded voice can disappear or fail to load. Try the device
+      // default once, without replaying an instruction already in progress.
+      if (choice && !started && error !== "not-allowed") play(null);
+      else onFailure();
     }
-  }
-  function fail() {
-    if (!stopped) { stop(); onFailure(); }
-  }
-  function fallback() {
-    if (stopped) return;
-    if (!native) return fail();
     try {
-      const synth = window.speechSynthesis;
-      utterance = new window.SpeechSynthesisUtterance(cue.text);
-      utterance.lang = "en-US";
-      utterance.volume = level;
-      const voice = synth.getVoices?.().find(v => v.localService && v.lang?.startsWith("en"));
-      if (voice) utterance.voice = voice;
-      utterance.onerror = fail;
-      utterance.onstart = () => clearTimeout(timer);
-      utterance.onend = () => { clearTimeout(timer); utterance = null; onEnd?.(); };
-      timer = setTimeout(fail, 3000);
-      synth.resume?.();
-      synth.speak(utterance);
-    } catch { fail(); }
+      const u = new browser.SpeechSynthesisUtterance(text);
+      active = u;
+      u.lang = choice?.lang?.replace("_", "-") || "en-US";
+      u.volume = level;
+      u.rate = 1;
+      u.pitch = 1;
+      if (choice) u.voice = choice;
+      u.onstart = () => {
+        if (active !== u) return;
+        started = true;
+        clearTimeout(timer);
+        // Some mobile engines omit onend after an audio interruption.
+        timer = setTimeout(() => { if (active === u) { clear(true); onEnd?.(); } }, 12000);
+      };
+      u.onend = () => { if (active === u) { clear(); onEnd?.(); } };
+      u.onerror = e => { if (active === u) fail(e.error); };
+      timer = setTimeout(() => { if (active === u) fail("timeout"); }, 3000);
+      if (synth.paused) synth.resume();
+      synth.speak(u);
+    } catch { fail("unavailable"); }
   }
-  async function play() {
-    if (!Audio || !clips?.length || !clips.every(k => Array.isArray(index[k]))) return fallback();
-    const s = openSession();
-    const { ctx, gain } = s;
-    setLevel(level);
-    // Safari can leave resume pending indefinitely until another gesture.
-    const unlocked = ctx.resume();
-    timer = setTimeout(fail, 4000);
-    s.buffer ??= load(ctx).catch(error => { s.buffer = null; throw error; });
-    const [buffer] = await Promise.all([s.buffer, unlocked]);
-    if (stopped) return;
-    clearTimeout(timer);
-    if (ctx.state !== "running") return fail();
-    let at = ctx.currentTime + 0.025;
-    for (const key of clips) {
-      const [offset, duration] = index[key];
-      const node = ctx.createBufferSource();
-      node.buffer = buffer;
-      node.connect(gain);
-      node.start(at, offset, duration);
-      nodes.push(node);
-      at += duration;
-    }
-    nodes[nodes.length - 1].onended = onEnd;
-  }
-  play().catch(() => { clearTimeout(timer); fallback(); });
-  return stop;
+  play(voice);
+  return () => clear(true);
 }

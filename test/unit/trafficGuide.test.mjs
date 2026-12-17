@@ -102,12 +102,12 @@ test("GPS suppresses ambiguous, stale, off-map and wrong-way fixes, maintains ai
 test("speech cues announce turns, reroutes and signal loss without repeating on GPS jitter", () => {
   const state = {target:{id:"a",label:"A1"}, next:{kind:"left",text:"Turn left",at:20,inMeters:19}, route:[point(0),point(20)],unit:1,done:1};
   const first = nextPrompt(state);
-  assert.match(first.text,/A1.*19 meters.*Turn left/);
+  assert.equal(first.text,"Heading to space A one. In 19 meters, turn left.");
   assert.equal(nextPrompt(state,first),null);
   const turn = nextPrompt({...state,next:{...state.next,inMeters:5}},first);
   assert.match(turn.text,/Turn left/);
   assert.equal(nextPrompt(state,turn),null);
-  assert.match(nextPrompt({...state,target:{id:"b",label:"B7"}},turn).text,/New route to space B7/);
+  assert.match(nextPrompt({...state,target:{id:"b",label:"B7"}},turn).text,/New route to space B seven/);
   assert.equal(nextPrompt({...state,paused:true},turn).key,"paused");
   assert.equal(nextPrompt({...state,target:null},turn).key,"empty");
 });

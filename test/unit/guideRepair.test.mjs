@@ -6,8 +6,6 @@ import { deriveLot, buildLaneGraph, routeToStall } from "../../src/lib/vision/lo
 import { buildManeuvers } from "../../src/lib/vision/navigation.js";
 import { dist, pointInPolygon } from "../../src/lib/vision/geometry.js";
 import { CAR, parkedScale } from "../../src/lib/three/parkingFit.js";
-import { voiceClips } from "../../src/lib/vision/voiceClips.js";
-import { nextPrompt } from "../../src/lib/vision/prompts.js";
 
 const read = name => JSON.parse(readFileSync(new URL(name, import.meta.url)));
 const lots = read("../fixtures/orchard-ridge-world-lots.json");
@@ -57,25 +55,4 @@ test("West lot Z1 faces the open aisle regardless of polygon winding or first co
       sp.geometry.coordinates[0] = [...r, r[0]];
     }
   }
-});
-
-test("the local voice covers turns, arrival, paused guidance, reroutes, numbers and test audio", () => {
-  const clips = read("../../src/lib/vision/guide-voice.json");
-  const state = {target:{id:"z",label:"Z01"}, next:{kind:"left",at:123,inMeters:123}, unit:1};
-  const first = nextPrompt(state);
-  assert.deepEqual(voiceClips(state, first), ["in","1","hundred","20","3","meters","left"]);
-  assert.deepEqual(voiceClips(state, {key:"arrived"}), ["arrived","Z","0","1"]);
-  assert.deepEqual(voiceClips(state, first, {id:"b"}).slice(0,4), ["reroute","Z","0","1"]);
-  for (const key of ["paused","empty","test"]) assert.deepEqual(voiceClips({}, {key}), [key]);
-  for (const kind of ["park","slight-left","slight-right","uturn","left","right"]) {
-    for (const side of ["left","right"]) for (const inMeters of [1,6,12,25,41,165,1200]) {
-      const s = {...state, next:{kind,side,inMeters,at:25}};
-      for (const k of voiceClips(s, nextPrompt(s))) {
-        assert.ok(clips[k]?.[1] > 0, k);
-      }
-    }
-  }
-  const near = {...state, simulated:true, next:{kind:"park",side:"left",inMeters:4}};
-  assert.deepEqual(voiceClips(near, {key:"park"}), ["short-left"]);
-  assert.equal(voiceClips({...state,target:{label:"自動車"}}, first), null);
 });

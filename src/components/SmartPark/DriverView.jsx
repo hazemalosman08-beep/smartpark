@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import DriverMap from "@/components/SmartPark/DriverMap";
 import { webglAvailable } from "@/lib/three/webgl";
+import { voiceID, voiceName } from "@/lib/vision/turnAudio";
 import useTurnVoice from "@/hooks/useTurnVoice";
 import useGuidance from "@/hooks/useGuidance";
 import { directionsFor, distancesFrom, occupancyCounts } from "@/lib/vision/lot";
@@ -318,14 +319,24 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
               {sheetOpen && <div className="max-h-[min(42dvh,370px)] overflow-auto overscroll-contain border-t border-white/10 pb-3 pt-2">
                 {settings ? <div className="space-y-3">
                   <h3 className="text-sm font-semibold">View settings</h3>
-                  {voice.supported ? <div className="rounded-2xl bg-white/5 px-3 py-2">
+                  {voice.supported ? <div className="rounded-2xl bg-white/5 px-3 py-3">
+                    <label className="block text-sm font-semibold">Navigation voice
+                      <span className="relative mb-2 mt-1 block">
+                        <select className="block min-h-11 w-full appearance-none truncate rounded-xl border border-white/15 bg-[#17272d] pl-3 pr-9 text-base font-normal text-white"
+                          value={voice.preferred} onChange={e => voice.setPreferred(e.target.value)}>
+                          <option value="">Auto · {voice.voices.length ? voiceName(voice.voices[0]) : "Phone default"}</option>
+                          {voice.voices.map(v => <option key={voiceID(v)} value={voiceID(v)}>{voiceName(v)} · {v.lang}</option>)}
+                        </select>
+                        <ChevronUp aria-hidden size={18} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-180 text-emerald-200" />
+                      </span>
+                    </label>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">Voice volume · {voice.volume}%</span>
                       <button type="button" onClick={voice.test} className="min-h-11 rounded-xl bg-emerald-300 px-3 text-sm font-semibold text-emerald-950">Test voice</button>
                     </div>
                     <input type="range" aria-label="Voice volume" min="5" max="100" step="5" value={voice.volume}
                       onChange={e => voice.setVolume(Number(e.target.value))} className="block h-11 w-full accent-emerald-300" />
-                    <p className="text-xs text-slate-300">{voice.enabled ? "Adjust your phone’s media volume if needed." : "Test voice turns on spoken directions."}</p>
+                    <p className="text-xs text-slate-300">{voice.enabled ? "Test voice previews your selection at this volume." : "Test voice turns on spoken directions."}</p>
                   </div> : <p className="text-sm text-slate-300">Voice unavailable in this browser</p>}
                   {nav.gps?.available && <label className="flex min-h-11 items-center gap-2 text-sm"><Navigation size={18} /> Follow my GPS
                     <input className="ml-auto h-5 w-5 accent-emerald-400" type="checkbox" checked={nav.gps.active} onChange={e => nav.gps.setFollowing(e.target.checked)} />
