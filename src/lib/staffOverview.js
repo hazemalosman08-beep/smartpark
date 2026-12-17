@@ -2,15 +2,16 @@
 // right now and what needs fixing. Built from the lots' own data (not from
 // where the staff member is standing), so it works from an office too.
 //
-// Over time: only check-in arrivals are stored (per lot, per hour, 28 days),
+// The arrivals chart uses check-in history (per lot, per hour, 28 days),
 // so "busy times" means when drivers who check in arrive, not every car.
-import { feedStatuses, READING_MAX_AGE_MS } from "./campusFeeds.js";
+import { availability, READING_MAX_AGE_MS } from "./availability.js";
+import { feedStatuses } from "./campusFeeds.js";
 import { withCheckins } from "./checkins.js";
 
 /** Where a lot's spaces and their status come from. */
 export function lotSource(f) {
   if (f.estimated) return { key: "estimated", label: "Estimated from the map" };
-  if (f.camera) return { key: "camera", label: "Camera" };
+  if (f.camera || f.cameraLot) return { key: "camera", label: "Camera" };
   if (f.calibration?.imageRights) return { key: "photo", label: "Aerial photo" };
   if (f.handBuilt) return { key: "hand", label: f.builtIn ? "Built by hand (in the app)" : "Built by hand" };
   return { key: "other", label: "Other" };
@@ -29,7 +30,8 @@ export function overviewRows(feeds, checkins = {}, now = Date.now()) {
     const stalls = f.calibration?.stalls || [];
     const own = checkins[f.id] || {};
     // A camera's live reading counts; made-up demo cars do not (real check-ins replace them).
-    const live = src.key === "camera" ? feedStatuses(f) : new Map();
+    const health = src.key === "camera" ? availability(f, now) : null;
+    const live = health && !health.stale && !health.simulated ? feedStatuses(f) : new Map();
     const statuses = withCheckins(live, own);
     let free = 0, taken = 0;
     for (const st of stalls) {
@@ -43,14 +45,15 @@ export function overviewRows(feeds, checkins = {}, now = Date.now()) {
     if (src.key === "photo" && !f.auto) problems.push("Not lined up yet: tap its 2 top corners on the map");
     if (src.key === "camera") {
       const age = f.reading?.at ? now - f.reading.at : Infinity;
-      if (age > READING_MAX_AGE_MS) problems.push(Number.isFinite(age) ? `Camera silent for ${ago(age)}` : "Camera has not sent a reading");
+      if (health.state === "offline") problems.push("Camera offline");
+      else if (age > READING_MAX_AGE_MS || age < -5000) problems.push(Number.isFinite(age) ? `Camera silent for ${ago(age)}` : "Camera has not sent a reading");
     }
     if (f.demo) problems.push("Showing made-up demo cars (Preview with cameras is on)");
     const c = f.calibration || {};
     const entrances = (c.entrances?.length || 0) + (!c.entrances?.length && c.entrance ? 1 : 0);
     if (src.key !== "estimated" && !entrances) problems.push("No entrance set: drivers are routed to the lot's edge");
     return {
-      feedId: f.id, lotId: f.lotId, name: f.lotName || "Parking lot", source: src,
+      feedId: f.id, lotId: f.lotId, name: f.lotName || "Parking lot", source: src, health,
       spaces: stalls.length, free, taken, unknown: stalls.length - free - taken, checkedIn, problems,
     };
   }).sort((a, b) => b.problems.length - a.problems.length || a.name.localeCompare(b.name));

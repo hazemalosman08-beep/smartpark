@@ -17,6 +17,7 @@ const STEP_ICON = { straight: ArrowUp, left: CornerUpLeft, right: CornerUpRight,
 const MANEUVER_ICON = { left: CornerUpLeft, right: CornerUpRight, "slight-left": ArrowUpLeft, "slight-right": ArrowUpRight, uturn: RotateCcw, park: ParkingSquare };
 
 const SOURCE = {
+  recent: { label: "Recently updated", tone: "bg-amber-500/15 text-amber-200 ring-amber-400/30", dot: "bg-amber-400" },
   live: { label: "Live camera", tone: "bg-emerald-500/15 text-emerald-300 ring-emerald-400/30", dot: "bg-emerald-400 animate-pulse" },
   photo: { label: "Photo snapshot", tone: "bg-sky-500/15 text-sky-200 ring-sky-400/30", dot: "bg-sky-400" },
   demo: { label: "Demo: made-up cars", tone: "bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/30", dot: "bg-fuchsia-400" },

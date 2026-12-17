@@ -121,3 +121,15 @@ test("only signed-in staff can add a new lot; the device that saved it can still
   assert.equal((await put(s, { lot: lot({ lotName: "Renamed" }), token: TOK }, null)).status, 200);
   assert.equal((await put(s, { lot: lot({ id: "feed-other1" }), token: OTHER }, null)).status, 401);
 });
+
+test("stopping a camera clears free bays even for clients without the offline badge", async () => {
+  const s = memStore();
+  await put(s, { lot: lot({cameraLot:true}), token:TOK });
+  const response = await handle(new Request(U, { method:"POST", body: JSON.stringify({
+    id:"feed-abc123", token:TOK, reading:{ at:1000, online:false, spaces:[["s1","f"]] },
+  }) }),s);
+  assert.equal(response.status,200);
+  const result = await (await handle(new Request(U+"?readings=feed-abc123"), s)).json();
+  assert.equal(result.readings["feed-abc123"].online,false);
+  assert.deepEqual(result.readings["feed-abc123"].spaces,[["s1","u"]]);
+});

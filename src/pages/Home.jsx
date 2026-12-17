@@ -1,6 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Image as ImageIcon, Map as MapIcon, Navigation, Radio } from "lucide-react";
+import { availability, availabilityText } from "@/lib/availability";
+import { recordOccupancy } from "@/lib/cameraHistory";
+import useReadingClock from "@/hooks/useReadingClock";
 import TopBar, { ROLES, roleOf } from "@/components/SmartPark/TopBar";
 import StaffLogin from "@/components/SmartPark/StaffLogin";
 import { getStaff, onStaffChange, refreshStaff } from "@/lib/staffAuth";
@@ -209,6 +212,7 @@ export default function Home({ initialTab = "world" }) {
   const [feedSetup, setFeedSetup] = useState(null); // the feed being set up in the Camera tab
   const [activeFeedId, setActiveFeedId] = useState(null); // the feed this camera is running as
   const activeFeed = feeds.find((f) => f.id === activeFeedId) || null;
+  const statusTime = useReadingClock(Boolean(activeFeed) && tab === "camera");
   const [showInside, setShowInside] = useState(null);
   const [camHost] = useState(() => { const d = document.createElement("div"); d.className = "flex min-h-[70vh] flex-1 flex-col"; return d; }); // { id, nonce }: open a lot's guide in the Staff view
   // Setting up a lot's feed, in steps: "aerial" (a satellite / aerial picture
@@ -272,7 +276,7 @@ export default function Home({ initialTab = "world" }) {
       return;
     }
     const live = liveRef.current;
-    const reading = live.statuses?.size ? readingFrom(calibration, live.statuses) : f.reading;
+    const reading = live.camera && live.statuses?.size ? readingFrom(calibration, live.statuses) : null;
     const { stage, aerialCal, cameraCal, ...rest } = f; // eslint-disable-line no-unused-vars
     setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), { ...rest, calibration, reading, aerial: false, camera: null, updatedAt: new Date().toISOString() }]);
     if (blob) await feedPictures.save(f.id, blob);
@@ -284,7 +288,7 @@ export default function Home({ initialTab = "world" }) {
   const saveFeedLink = useCallback((link) => {
     const f = feedSetup;
     const statuses = mapToAerial(f.aerialCal, f.cameraCal, link, liveRef.current.statuses);
-    const reading = readingFrom(f.aerialCal, statuses);
+    const reading = liveRef.current.camera ? readingFrom(f.aerialCal, statuses) : null;
     const { stage, aerialCal, cameraCal, aerialGeo, ...rest } = f; // eslint-disable-line no-unused-vars
     setFeeds((prev) => [...prev.filter((x) => x.id !== f.id), { ...rest, calibration: aerialCal, aerial: true, geo: aerialGeo || null, camera: { calibration: cameraCal, link }, reading, updatedAt: new Date().toISOString() }]);
     setActiveFeedId(f.id);
@@ -370,7 +374,7 @@ export default function Home({ initialTab = "world" }) {
   const lastFeedWrite = useRef(0);
   const sharedPlan = useRef({ key: "", at: 0 });
   useEffect(() => {
-    if (!activeFeedId || feedSetup || !live.statuses?.size || !(live.streaming || live.still)) return;
+    if (!activeFeedId || feedSetup || !live.statuses?.size || !live.camera) return;
     const now = Date.now();
     if (now - lastFeedWrite.current < 2000) return;
     lastFeedWrite.current = now;
@@ -380,6 +384,7 @@ export default function Home({ initialTab = "world" }) {
     const next = cur.camera
       ? { ...cur, cameraLot: true, camera: { ...cur.camera, calibration }, reading: readingFrom(cur.calibration, mapToAerial(cur.calibration, calibration, cur.camera.link, live.statuses), now) }
       : { ...cur, cameraLot: true, calibration, reading: readingFrom(calibration, live.statuses, now) };
+    recordOccupancy(next);
     setFeeds((prev) => prev.map((f) => (f.id === activeFeedId ? next : f)));
     // Every driver's phone gets it too: the lot's plan (again when its spaces change) and each reading.
     const planKey = `${next.id}:${next.calibration.stalls.map((st) => st.id).join(",")}:${JSON.stringify(next.placement || {})}`;
@@ -389,11 +394,24 @@ export default function Home({ initialTab = "world" }) {
     } else if (sharedPlan.current.key === planKey && !sharedPlan.current.pending) publishReading(next);
   }, [live, activeFeedId, feedSetup, calibration, setFeeds]);
 
+  const broadcastingId = useRef(null);
+  useEffect(() => {
+    const previous = broadcastingId.current;
+    broadcastingId.current = live.camera && !feedSetup ? activeFeedId : null;
+    if (!previous || previous === broadcastingId.current) return;
+    lastFeedWrite.current = 0;
+    const feed = feedsRef.current.find(f => f.id === previous);
+    if (!feed?.reading) return;
+    const offline = { ...feed, reading: { ...readingFrom(feed.calibration, new Map()), online: false } };
+    setFeeds(list => list.map(f => f.id === previous ? offline : f));
+    publishReading(offline);
+  }, [live.camera, activeFeedId, feedSetup, setFeeds]);
+
   const onLiveUpdate = useCallback((raw) => {
     if (raw.frame) { setFrame(raw.frame); return; }
     if (!raw.tracks) return;
     const update = raw;
-    setLive({ tracks: update.tracks, statuses: update.statuses, streaming: update.streaming, still: update.still });
+    setLive({ tracks: update.tracks, statuses: update.statuses, streaming: update.streaming, still: update.still, camera: update.camera });
     if (update.events?.length) {
       pendingEvents.current.push(...update.events);
       setEvents((prev) => [...update.events.map((e, i) => ({ ...e, key: `${e.occurred_at}-${e.vehicle_id}-${e.type}-${i}` })), ...prev].slice(0, 60));
@@ -571,9 +589,9 @@ export default function Home({ initialTab = "world" }) {
       <main className={tab === "camera" ? "flex flex-1 flex-col gap-3 p-3 lg:p-4" : "hidden"}>
         {!feedSetup && activeFeed && (
           <section className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-500/30 bg-brand-500/[0.05] px-3 py-2 text-xs text-brand-100">
-            <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" /><span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" /></span>
-            This camera is the live feed for <b>{activeFeed.lotName || "a lot"}</b> · {activeFeed.placeName}
-            {activeFeed.reading && <span className="text-brand-200/70">· {activeFeed.reading.free} of {activeFeed.reading.total} free</span>}
+            <b>{activeFeed.lotName || "Camera lot"}</b>
+            <span>{availabilityText(availability(activeFeed, statusTime))}</span>
+            {live.streaming && !live.camera && <span>Preview only · No live updates</span>}
             <button onClick={() => setActiveFeedId(null)} className="ml-auto rounded-md px-2 py-1 ring-1 ring-brand-400/40 hover:bg-white/5">Stop feed</button>
           </section>
         )}

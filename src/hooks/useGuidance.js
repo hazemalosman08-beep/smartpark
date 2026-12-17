@@ -36,14 +36,14 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   // frame): its last position is kept for a while, marked as not current.
   const seen = driverId ? tracks.find((t) => t.vehicle_id === driverId && t.ground) || null : null;
   const lastSeen = useRef(null);
-  if (seen) lastSeen.current = { track: seen, at: Date.now() };
+  if (seen && seen.state !== "lost") lastSeen.current = { track: seen, at: Date.now() };
   const recent = lastSeen.current && lastSeen.current.track.vehicle_id === driverId && Date.now() - lastSeen.current.at < 15000;
   const driver = seen && seen.state !== "lost" ? seen : recent ? { ...lastSeen.current.track, stale: true, lastSeenAt: lastSeen.current.at } : null;
   const occupiedKey = lot.stalls.map((s) => ({ occupied: 1, unknown: 2 }[statuses?.get(s.id)?.status] || 0)).join("");
   // The space picked on the campus map ("Take me there"), while it is free;
   // else the guide's own best space.
   const best = useMemo(() => {
-    const picked = targetId && !accessible ? lot.stalls.find((s) => s.id === targetId && statuses?.get(s.id)?.status !== "occupied") : null;
+    const picked = targetId && !accessible ? lot.stalls.find((s) => s.id === targetId && !s.blocked && !["accessible", "reserved"].includes(s.kind) && statuses?.get(s.id)?.status === "free") : null;
     return picked || recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible });
   }, [navLot, graph, fromEntrance, occupiedKey, accessible, targetId]);
 
@@ -56,9 +56,9 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
     if (!driverId) { setHeld(null); return; }
     if (!heldStall) { setHeld(best?.id || null); return; }
     const st = statuses?.get(heldStall.id);
-    if (st?.status === "occupied" && st.vehicle_id !== driverId) {
+    if (st?.status !== "free" && st?.vehicle_id !== driverId) {
       if (best && best.id !== heldStall.id) {
-        setNotice(`${heldStall.label} was just taken. New space: ${best.label}.`);
+        setNotice(`${heldStall.label} is unavailable. Follow the route to ${best.label}.`);
         setHeld(best.id);
       } else setHeld(null);
     }
@@ -104,7 +104,7 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   const walk = walkInfo?.meters ?? null;
   const saved = useRef(null);
   useEffect(() => {
-    if (!parkedIn || !driver) return;
+    if (!parkedIn || !driver || driver.stale || driver.vehicle_id === "Your phone") return;
     const key = `${driver.vehicle_id}:${parkedIn.label}`;
     if (saved.current === key) return;
     saved.current = key;

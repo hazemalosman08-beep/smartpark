@@ -89,7 +89,7 @@ export async function publishReading(feed, fetchImpl = fetch) {
   const token = tokenFor(feed.id, false);
   if (!token || !feed.reading?.spaces) return null;
   try {
-    const r = await fetchImpl(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: feed.id, token, reading: { at: feed.reading.at, spaces: feed.reading.spaces } }) });
+    const r = await fetchImpl(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: feed.id, token, reading: { at: feed.reading.at, spaces: feed.reading.spaces, online: feed.reading.online !== false } }) });
     return r.ok ? (await r.json()).receivedAt : null;
   } catch { return null; }
 }

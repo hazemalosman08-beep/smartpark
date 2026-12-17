@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import useReadingClock from "@/hooks/useReadingClock";
+import { availability, availabilityText } from "@/lib/availability";
 import { ArrowLeft } from "lucide-react";
 import DriverView from "@/components/SmartPark/DriverView";
 import useScene from "@/hooks/useScene";
@@ -29,7 +31,18 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const lot = useMemo(() => withSurroundings(deriveLot(calibration), surroundings), [calibration, surroundings]);
   const graph = useMemo(() => buildLaneGraph(lot.lanes), [lot]);
   const fromEntrance = useMemo(() => distancesFrom(graph, lot.entrance), [graph, lot]);
-  const statuses = useMemo(() => feedStatuses(feed), [feed]);
+  const camera = Boolean(feed.camera || feed.cameraLot) && !feed.demo && !feed.test;
+  const now = useReadingClock(camera);
+  const info = availability(feed, Math.max(now, Date.now()));
+  const source = feed.demo ? "demo" : feed.test ? "test" : camera ? info.state : "photo";
+  const statuses = useMemo(() => {
+    const observed = feedStatuses(feed);
+    // Missing stall IDs can occur during a camera remap. Never treat them as free.
+    if (camera) for (const s of lot.stalls) {
+      if (!observed.has(s.id) || info.stale) observed.set(s.id, { status: "unknown" });
+    }
+    return observed;
+  }, [feed, camera, lot, info.stale]);
 
   // The picture the lot was mapped on: the ground under the 3D lot.
   const [picture, setPicture] = useState(null); // { url, width, height }
@@ -59,11 +72,20 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   }, [picture, lot, warped, calibration.aspect]);
   const { scene, features, rect } = useScene(backdrop, lot);
 
-  const r = feed.reading;
+  if (camera && info.stale) return (
+    <div className="absolute inset-0 z-20 grid place-items-center bg-[#0d171d] p-5 text-white">
+      <section role="status" className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#122328] p-6">
+        <p className="text-sm text-amber-200">{info.label}</p>
+        <h2 className="my-2 text-2xl font-bold">{lotName || feed.lotName || "Parking lot"}</h2>
+        <p className="mb-5 text-sm text-slate-300">Guidance paused. We’ll check for a new camera reading while you’re here.</p>
+        <button className="min-h-11 w-full rounded-xl bg-[#54edc1] font-semibold text-[#092724]" onClick={onBack}>Back to the map</button>
+      </section>
+    </div>
+  );
   // "Take me there": turn-by-turn on the whole screen, as a maps app.
   if (trip && lot.stalls.length) {
     return (
-      <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={feed.demo ? "demo" : feed.test ? "test" : "live"}
+      <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={trip.targetId || null}
         nav={{ title: lotName || feed.lotName || "Parking lot", onExit: onBack, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
@@ -74,11 +96,11 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
         <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-neutral-200 ring-1 ring-white/10 hover:bg-white/5"><ArrowLeft className="h-4 w-4" /> Camera lots map</button>
         <span className="font-semibold text-white">{lotName || feed.lotName || "Parking lot"}</span>
         {trip?.label && <span className="rounded-md bg-green-500/20 px-2 py-0.5 text-xs font-semibold text-green-200 ring-1 ring-green-400/40">Your space: {trip.label}</span>}
-        {r && <span className={`text-xs ${feed.demo || feed.test ? "text-fuchsia-300" : "text-green-300"}`}>{feed.demo ? "● DEMO" : feed.test ? "● TEST" : "● LIVE"} · {r.free} of {r.total} free</span>}
+        {(camera || feed.demo || feed.test) && <span className={info.simulated ? "text-xs text-fuchsia-300" : info.state === "recent" ? "text-xs text-amber-200" : "text-xs text-green-300"}>{availabilityText(info)}</span>}
       </div>
       <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16">
         {lot.stalls.length ? (
-          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={feed.demo ? "demo" : feed.test ? "test" : "live"} targetId={trip?.targetId || feed.targetId || null}
+          <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source} targetId={trip?.targetId || feed.targetId || null}
             backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded />
         ) : (
           <p className="p-6 text-sm text-neutral-400">This lot&apos;s camera has no spaces mapped yet.</p>

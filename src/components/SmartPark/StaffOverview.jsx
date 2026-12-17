@@ -1,3 +1,5 @@
+import CameraChecks from "./CameraChecks";
+import useReadingClock from "@/hooks/useReadingClock";
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 import { busyTimes, overviewRows, overviewTotals } from "@/lib/staffOverview";
@@ -16,7 +18,8 @@ const SOURCE_STYLE = {
  * and what needs fixing. Tapping a lot opens it on the map, where the fixes are.
  */
 export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, onClose }) {
-  const rows = useMemo(() => overviewRows(feeds, checkins), [feeds, checkins]);
+  const now = useReadingClock();
+  const rows = useMemo(() => overviewRows(feeds, checkins, now), [feeds, checkins, now]);
   const totals = useMemo(() => overviewTotals(rows), [rows]);
   const [onlyProblems, setOnlyProblems] = useState(false);
   // Check-in arrivals over the last 28 days (null: no server here, e.g. a local preview).
@@ -90,6 +93,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
           </label>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-2 pb-3 sm:px-4">
+          <CameraChecks key={ids} feeds={feeds} now={now} />
           {/* Phones: one card per lot. */}
           <ul className="space-y-1.5 sm:hidden">
             {shown.map((r) => (
@@ -97,7 +101,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
                 <button type="button" onClick={() => onOpenLot(r)} className="w-full rounded-lg bg-white/[0.03] p-2.5 text-left hover:bg-white/[0.07]">
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-medium text-white">{r.name}</span>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ring-1 ${SOURCE_STYLE[r.source.key]}`}>{r.source.label}</span>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ring-1 ${r.health?.stale ? "bg-amber-500/15 text-amber-200 ring-amber-500/25" : SOURCE_STYLE[r.source.key]}`}>{r.source.label}{r.health && " · " + r.health.label}</span>
                   </div>
                   <p className="mt-1 text-xs text-brand-100/80">
                     {r.spaces} spaces · {r.free || r.taken ? <><span className="text-green-300">{r.free} free</span> / <span className="text-red-300">{r.taken} taken</span></> : "status not known"} · {r.checkedIn} checked in
@@ -117,7 +121,7 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
               {shown.map((r) => (
                 <tr key={r.feedId} onClick={() => onOpenLot(r)} className="cursor-pointer bg-white/[0.03] align-top hover:bg-white/[0.07]">
                   <td className="rounded-l-lg px-2 py-2 font-medium text-white">{r.name}</td>
-                  <td className="px-2 py-2"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ring-1 ${SOURCE_STYLE[r.source.key]}`}>{r.source.label}</span></td>
+                  <td className="px-2 py-2"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] ring-1 ${r.health?.stale ? "bg-amber-500/15 text-amber-200 ring-amber-500/25" : SOURCE_STYLE[r.source.key]}`}>{r.source.label}{r.health && " · " + r.health.label}</span></td>
                   <td className="px-2 py-2 text-right tabular-nums">{r.spaces}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{r.free || r.taken ? <><span className="text-green-300">{r.free}</span> / <span className="text-red-300">{r.taken}</span></> : <span className="text-brand-100/50">not known</span>}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{r.checkedIn}</td>

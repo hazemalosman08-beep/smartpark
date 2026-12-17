@@ -2,6 +2,7 @@
 // and live camera readings on World's lots. Pure (tested without a browser).
 // All points are [longitude, latitude].
 
+import { availability, READING_MAX_AGE_MS } from "../availability.js";
 import { osmIdOf } from "./lotDrafts.js";
 
 /** Metres between two [lon, lat] points (straight line). */
@@ -77,13 +78,15 @@ export const walkMin = (m) => Math.max(1, Math.round((m * DETOUR) / WALK_MS / 60
  * total, at, stale }. Only lots whose map id is the map lot a camera was
  * linked to; only feeds with a camera and a reading.
  */
-export function liveOnWorld(worldLots = [], feeds = [], now = Date.now(), maxAge = 15 * 60 * 1000) {
+export function liveOnWorld(worldLots = [], feeds = [], now = Date.now(), maxAge = READING_MAX_AGE_MS) {
   const out = new Map();
   for (const l of worldLots) {
     const id = osmIdOf(l.id, l.source);
     if (!id) continue;
-    const f = feeds.find((x) => (x.camera || x.cameraLot) && x.reading?.total && (x.lotId === id || (x.lotIds || []).map(String).includes(id)));
-    if (f) out.set(l.id, { feed: f, free: f.reading.free, total: f.reading.total, at: f.reading.at, stale: now - f.reading.at > maxAge });
+    const linked = feeds.filter(x => (x.camera || x.cameraLot) && !x.demo && !x.test &&
+      (x.lotId === id || (x.lotIds || []).map(String).includes(id)));
+    const f = linked.sort((a, b) => (b.reading?.at || 0) - (a.reading?.at || 0))[0];
+    if (f) out.set(l.id, { feed: f, ...availability(f, now, maxAge) });
   }
   return out;
 }

@@ -95,7 +95,9 @@ export async function handle(req, store, staffStore = null) {
       if (!owner) return json({ error: "save the lot first" }, 404);
       if (owner.tokenHash !== (await sha256(token))) return json({ error: "this lot was saved by another device" }, 403);
       const receivedAt = Date.now();
-      await store.setJSON(`r/${id}`, { at: reading.at, receivedAt, spaces });
+      const online = reading.online !== false;
+      // A stopped camera must also clear free bays on older clients.
+      await store.setJSON(`r/${id}`, { at: reading.at, receivedAt, online, spaces: online ? spaces : spaces.map(([key]) => [key, "u"]) });
       return json({ ok: true, receivedAt });
     }
     if (req.method === "GET") {

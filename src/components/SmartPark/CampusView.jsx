@@ -161,7 +161,7 @@ function LotCard({ lot, engine, o, feed, staff, active, onAdd, onBuild, onOpen, 
         <div className="mt-2 text-left">
           <p className="flex items-baseline justify-between"><FreeBadge o={o} className="text-sm" /><span className="text-[11px] text-brand-100/60">of {o.total}{o.estimated ? " (size estimate)" : ""}</span></p>
           {!o.stale && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-all duration-700" style={{ width: `${Math.round(used * 100)}%`, background: LEVEL_COLOR[occupancyLevel(o)] }} /></div>}
-          <p className="mt-1 text-[10px] text-brand-100/60">{o.demo ? "Demo: made-up cars, no camera on this lot yet" : o.live ? `Camera reading ${ago(o.at)}` : `Simulated: ${o.trend > 0 ? "filling up" : o.trend < 0 ? "emptying" : "steady"}`}</p>
+          <p className="mt-1 text-[10px] text-brand-100/60">{o.demo ? "Demo: made-up cars, no camera on this lot yet" : o.state === "recent" || o.stale || o.live ? `Camera reading ${ago(o.at)}` : `Simulated: ${o.trend > 0 ? "filling up" : o.trend < 0 ? "emptying" : "steady"}`}</p>
         </div>
       )}
       {!o && !staff && <p className="mt-1 text-[11px] text-brand-100/60">No camera on this lot yet</p>}
@@ -565,7 +565,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   // Live feeds of this place (real counts from the lots' cameras) on top of
   // the simulated preview (if it is on). Re-checked every 30 s for age.
   const [clock, setClock] = useState(Date.now());
-  useEffect(() => { const id = setInterval(() => setClock(Date.now()), 30000); return () => clearInterval(id); }, []);
+  useEffect(() => { const id = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(id); }, []);
   const key = osm ? placeKey(osm) : "";
   // The place open on the map, for the Lot plan screen (to show a lot built there on this map).
   useEffect(() => { if (osm) onPlaceLoaded?.(osm); }, [osm]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -589,7 +589,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
   const [remoteReadings, setRemoteReadings] = useState({});
   const allFeeds = useMemo(() => {
     const saved = [...feeds, ...shared.filter((x) => !feeds.some((f) => f.id === x.id))]
-      .map((f) => { const r = remoteReadings[f.id]; return r && (!f.reading || r.at > f.reading.at) ? { ...f, reading: readingFromSpaces(r.spaces, r.at) } : f; });
+      .map((f) => { const r = remoteReadings[f.id]; return r && (!f.reading || r.at > f.reading.at) ? { ...f, reading: readingFromSpaces(r.spaces, r.at, r.online) } : f; });
     // A lot made from a staff photo (no camera): its spaces start unknown; drivers' check-ins fill them in.
     const real = [...saved, ...builtInsFor(saved)].map((f) => ((isPhotoLot(f) || (f.handBuilt && !f.camera)) && !f.reading?.spaces?.length ? { ...f, reading: readingFrom(f.calibration, new Map(), 0) } : f)); // built into the app (the mosque's) unless one is saved for the same lots
     // Every other surface lot on the map: spaces laid out automatically (an estimate; check-ins only, no made-up cars).
@@ -947,7 +947,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
           const sure = ll.feed?.demo || !ll.feed?.reading?.at || fusion.current.goodEnough(ll.feedId, sp.id, etaTo(c));
           if (sure) { if (!best || g.d < best.d) best = cand; }
           else if (!maybe || g.d < maybe.d) maybe = cand;
-        } else if (!guess || g.d < guess.d) guess = cand;
+        } else if (!ll.feed?.camera && !ll.feed?.cameraLot && (!guess || g.d < guess.d)) guess = cand;
       }
     }
     // No camera reading right now: still take the driver to the closest space.

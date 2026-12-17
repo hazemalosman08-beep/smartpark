@@ -9,7 +9,8 @@
 import { pictureStore } from "./photoStore.js";
 
 const KEY = "smartpark-campus-feeds-v1";
-export const READING_MAX_AGE_MS = 15 * 60 * 1000;
+import { availability } from "./availability.js";
+export { READING_MAX_AGE_MS } from "./availability.js";
 export const feedPictures = pictureStore("smartpark-feeds");
 
 export function loadFeeds() {
@@ -52,11 +53,11 @@ export function readingFrom(calibration, statuses, at = Date.now()) {
 }
 
 /** A reading rebuilt from its per-space statuses ([[id, "o"|"f"|"u"]...]), as fetched from the server. */
-export function readingFromSpaces(spaces, at) {
+export function readingFromSpaces(spaces, at, online = true) {
   let occupied = 0, free = 0;
   for (const [, c] of spaces || []) { if (c === "o") occupied += 1; else if (c === "f") free += 1; }
   const total = (spaces || []).length;
-  return { at, total, occupied, free, unknown: total - occupied - free, spaces: spaces || [] };
+  return { at, total, occupied, free, unknown: total - occupied - free, spaces: spaces || [], ...(online === false ? { online: false } : {}) };
 }
 
 /**
@@ -67,8 +68,8 @@ export function feedOccupancy(feeds, key, now = Date.now()) {
   const out = new Map();
   for (const f of feeds) {
     if (f.place !== key || !f.reading?.total) continue;
-    const stale = now - f.reading.at > READING_MAX_AGE_MS;
-    out.set(f.lotId, { free: f.reading.free, total: f.reading.total, unknownCount: f.reading.unknown, live: true, at: f.reading.at, stale, feedId: f.id });
+    const info = availability(f, now);
+    out.set(f.lotId, { ...info, unknownCount: info.stale ? info.total : f.reading.unknown, live: info.state === "live", feedId: f.id });
   }
   return out;
 }

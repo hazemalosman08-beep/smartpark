@@ -5,6 +5,7 @@ import { db } from "@/lib/localStore";
 import { loadLotLayout } from "@/lib/lotLayout";
 import { LOCATION_STATUS, formatClock, formatDuration } from "@/lib/vehicleSessions";
 import FindCarMap from "@/components/SmartPark/FindCarMap";
+import { getParked, parkedAgo, walkBackUrl, clearParked } from "@/lib/parkedCar";
 import { loadMyCar } from "@/hooks/useGuidance";
 
 // Drivers only: look up the temporary visual ID from the entry display and see
@@ -19,7 +20,10 @@ const normalizeId = (value) => {
 
 export default function FindMyCar() {
   // The car the driver guide saw you park (on this device) is filled in.
-  const [query, setQuery] = useState(() => loadMyCar()?.vehicle_id || "");
+  const [parked, setParked] = useState(() => { try { return getParked(); } catch { return null; } });
+  const [tracked, setTracked] = useState(loadMyCar);
+  const [query, setQuery] = useState(() => tracked?.vehicle_id || "");
+  const usePin = parked && (!tracked || parked.at >= Date.parse(tracked.at));
   const [session, setSession] = useState(null);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -63,18 +67,30 @@ export default function FindMyCar() {
           to="/"
           className="mb-8 inline-flex items-center gap-1.5 text-xs text-neutral-400 transition-colors hover:text-white"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to the lot dashboard
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to the map
         </Link>
 
         <p className="text-[10px] font-semibold tracking-[0.28em] text-neutral-500">
-          PARKVISION DRIVER
+          SMARTPARK
         </p>
         <h1 className="mt-2 font-heading text-3xl font-bold tracking-tight sm:text-4xl">
           Find my car
         </h1>
-        <p className="mt-2 max-w-xl text-sm leading-relaxed text-neutral-400">
-          Enter the temporary vehicle ID from the entry display. You will see the last place the
-          cameras saw your car and how sure that location is.
+        {(parked || tracked?.spot_label) && (
+          <section className="mt-6 rounded-2xl border border-white/10 bg-[#102529] p-5">
+            <p className="text-xs font-medium text-[#54edc1]">Saved on this device · {parkedAgo(usePin ? parked.at : Date.parse(tracked.at))}</p>
+            <h2 className="mt-2 text-xl font-semibold">{usePin ? [parked.lotName || "Saved location", parked.spaceLabel].filter(Boolean).join(" · ") : "Space " + tracked.spot_label}</h2>
+            {usePin && <a className="mt-4 inline-flex min-h-11 items-center rounded-xl bg-[#54edc1] px-4 text-sm font-semibold text-[#052d25]" href={walkBackUrl(parked)} target="_blank" rel="noreferrer">
+              {parked.spaceLabel ? "Walk back to my car" : "Walk back to this lot"}
+            </a>}
+            <button className="ml-3 min-h-11 text-sm text-slate-300" onClick={() => {
+              if (usePin) { clearParked(); setParked(null); }
+              else { try { localStorage.removeItem("smartpark.myCar"); } catch { /* blocked */ } setTracked(null); setQuery(""); }
+            }}>Forget</button>
+          </section>
+        )}
+        <p className="mt-5 max-w-xl text-sm leading-relaxed text-neutral-400">
+          Have a temporary vehicle ID? Enter it to check where the camera last saw your car.
         </p>
 
         <form onSubmit={search} className="mt-6 flex flex-col gap-2 sm:flex-row">
@@ -83,6 +99,7 @@ export default function FindMyCar() {
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              aria-label="Temporary vehicle ID"
               placeholder="SP-1042"
               inputMode="numeric"
               className="w-full rounded-xl border border-neutral-800 bg-[#121a27] py-3 pl-10 pr-3 font-mono text-base tracking-wider text-white placeholder:text-neutral-600 focus:border-brand-500 focus:outline-none"

@@ -164,6 +164,8 @@ export default function LiveCamera({
     if (source === "phone") return phoneVideoPlaying ? phoneVideoRef.current : null;
     return null;
   }, [source, frozen, phoneVideoPlaying]);
+  const publishing = useRef(false);
+  publishing.current = !frozen && (source === "phone" || source === "webcam");
   const mediaRef = useRef(media);
   mediaRef.current = media;
 
@@ -276,7 +278,7 @@ export default function LiveCamera({
     sourceStartRef.current = Date.now();
     lastFrameAt.current = 0;
   }, [source, fileUrl, remoteCode]);
-  useEffect(() => { preloadDetector(); }, []);
+  useEffect(() => { if (visible) preloadDetector(); }, [visible]);
 
   // Paste an image/video straight into the page.
   useEffect(() => {
@@ -468,7 +470,7 @@ export default function LiveCamera({
     }
     const coloured = tracks.map((t) => ({ ...t, color: colorsRef.current.get(t.key) }));
     liveRef.current.tracks = coloured;
-    onUpdateRef.current?.({ tracks: coloured, statuses, events, streaming: true, still: isStill });
+    onUpdateRef.current?.({ tracks: coloured, statuses, events, streaming: true, still: isStill, camera: publishing.current && !isStill });
     // First look at a new picture: find the spaces automatically when nothing
     // is mapped, when only the sample lot is loaded, or when the user opened a
     // new picture and the old map was found automatically too (it may be
@@ -524,6 +526,7 @@ export default function LiveCamera({
     if (source === SOURCES_IDLE) return undefined;
     let cancelled = false;
     let lastStillKey = "";
+    let lastFrameTime = -1;
     let frames = 0;
     let windowStart = performance.now();
     let cycle = 0;
@@ -533,6 +536,11 @@ export default function LiveCamera({
         const el = mediaRef.current();
         if (!mediaReady(el)) { await sleep(150); continue; }
         const isStill = source === "image" || frozen;
+        // A paused or stalled video must not refresh the age of its last frame.
+        if (!isStill && el instanceof HTMLVideoElement) {
+          if (el.paused || el.ended || el.currentTime === lastFrameTime) { await sleep(120); continue; }
+          lastFrameTime = el.currentTime;
+        }
         const key = isStill ? `${source}:${frozen}:${fileUrl}:${calRef.current.view}` : "";
         if (isStill && key === lastStillKey) { await sleep(250); continue; }
         cycle += 1;
@@ -594,7 +602,7 @@ export default function LiveCamera({
     liveRef.current = { ...liveRef.current, statuses };
     const counted = occupancyCounts(calibration.stalls, statuses);
     setCounts((c) => ({ ...c, occupied: counted.taken, free: counted.open }));
-    onUpdateRef.current?.({ tracks, statuses, events: [], streaming: true, still });
+    onUpdateRef.current?.({ tracks, statuses, events: [], streaming: true, still, camera: publishing.current && !still });
   }, [calibration.stalls, calibration.view]);
 
   // --------------------------------------------------------------- drawing
