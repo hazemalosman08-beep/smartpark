@@ -36,9 +36,14 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [fullscreen, setFullscreen] = useState(false);
   const [clock, setClock] = useState(() => new Date());
   const can3d = useMemo(() => webglAvailable(), []);
-  const [dim, setDim] = useState(() => (can3d ? loadPref("smartpark.guide.dim", "3d") : "2d"));
-  // "Take me there" always opens behind the car (the chase view), like a maps app.
-  const [view, setView] = useState(() => (nav ? "driver" : loadPref("smartpark.guide.view", "driver")));
+  // A new trip always opens behind the car. Keep in-trip overrides until
+  // exit, including across reroutes, separate from the saved lot overview.
+  const navigating = Boolean(nav);
+  const [dim, setDim] = useState(() => {
+    if (!can3d) return "2d";
+    return navigating ? "3d" : loadPref("smartpark.guide.dim", "3d");
+  });
+  const [view, setView] = useState(() => (navigating ? "driver" : loadPref("smartpark.guide.view", "driver")));
   const [theme, setTheme] = useState(() => loadPref("smartpark.guide.theme", "dark"));
   const [photo, setPhoto] = useState(false);
   const [destinationId, setDestinationId] = useState(nav?.goal?.destinationId || null);
@@ -51,8 +56,8 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const [progress, setProgress] = useState(null);
   const [resetKey, setResetKey] = useState(0); // "show the whole lot" in the 2D view
   const trial = Boolean(nav?.onShuffle);
-  useEffect(() => { if (!trial) savePref("smartpark.guide.dim", dim); }, [dim, trial]);
-  useEffect(() => { if (!trial) savePref("smartpark.guide.view", view); }, [view, trial]);
+  useEffect(() => { if (can3d && !navigating) savePref("smartpark.guide.dim", dim); }, [dim, can3d, navigating]);
+  useEffect(() => { if (can3d && !navigating) savePref("smartpark.guide.view", view); }, [view, can3d, navigating]);
   useEffect(() => { if (!trial) savePref("smartpark.guide.theme", theme); }, [theme, trial]);
 
   // Lots with more than one way in: the route starts at the entrance the
@@ -329,6 +334,15 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                         </select>
                         <ChevronUp aria-hidden size={18} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rotate-180 text-emerald-200" />
                       </span>
+                    </label>
+                    <label className="flex min-h-11 items-center justify-between gap-2 text-sm font-semibold">
+                      Speech speed
+                      <select className="min-h-11 rounded-xl border border-white/15 bg-[#17272d] px-3 text-base font-normal text-white"
+                        value={voice.rate} onChange={e => voice.setRate(Number(e.target.value))}>
+                        <option value="0.8">Slower</option>
+                        <option value="0.9">Clear</option>
+                        <option value="1">Normal</option>
+                      </select>
                     </label>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">Voice volume · {voice.volume}%</span>

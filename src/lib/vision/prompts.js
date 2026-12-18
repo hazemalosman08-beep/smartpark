@@ -18,7 +18,9 @@ export function spokenSpace(label) {
   const code = raw.match(/^([a-z]{0,3})[ -]?(\d+)[ -]?([a-z]?)$/i);
   if (!code) return raw;
   const letters = [...code[1].toUpperCase()];
-  return [...letters, bayNumber(code[2]), code[3].toUpperCase()].filter(Boolean).join(" ");
+  // Ask the voice to pause between letters and the bay number, especially
+  // for labels like A11 where the first letter can sound like an article.
+  return [...letters, bayNumber(code[2]), code[3].toUpperCase()].filter(Boolean).join(", ");
 }
 
 export function voiceSample(target) {
@@ -49,10 +51,11 @@ export function nextPrompt({target, next, route, unit, paused, preview, simulate
   const side = next.side === "left" || next.side === "right" ? next.side : null;
   const distance = near ? "" : "In " + meters + " meters, ";
   let text;
-  if (park && side && near) {
-    text = "Space " + label + " is on your " + side + ".";
+  if (park && side) {
+    // Give the driver the side before reading a potentially long identifier.
+    text = distance + (near ? "Park" : "park") + " on your " + side + ". Space " + label + ".";
   } else {
-    const action = park ? "Park in space " + label + (side ? " on your " + side : "") : next.text;
+    const action = park ? "Park in space " + label : next.text;
     text = distance + (near ? action : action[0].toLowerCase() + action.slice(1)) + ".";
   }
   if (!last.id && !near) {

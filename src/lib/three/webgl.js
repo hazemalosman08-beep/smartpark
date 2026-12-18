@@ -2,6 +2,7 @@
 export function webglAvailable() {
   try {
     const c = document.createElement("canvas");
-    return Boolean(c.getContext("webgl2") || c.getContext("webgl"));
+    // Three.js r163+ requires WebGL 2, even for its overhead camera.
+    return Boolean(c.getContext("webgl2"));
   } catch { return false; }
 }

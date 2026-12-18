@@ -13,6 +13,10 @@ export default function useTurnVoice(state) {
   const [enabled, setEnabled] = useState(() => supported && prefs().enabled === true);
   const [volume, setVolume] = useState(() => Math.min(100, Math.max(5, Number(prefs().volume) || 100)));
   const [preferred, setPreferred] = useState(() => prefs().preferred || "");
+  const [rate, setRate] = useState(() => {
+    const saved = prefs().rate;
+    return [0.8, 0.9, 1].includes(saved) ? saved : 0.9;
+  });
   const [voices, setVoices] = useState([]);
   const [error, setError] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -39,12 +43,20 @@ export default function useTurnVoice(state) {
   }, [state.active, supported, synth]);
   useEffect(() => {
     if (!state.active) return;
-    try { localStorage.setItem(key, JSON.stringify({enabled, volume, preferred})); } catch { /* private mode */ }
-  }, [state.active, enabled, volume, preferred]);
+    try { localStorage.setItem(key, JSON.stringify({enabled, volume, preferred, rate})); } catch { /* private mode */ }
+  }, [state.active, enabled, volume, preferred, rate]);
 
   const update = (test = false) => {
     const cue = nextPrompt(state, last.current);
     if (!test && (!cue || (cue.id === last.current.id && cue.key === last.current.key && cue.stage === last.current.stage))) return;
+    // Arrival can land halfway through the final bay number. Let that
+    // sentence finish without repeating it. A new target or GPS warning
+    // still interrupts immediately.
+    if (!test && !testing && cancel.current && cue.key === "arrived" &&
+        last.current.key === "park" && last.current.id === cue.id) {
+      last.current = cue;
+      return;
+    }
     stop();
     if (cue) last.current = cue;
     setTesting(test);
@@ -56,13 +68,17 @@ export default function useTurnVoice(state) {
       text: test ? voiceSample(state.target) : cue.text,
       voice: selectVoice(available, preferred),
       level: volume / 100,
+      rate,
       onFailure: () => {
         reset();
         setTesting(false);
         setError(true);
         setEnabled(false);
       },
-      onEnd: test ? () => setTesting(false) : null,
+      onEnd: () => {
+        cancel.current = null;
+        if (test) setTesting(false);
+      },
     });
   };
 
@@ -84,7 +100,7 @@ export default function useTurnVoice(state) {
     else start(false);
   };
   return {
-    enabled, supported, error, toggle, volume, setVolume, test:() => start(true),
+    enabled, supported, error, toggle, volume, setVolume, rate, setRate, test:() => start(true),
     voices, preferred:voices.some(v => voiceID(v) === preferred) ? preferred : "", setPreferred,
   };
 }

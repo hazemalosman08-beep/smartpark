@@ -15,9 +15,10 @@ function rank(v) {
   const desc = v.name + " " + v.voiceURI;
   // Apple also exposes novelty voices and very old compact synthesizers.
   if (/\b(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|junior|organ|superstar|trinoids|whisper|wobble|zarvox)\b/i.test(v.name)) return -1;
-  const enhanced = /enhanced|premium|neural|natural|siri/i.test(desc);
+  // Prefer a downloaded premium voice over a familiar compact voice.
+  const quality = /premium|neural|natural|siri/i.test(desc) ? 60 : /enhanced/i.test(desc) ? 40 : 0;
   const samantha = /samantha/i.test(desc);
-  return (v.localService ? 100 : 0) + (enhanced ? 40 : 0) +
+  return (v.localService ? 100 : 0) + quality +
     (/^en[-_]US$/i.test(v.lang) ? 20 : 0) + (samantha ? 10 : 0) +
     (v.default ? 4 : 0) + (/ava|zoe|allison/i.test(desc) ? 2 : 0);
 }
@@ -49,7 +50,7 @@ export function retainPlayback() {
 
 // Start synchronously within the tap handler on iOS. Cancellation invalidates
 // callbacks before touching the browser queue, including delayed WebKit errors.
-export function speak({ text, voice, level, onFailure, onEnd }, browser = window) {
+export function speak({ text, voice, level, rate = 0.9, onFailure, onEnd }, browser = window) {
   const synth = browser.speechSynthesis;
   let active, timer;
   function clear(cancel = false) {
@@ -73,7 +74,7 @@ export function speak({ text, voice, level, onFailure, onEnd }, browser = window
       active = u;
       u.lang = choice?.lang?.replace("_", "-") || "en-US";
       u.volume = level;
-      u.rate = 1;
+      u.rate = rate;
       u.pitch = 1;
       if (choice) u.voice = choice;
       u.onstart = () => {
