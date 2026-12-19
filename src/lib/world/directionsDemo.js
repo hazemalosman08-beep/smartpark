@@ -25,7 +25,7 @@ export function directionsDemo(worldLot = null, previous = null, random = Math.r
   const reading = readingFromSpaces(stalls.map(s => [s.id, taken.has(s.id) ? "o" : "f"]), Date.now());
   const goal = closestSpace({ calibration }, destination, feedStatuses({ reading }));
   return {
-    id: "driver-directions-test", demo: true, calibration, reading, targetId: goal?.targetId || targetId, goal, destination,
+    id: "driver-directions-test", demo: true, calibration, reading, targetId: goal?.targetId || targetId, goal, destination, landmarks: previous?.landmarks,
     lotName: previous?.lotName || (worldLot ? worldLot.name || "Selected lot" : "Sample lot"),
   };
 }

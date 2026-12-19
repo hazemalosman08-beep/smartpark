@@ -200,32 +200,85 @@ export class LotScene {
   }
 
   /**
-   * On the 2D map, labels that would sit on top of a more important one are
-   * hidden until you zoom in (your space, then the building you walk to, the
-   * entrance, lots, other buildings). Other views show them all.
+   * Draw the space marker first. Nearby buildings can label the drive when
+   * their labels fit between the turn banner and the car.
    */
   declutter() {
-    const sprites = [...this.groups.labels.children, ...this.groups.marker.children.flatMap((o) => (o.isSprite ? [o] : o.children || []))]
+    const sprites = [...this.groups.labels.children, ...(this.marker?.pin.children || [])]
       .filter((o) => o.isSprite && o.userData.priority !== undefined);
-    if (this.mode !== "top") {
-      // The entrance label sits on top of the car at the start of a trip.
-      const guiding = this.mode === "driver" && this.insetTop;
-      for (const sp of sprites) sp.visible = !guiding || sp.userData.priority === 100;
+    const guiding = this.mode === "driver" && this.insetTop;
+    const setLabel = (sp,visible) => {
+      sp.visible = visible;
+      for (const part of sp.userData.pin || []) part.visible = visible;
+    };
+    if (!guiding && this.mode !== "top" && !this.data.lot?.buildings?.length) {
+      for (const sp of sprites) setLabel(sp,true);
       return;
     }
+    this.camera.updateMatrixWorld();
+    let shown = 0;
     const size = this.renderer.getSize(new THREE.Vector2());
-    const k = size.y / (2 * Math.tan((this.camera.fov * Math.PI) / 360)); // sprite scale -> pixels
+    const k = size.y * this.camera.projectionMatrix.elements[5] / 2; // sprite scale -> pixels
     const taken = [];
     const v = new THREE.Vector3();
     for (const sp of [...sprites].sort((a, b) => b.userData.priority - a.userData.priority)) {
-      sp.getWorldPosition(v).project(this.camera);
-      const x = ((v.x + 1) / 2) * size.x, y = ((1 - v.y) / 2) * size.y;
+      const isBuilding = sp.userData.priority === 90 || sp.userData.priority === 40;
+      if (isBuilding) {
+        sp.position.y = sp.userData.anchorY;
+        const [width,height] = sp.userData.dimensions;
+        const factor = Math.min(1, size.x * 0.54 / (k*width), (guiding ? 28 : 36)/(k*height));
+        sp.scale.set(width*factor,height*factor,1);
+      }
       const w = sp.scale.x * k, h = sp.scale.y * k;
+      sp.getWorldPosition(v).project(this.camera);
+      // A roof can project under the instruction banner. Keep the name
+      // attached to the same wall, no lower than its base.
+      if (guiding && isBuilding && v.z >= -1 && v.z <= 1) {
+        const top = this.insetTop + h/2 + 10;
+        if ((1-v.y)*size.y/2 < top) {
+          const floor = v.set(sp.position.x,0.5,sp.position.z).project(this.camera);
+          if ((1-floor.y)*size.y/2 >= top) {
+            let lo=0.5, hi=sp.position.y;
+            for(let j=0;j<8;j++){
+              const mid=(lo+hi)/2;
+              v.set(sp.position.x,mid,sp.position.z).project(this.camera);
+              if ((1-v.y)*size.y/2 >= top) lo=mid;
+              else hi=mid;
+            }
+            sp.position.y=lo;
+          }
+          sp.getWorldPosition(v).project(this.camera);
+        }
+      }
+      const anchor = ((v.x + 1) / 2) * size.x, y = ((1 - v.y) / 2) * size.y;
+      const x = isBuilding ? Math.max(w/2+10,Math.min(size.x-w/2-10,anchor)) : anchor;
+      // Slide text sideways on a narrow screen while keeping the pole attached.
+      if (isBuilding) sp.center.x = 0.5 + (anchor-x)/w;
       const pad = 4; // px between labels
       const r = { x0: x - w / 2 - pad, x1: x + w / 2 + pad, y0: y - h / 2 - pad, y1: y + h / 2 + pad };
-      const hit = taken.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
-      sp.visible = !hit;
-      if (!hit) taken.push(r);
+      const collides = (dx) => taken.some(q => r.x0+dx < q.x1 && r.x1+dx > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
+      let hit = collides(0);
+      if (hit && isBuilding) {
+        // A short sideways adjustment can keep two neighbouring roofs labelled.
+        for (const dx of [w*0.3,-w*0.3]) {
+          if (r.x0+dx<4 || r.x1+dx>size.x-4 || Math.abs(x+dx-anchor)>w*0.48 || collides(dx)) continue;
+          sp.center.x -= dx/w;
+          r.x0+=dx;
+          r.x1+=dx;
+          hit=false;
+          break;
+        }
+      }
+      const outside = v.z < -1 || v.z > 1 || (isBuilding && (anchor<6 || anchor>size.x-6 || r.y0<0 || r.y1>size.y)) || r.x1 < 0 || r.x0 > size.x || r.y1 < 0 || r.y0 > size.y;
+      const blocked = guiding && sp.userData.priority !== 100 &&
+        (!isBuilding || shown >= 2 || r.y0 < this.insetTop + 4 || r.y1 > Math.min(size.y*0.64,size.y-this.insetBottom)
+          || r.x0 < 4 || r.x1 > size.x-4);
+      setLabel(sp,!outside && !hit && !blocked);
+      if (sp.visible) {
+        if (sp.userData.priority === 100) r.y1 += h;
+        taken.push(r);
+        if (isBuilding) shown++;
+      }
     }
   }
 
@@ -483,21 +536,20 @@ export class LotScene {
     }
 
     this.buildingMeshes = [];
-    // Buildings: footprints found in the picture or drawn by hand. Height is
-    // not in a photo: a standard three-storey block.
+    // Prefer mapped heights. Use a three-storey estimate when unavailable.
     // In a campus map the real buildings are already there.
     const footprints = this.embedded ? [] : [
       ...(features?.buildings || []),
-      ...(lot.footprints || []).map((f) => ({ outer: f.points, holes: [] })),
+      ...(lot.footprints || []).map((f) => ({ outer: f.points, holes: [], id:f.id, height:f.height })),
     ];
     // The building people walk to: a warm roof, easy to spot from above.
     const door = lot.building;
     const nearDoor = (outer) => door && (inside(door, outer) || outer.some((a, i) => segDist(door, a, outer[(i + 1) % outer.length]) < 2 / this.m));
     let mainMarked = false;
     for (const poly of footprints) {
-      const geo = extrude(poly, BUILDING_HEIGHT, this.m);
+      const geo = extrude(poly, poly.height || BUILDING_HEIGHT, this.m);
       if (!geo) continue;
-      const isMain = !mainMarked && nearDoor(poly.outer);
+      const isMain = !mainMarked && (lot.landmarkId ? poly.id === lot.landmarkId : nearDoor(poly.outer));
       if (isMain) mainMarked = true;
       const mesh = new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: isMain ? t.mainRoof : t.roof, transparent: true }), new THREE.MeshLambertMaterial({ color: t.building, transparent: true })]);
       g.add(mesh);
@@ -550,8 +602,8 @@ export class LotScene {
     // From the driver's seat the entrance is the road itself: no pin standing in it.
     if (this.mode !== "cockpit") for (const [i, gate] of gates.entries()) this.addPin(gate, gates.length > 1 ? `ENTRANCE ${i + 1}` : "ENTRANCE", { bg: this.themeName === "dark" ? "#e2e8f0" : "#0f172a", fg: this.themeName === "dark" ? "#0f172a" : "#fff", height: 3, priority: 70 });
     for (const bld of this.embedded ? [] : lot.buildings || []) {
-      const dest = this.data.destinationId ? bld.id === this.data.destinationId : bld === lot.buildings[0];
-      this.addPin(bld, bld.name.toUpperCase(), { bg: dest ? "#f59e0b" : "#78716c", fg: dest ? "#1c1917" : "#fff", height: footprints.some((f) => inside(bld, f.outer)) ? BUILDING_HEIGHT + 3 : 4, priority: dest ? 90 : 40 });
+      const dest = this.data.destinationId ? bld.id === this.data.destinationId : !lot.landmarks && bld === lot.buildings[0];
+      this.addPin(bld, bld.name.toUpperCase(), { bg: dest ? "#f59e0b" : "#78716c", fg: dest ? "#1c1917" : "#fff", height: bld.height || footprints.some((f) => inside(bld, f.outer)) ? (bld.height || BUILDING_HEIGHT) + 3 : 4, priority: dest ? 90 : 40 });
     }
   }
 
@@ -570,8 +622,12 @@ export class LotScene {
     dot.position.set(base.x, 0.06, base.z);
     const label = makeLabel(text, { bg, fg });
     label.sprite.position.set(base.x, height + 0.9, base.z);
-    label.sprite.userData.priority = priority; // the 2D map hides lower ones that collide
-    label.sprite.scale.set(label.aspect * LABEL * this.labelSize(), LABEL * this.labelSize(), 1);
+    label.sprite.userData.priority = priority;
+    label.sprite.userData.pin = [pole,dot];
+    const labelHeight = LABEL * this.labelSize() * (priority === 40 ? 0.78 : 1);
+    label.sprite.scale.set(label.aspect * labelHeight, labelHeight, 1);
+    label.sprite.userData.anchorY = label.sprite.position.y;
+    label.sprite.userData.dimensions = [label.sprite.scale.x,labelHeight];
     this.groups.labels.add(pole, dot, label.sprite);
   }
 
@@ -714,11 +770,26 @@ export class LotScene {
 
   birdView() {
     const b = this.lotBox();
+    const landmarks = this.data.lot?.landmarks;
+    // Include adjacent roofs in the overview, without shrinking the lot for
+    // a remote landmark on the other side of a long building.
+    if (landmarks?.length) {
+      const base = {...b}, margin = 0.5 * Math.max(b.maxX-b.minX,b.maxZ-b.minZ);
+      for (const p of landmarks) {
+        const x=p.x*this.m, z=p.y*this.m;
+        if (x<base.minX-margin || x>base.maxX+margin || z<base.minZ-margin || z>base.maxZ+margin) continue;
+        b.minX=Math.min(b.minX,x);
+        b.maxX=Math.max(b.maxX,x);
+        b.minZ=Math.min(b.minZ,z);
+        b.maxZ=Math.max(b.maxZ,z);
+      }
+    }
     // Aim a little nearer than the middle: from this slant the near edge
     // (often the entrance) would otherwise fall off the bottom of the screen.
     const c = new THREE.Vector3((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2 + (b.maxZ - b.minZ) * 0.12);
     const span = Math.max(b.maxX - b.minX, (b.maxZ - b.minZ) * Math.max(1.1, this.camera.aspect * 0.85));
-    const d = Math.max(30, span * 0.95);
+    const fit = landmarks?.length ? Math.max((b.maxX-b.minX)*1.42/Math.max(0.3,this.camera.aspect), (b.maxZ-b.minZ)*1.35+12) : 0;
+    const d = Math.max(30, span * 0.95, fit);
     return { pos: new THREE.Vector3(c.x, d * 0.78, c.z + d * 0.62), look: c };
   }
 

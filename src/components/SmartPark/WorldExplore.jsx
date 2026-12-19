@@ -350,16 +350,19 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     map.on("moveend", load);
     return () => map.off("moveend", load);
   }, [state]);
-  const destinationFor = l => {
-    if (!l) return null;
+  const guideContext = (l, saved = null) => {
+    if (!l) return { destination:saved, landmarks:[] };
     const selected = selectedBuilding.current;
-    if (selected && distToLot(selected.centre, l) <= 1000) return selected;
+    const pins = [];
     const options = [...orchardBuildings(campusBuildings, campusHeights), ...district.current];
     const map = apiRef.current?.map;
     try {
       // Campus POI pins may sit in a driveway. Only use actual buildings
       // for automatic selection. A driver can still explicitly choose a pin.
-      options.push(...mapBuildings(map).filter(b => b.shape?.ring));
+      for (const b of mapBuildings(map)) {
+        if (b.shape?.ring) options.push(b);
+        else pins.push(b);
+      }
       // Unlabelled footprints still give a useful nearest building on other campuses.
       if (map?.getSource("world") && map.getZoom() >= 14) {
         for (const f of map.querySourceFeatures("world", { sourceLayer: "building" })) {
@@ -370,15 +373,22 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
           if (!ring || ring.length < 4) continue;
           const centre = ring.slice(0, -1).reduce(([x,y], p, _, r) => [x + p[0]/r.length, y + p[1]/r.length], [0,0]);
           if (distToLot(centre, l) > 1000) continue;
-          options.push({ name: f.properties?.name || "Nearest building", centre, shape: { ring } });
+          options.push({ name: f.properties?.name || "Nearest building", centre, shape: { ring, height:Number(props.render_height) } });
         }
       }
     } catch { /* bundled buildings still work without loaded vector tiles */ }
-    return parkingDestination(l, null, options);
+    const destination = saved || (selected && distToLot(selected.centre,l)<=1000 ? selected : parkingDestination(l,null,options));
+    // Snapshot the local tile data before the fullscreen guide covers the map.
+    const landmarks = [...options,...pins].filter(b=>distToLot(b.centre,l)<=350);
+    return {destination, landmarks};
   };
   const testDrive = l => {
     const target = nearby[0]?.lot || l;
-    const start = () => setTrial(directionsDemo(target, null, Math.random, destinationFor(target)) || directionsDemo());
+    const start = () => {
+      const context = guideContext(target);
+      const demo = directionsDemo(target, null, Math.random, context.destination);
+      setTrial(demo ? { ...demo, landmarks:context.landmarks } : directionsDemo());
+    };
     if (target) requireAccess(target,start,"park");
     else start();
   };
@@ -447,7 +457,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const startParkHere = (l) => requireAccess(l, () => beginParking(l), "park");
   const beginParking = async (l) => {
     if (!l) return;
-    const rec = { source: "world", access:l.access, destination: destinationFor(l), lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
+    const rec = { source: "world", access:l.access, destination: guideContext(l).destination, lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
     setArmed(null);
     setMe(null);
     setArrived(null);
@@ -474,7 +484,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const text = info ? availabilityText(info) : "No camera here. Check signs and look for an open space.";
     const feed = info?.stale ? null : lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
     if (feed) {
-      const open = () => { setArrived(null); setInside({ ...feed, gps, destination:a.destination || destinationFor(l) }); };
+      const open = () => { setArrived(null); setInside({ ...feed, gps, ...guideContext(l,a.destination) }); };
       if (l.access === "no" || l.access !== a.access) requireAccess(l,open,"park");
       else open();
     }
@@ -512,7 +522,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
   const openLive = (l, feed) => {
     if (!l || !feed) return;
-    const open = () => setInside({ ...feed, destination:destinationFor(l) });
+    const open = () => setInside({ ...feed, ...guideContext(l) });
     if (staff) open();
     else requireAccess(l,open,"park");
   };
@@ -1093,7 +1103,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView key={activeFeed.id} feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
+            <LiveLotView key={activeFeed.id} feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, landmarks:inside.landmarks, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
           </div>
         </Suspense>
       )}

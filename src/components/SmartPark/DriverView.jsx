@@ -234,16 +234,22 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             // 3D and 2D: one scene; 2D looks straight down and moves by hand.
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
               <Guide3D
-                lot={lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                stationary={stationary} guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
+                lot={nav?.sceneLot || lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
+                stationary={stationary} guidance={g} destinationId={nav?.sceneLot?.landmarkId || g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
               />
             </Suspense>
           ) : (
             <div className="absolute inset-0 p-1 sm:p-3">
-              <DriverMap lot={g.navLot} statuses={statuses} recommended={g.target} route={g.route} backdrop={backdrop} photo={photo} scene={scene?.dark || null} walkPath={wk?.path} />
+              <DriverMap lot={g.navLot} landmarks={nav?.sceneLot?.landmarks} footprints={nav?.sceneLot?.footprints} landmarkId={nav?.sceneLot?.landmarkId} statuses={statuses} recommended={g.target} route={g.route} backdrop={backdrop} photo={photo} scene={scene?.dark || null} walkPath={wk?.path} />
             </div>
           )}
 
+          {nav?.sceneLot?.landmarks && <div className="absolute right-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white/90"
+            style={{ bottom: driving ? cardH + 16 : 4 }}>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+            {" · "}<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+            {" · "}<a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a>
+          </div>}
           </div>
           {nav && <div ref={banner} className="absolute inset-x-3 z-10 mx-auto flex max-w-lg items-center gap-3 rounded-[20px] bg-[#084c3b]/95 p-2.5 pl-4 text-white shadow-lg ring-1 ring-emerald-200/20 backdrop-blur"
             style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}>
