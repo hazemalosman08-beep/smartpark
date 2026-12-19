@@ -18,7 +18,7 @@ export function caption(e) {
     case "track-reacquired": return { text: `Lost ${e.tag} found parked in ${e.space} by a later look`, space: e.space, color: "#e879f9" };
     case "track-reacquired-moving": return { text: `Lost ${e.tag} spotted still driving: followed again`, tag: e.tag, color: "#e879f9" };
     case "track-id-recovered": return { text: `Identity swap caught: the car in ${e.space} is ${e.tag}, not ${e.was}`, space: e.space, color: "#38bdf8" };
-    case "exit-released": return { text: `Car leaves: matched to its tag with confidence; ${e.spaceId || "its space"} released, tag data deleted`, space: e.spaceId, color: "#60a5fa" };
+    case "exit-recheck": return { text: `Exit matched · Checking ${e.spaceId} before reopening`, space: e.spaceId, color: "#60a5fa" };
     case "exit-unmatched": return { text: "Car leaves: no clear match, so no space is released until a camera checks", color: "#94a3b8" };
     case "space-change": return { text: `${e.tag} moved from ${e.from} to ${e.to}`, space: e.to, color: "#38bdf8" };
     case "zone-guidance": return { text: `SmartPark driver: no space sure enough, sent to zone ${e.zone}`, color: "#a78bfa" };

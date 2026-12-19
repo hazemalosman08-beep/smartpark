@@ -24,10 +24,12 @@ export function createLiveFusion({ minArriveFree = 0.98 } = {}) {
       lots.set(feedId, L);
     }
     const e = L.engine;
-    if (reading?.at && reading.at !== L.readingAt && Array.isArray(reading.spaces)) {
+    if (reading?.at && (L.readingAt == null || reading.at > L.readingAt) && Array.isArray(reading.spaces)) {
       L.readingAt = reading.at;
       const at = reading.at / 1000;
-      for (const [id, s] of reading.spaces) if (s === "o" || s === "f") e.observe({ spaceId: id, occupied: s === "o", at, source }); // the camera page already smooths its readings
+      for (const [id, s] of reading.spaces) {
+        e.observe({ spaceId: id, occupied: s === "o", visible: s === "o" || s === "f", at, source });
+      }
     }
     for (const [id, c] of Object.entries(checkins || {})) {
       const k = `${id}@${c.at}`;

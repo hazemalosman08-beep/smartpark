@@ -55,6 +55,7 @@ export function createGateCounter(line) {
     get in() { return ins; },
     get out() { return outs; },
     reset() { last.clear(); ins = 0; outs = 0; },
+    forgetTracks() { last.clear(); },
     update(tracks, now = Date.now()) {
       const events = [];
       if (!line) return { in: ins, out: outs, events };

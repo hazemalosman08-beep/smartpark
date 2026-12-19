@@ -3,7 +3,7 @@
 // Every car that drives in gets a random tag (no plate, no permanent identity)
 // with its appearance fingerprint and entry time. PTZ cameras later link a
 // parked car to its tag; the exit camera matches a leaving car against the
-// tags, and a sure match releases that car's space and DELETES the tag.
+// tags, and a sure match requests a space recheck and DELETES the tag.
 //
 // "Sure" means, because many cars look alike (white, black, grey):
 //   the best match is close enough (score >= minScore), and
@@ -103,7 +103,7 @@ export function createTagRegistry({
 
   /**
    * A car left. Returns { tag, sure, candidates }. A sure match: the tag is
-   * deleted (its fingerprint with it) and returned so its space can be freed.
+   * deleted (its fingerprint with it) and returned so its space can be checked.
    */
   function exit({ at, fingerprint }) {
     const ranked = rank(fingerprint, (t) => at - t.enteredAt >= minStaySec);

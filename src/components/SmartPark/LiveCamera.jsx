@@ -9,6 +9,7 @@ import { makePairCode, receivePhoneCamera } from "@/lib/phoneLink";
 import { DEFAULT_MODEL, detectVehiclesLocal, onDetectorStatus, preloadDetector, setDetectorModel, MODELS } from "@/lib/vision/vehicleDetector";
 import { createTracker } from "@/lib/vision/tracker";
 import { createGateCounter, insideNow, makeGateLine } from "@/lib/vision/gateCounter";
+import { createPoseGuard, createViewMemory } from "@/lib/hybrid/spaceLock";
 import { createTagRegistry } from "@/lib/hybrid/tags";
 import { fingerprintFromPixels } from "@/lib/hybrid/appearance";
 import {
@@ -87,6 +88,13 @@ export default function LiveCamera({
   // Entrance tags: each car crossing in gets a random tag and a colour/shape
   // fingerprint (no plate); crossing out, the closest tag is matched and its
   // data deleted, but only when the match is clear. Kept in this tab only.
+  const memory = useRef(createViewMemory());
+  const tagTracks = useRef(new Map());
+  const [away,setAway] = useState(false);
+  const offPlan = useRef(false);
+  const poseGuard = useRef(createPoseGuard());
+  const manualAway = useRef(false);
+  const viewEpoch = useRef(0);
   const tagsRef = useRef(null);
   if (!tagsRef.current) tagsRef.current = createTagRegistry();
   const [tagNote, setTagNote] = useState(null); // { inside, last }
@@ -185,6 +193,20 @@ export default function LiveCamera({
   const resetTracking = useCallback(() => {
     trackerRef.current.reset();
     occupancyRef.current.reset();
+    memory.current = createViewMemory();
+    tagsRef.current = createTagRegistry();
+    tagTracks.current.clear();
+    ledgerRef.current.reset();
+    parkedInRef.current.clear();
+    planCamRef.current = {key:null,value:null};
+    offPlan.current = false;
+    manualAway.current = false;
+    viewEpoch.current++;
+    poseGuard.current = createPoseGuard();
+    lookAt.current = appearanceAt.current = 0;
+    appearanceRef.current = null;
+    setAway(false);
+    setTagNote(null);
     issuedRef.current = new Set();
     colorsRef.current = new Map();
     liveRef.current = { tracks: [], pending: [], statuses: new Map(), lastBoxes: [] };
@@ -386,15 +408,43 @@ export default function LiveCamera({
     return true;
   };
 
+  const checkView = useCallback((el) => {
+    let pose;
+    try { pose = el?.srcObject?.getVideoTracks?.()[0]?.getSettings?.(); } catch { pose = null; }
+    const hidden = manualAway.current || poseGuard.current(pose,Date.now());
+    if (hidden === offPlan.current) return hidden;
+    // Never infer gate crossings or parking from a jump between two views.
+    viewEpoch.current++;
+    offPlan.current = hidden;
+    setAway(hidden);
+    trackerRef.current.reset();
+    occupancyRef.current.reset();
+    tagTracks.current.clear();
+    gateRef.current.counter?.forgetTracks();
+    parkedInRef.current.clear();
+    ledgerRef.current.reset();
+    planCamRef.current = {key:null,value:null};
+    appearanceAt.current = lookAt.current = 0;
+    appearanceRef.current = null;
+    return hidden;
+  }, []);
+
   const process = useCallback((result, isStill, el) => {
     const cal = calRef.current;
     const lotNow = lotRef.current;
     const view = cal.view || "angled";
     const now = Date.now();
+    if (offPlan.current && !isStill) {
+      const statuses = memory.current.apply(cal.stalls,new Map(),now,{away:true});
+      liveRef.current = {tracks:[],pending:[],statuses,lastBoxes:[]};
+      setCounts({vehicles:0,occupied:0,free:0,ready:false,locked:[...statuses.values()].filter(s=>s.locked).length});
+      onUpdateRef.current?.({tracks:[],statuses,events:[],streaming:true,still:false,camera:publishing.current});
+      return;
+    }
     // The camera's position from its ground rectangle (worked out again when the map changes).
     let pc = null;
     if (view === "angled" && cal.stalls.length) {
-      const key = JSON.stringify([cal.ground, cal.aspect, cal.stalls.map((st) => st.id), cal.lanes?.length]);
+      const key = JSON.stringify([cal.ground, cal.aspect, cal.stalls.map((st) => [st.id,st.poly]), cal.lanes?.length]);
       if (planCamRef.current.key !== key) {
         let value = null;
         try { value = planCameraFor(cal, lotNow); } catch { value = null; }
@@ -439,10 +489,15 @@ export default function LiveCamera({
       view, now, still: isStill, appearance: view === "overhead" ? appearanceRef.current : null,
     });
     if (pc) statuses = readWithLedger(pc, cal, tracks, present, statuses, el, isStill, now);
-    liveRef.current = { tracks, pending: trackerRef.current.pending(), statuses, lastBoxes: result.boxes };
     // Cars crossing the gate line (a new line starts a new count).
     const gl = cal.gateLine || null, gk = gl ? JSON.stringify(gl) : "";
-    if (gateRef.current.key !== gk) { gateRef.current = { key: gk, counter: gl ? createGateCounter(gl) : null }; setGate((g) => ({ ...g, in: 0, out: 0 })); }
+    if (gateRef.current.key !== gk) {
+      gateRef.current = { key:gk, counter:gl ? createGateCounter(gl) : null };
+      tagsRef.current = createTagRegistry();
+      tagTracks.current.clear();
+      setTagNote(null);
+      setGate(g => ({...g,in:0,out:0}));
+    }
     if (gateRef.current.counter && !isStill) {
       const gc = gateRef.current.counter.update(tracks, now);
       if (gc.events.length) {
@@ -454,18 +509,57 @@ export default function LiveCamera({
         for (const ev of gc.events) {
           const tr = tracks.find((x) => x.key === ev.key);
           const fp = img && tr ? fingerprintFromPixels(img, { x: (tr.x / 100) * img.width, y: (tr.y / 100) * img.height, w: (tr.w / 100) * img.width, h: (tr.h / 100) * img.height }) : null;
-          if (ev.dir === "in") last = `${reg.enter({ at: t0, fingerprint: fp }).id} in`;
+          if (ev.dir === "in") {
+            const tag = reg.enter({at:t0,fingerprint:fp});
+            tagTracks.current.set(ev.key,tag.id);
+            last = tag.id+" in";
+          }
           else {
             const m = reg.exit({ at: t0, fingerprint: fp });
-            last = m.sure ? `${m.tag.id} out (matched, deleted)` : "a car out (no clear match: no tag released)";
+            // Disappearing from a PTZ frame is never a gate crossing.
+            if (m.sure && m.tag.confirmedSpace) memory.current.matchedExit(m.tag.confirmedSpace,now);
+            last = m.sure ? m.tag.id + (m.tag.confirmedSpace ? " out · checking space" : " out · no linked space")
+              : "Exit uncertain · kept spaces locked";
           }
         }
         reg.purge(t0);
         setTagNote({ inside: reg.size, last });
       }
     }
+    if (!isStill) {
+      const parked = new Set(), clear = new Set(), unseen = new Set();
+      const ids = new Map();
+      for (const st of cal.stalls) ids.set(st.label,ids.has(st.label) ? null : st.id);
+      const visible = new Set(tracks.map(t=>t.key));
+      for (const k of tagTracks.current.keys()) if (!visible.has(k)) tagTracks.current.delete(k);
+      for (const tr of tracks) {
+        if (tr.state !== "confirmed" || tr.motion !== "parked" || !tr.spot_label) continue;
+        const id = ids.get(tr.spot_label);
+        if (!id) continue;
+        parked.add(id);
+        const tag = tagsRef.current.get(tagTracks.current.get(tr.key));
+        if (tag && tag.confirmedSpace !== id) {
+          const other = tagsRef.current.bySpace(id);
+          if (other && other.id !== tag.id) tagsRef.current.unlocate(other.id);
+          tagsRef.current.confirm(tag.id,id,now/1000);
+        }
+      }
+      for (const st of cal.stalls) {
+        const verdict = pc?.verdicts?.get(st.id)?.verdict;
+        if (pc?.ready && !parked.has(st.id) && verdict === "unseen") unseen.add(st.id);
+        if (pc?.readAt === now && verdict === "taken" && !tracks.some(t=>t.state==="lost" && t.spot_label===st.label)) parked.add(st.id);
+        if (!pc && view === "overhead" && appearanceAt.current === now &&
+            appearanceRef.current?.get(st.id) >= 2 && statuses.get(st.id)?.status === "occupied") parked.add(st.id);
+        if (pc?.readAt === now && verdict === "free") clear.add(st.id);
+        if (!pc && view === "overhead" && appearanceAt.current === now &&
+            appearanceRef.current?.get(st.id) < 1) clear.add(st.id);
+      }
+      statuses = memory.current.apply(cal.stalls,statuses,now,{parked,clear,unseen});
+    }
+    liveRef.current = { tracks, pending: trackerRef.current.pending(), statuses, lastBoxes: result.boxes };
     const c = occupancyCounts(cal.stalls, statuses);
-    setCounts({ vehicles: tracks.filter((t) => t.state !== "lost").length, occupied: c.taken, free: c.open, ready: true });
+    setCounts({ vehicles: tracks.filter((t) => t.state !== "lost").length, occupied: c.taken, free: c.open, ready: true,
+      locked:[...statuses.values()].filter(s=>s.locked).length });
     if (el) {
       sampleColors(el, tracks, cycleRef.current % 20 === 0);
       snapshotFrame(el, isStill);
@@ -510,7 +604,9 @@ export default function LiveCamera({
       looksEmpty = pavementCheck(pixels, { project: pc.cam.project, toPixel: pc.toPixel(pixels), aisle: pc.aisle, cars: tracks.map((t) => pc.toSquare(t)) });
     } catch { looksEmpty = null; }
     if (!looksEmpty) { pc.ready = false; return statuses; }
-    ledger.observe(readSpaces(pc.cam, pc.outlines, boxes, { looksEmpty }).verdicts, now);
+    pc.verdicts = readSpaces(pc.cam, pc.outlines, boxes, { looksEmpty }).verdicts;
+    pc.readAt = now;
+    ledger.observe(pc.verdicts, now);
     pc.ready = true;
     return fromLedger(cal, statuses, now);
   };
@@ -543,6 +639,12 @@ export default function LiveCamera({
           if (el.paused || el.ended || el.currentTime === lastFrameTime) { await sleep(120); continue; }
           lastFrameTime = el.currentTime;
         }
+        if (!isStill && checkView(el)) {
+          process(null, false, el);
+          await sleep(250);
+          continue;
+        }
+        const epoch = viewEpoch.current;
         const key = isStill ? `${source}:${frozen}:${fileUrl}:${calRef.current.view}` : "";
         if (isStill && key === lastStillKey) { await sleep(250); continue; }
         cycle += 1;
@@ -562,6 +664,7 @@ export default function LiveCamera({
             aerial: isStill || calRef.current.view === "overhead",
           });
           if (cancelled) break;
+          if (!isStill && (checkView(el) || epoch !== viewEpoch.current)) continue;
           cycleRef.current = cycle;
           process(result, isStill, el);
           if (isStill) lastStillKey = key;
@@ -582,7 +685,7 @@ export default function LiveCamera({
       }
     })();
     return () => { cancelled = true; };
-  }, [source, frozen, fileUrl, tiling, detector.backend, process]);
+  }, [source, frozen, fileUrl, tiling, detector.backend, process, checkView]);
 
   // New camera->plan mapping: old trails are in the old plan coordinates.
   useEffect(() => { trackerRef.current.clearTrails(); }, [lot]);
@@ -600,7 +703,8 @@ export default function LiveCamera({
       try { appearance = stallAppearance(imagePixels(el, 640), calibration.stalls); } catch { appearance = null; }
     }
     appearanceRef.current = appearance;
-    const statuses = occupancyRef.current.update(calibration.stalls, present, { view, still: true, appearance });
+    let statuses = occupancyRef.current.update(calibration.stalls, present, { view, still: true, appearance });
+    if (!still) statuses = memory.current.apply(calibration.stalls,statuses,Date.now(),{away:offPlan.current});
     liveRef.current = { ...liveRef.current, statuses };
     const counted = occupancyCounts(calibration.stalls, statuses);
     setCounts((c) => ({ ...c, occupied: counted.taken, free: counted.open }));
@@ -847,6 +951,13 @@ export default function LiveCamera({
         {streaming && source !== "image" && (
           <Btn active={frozen} onClick={freeze}>{frozen ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />} {frozen ? "Resume" : "Freeze frame"}</Btn>
         )}
+        {streaming && !still && calibration.stalls.length>0 && <Btn active={away} onClick={()=>{
+          manualAway.current = !away;
+          const el = mediaRef.current();
+          if (checkView(el)) process(null,false,el);
+        }}>{away ? "Resume mapped view" : "View away"}</Btn>}
+        {away && <span role="status" className="text-xs text-amber-200">Off view · Return to the mapped camera angle</span>}
+        {counts.locked>0 && <span role="status" className="text-xs text-amber-200">{counts.locked} locked · awaiting view</span>}
         {streaming && <Btn onClick={stopAll}><VideoOff className="h-3.5 w-3.5" /> Stop</Btn>}
         <div className="ml-auto flex items-center gap-2 text-[11px] text-neutral-400">
           <Cpu className="h-3.5 w-3.5" />

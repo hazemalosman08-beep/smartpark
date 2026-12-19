@@ -51,10 +51,10 @@ const EVENT_TEXT = {
   "turned-away": () => "Driver turned away: lot looked full",
   "camera-failed": (e) => `Camera ${e.cam} failed`,
   conflict: (e) => `Conflicting reading at ${e.spaceId} (${e.source} said ${e.said}): verification requested`,
-  "exit-released": (e) => `Exit matched (score ${e.score}): ${e.spaceId || "unlocated tag"} released, tag deleted`,
+  "exit-recheck": (e) => `Exit matched (${e.score}) · Checking ${e.spaceId} before reopening`,
   "exit-unmatched": (e) => `Exit with no clear match (${e.candidates} candidates): nothing released`,
   "space-change": (e) => `Tag ${e.tag} moved ${e.from} → ${e.to}`,
-  "exit-resolved-later": (e) => `Earlier unmatched exit resolved: ${e.spaceId || "tag"} released`,
+  "exit-resolved-later": (e) => `Earlier exit matched · Checking ${e.spaceId || "space"}`,
   "tracked-park": (e) => `Tag ${e.tag} followed into ${e.spaceId} and confirmed (${pct(e.conf, 0)} sure); camera released`,
   "track-lost": (e) => `Lost ${e.tag} (${e.why}): queued, likely spaces predicted`,
   "track-reacquired": (e) => `Lost ${e.tag} found parked in ${e.space}`,
@@ -334,7 +334,7 @@ function HybridSim() {
               <div className="grid grid-cols-2 gap-2">
                 <Stat label="Exits matched with confidence" value={pct(reid.sureShare, 0)} />
                 <Stat label="Of those, correct" value={pct(reid.sureCorrect)} />
-                <Stat label="Wrong space released" value={pct(reid.wrongRelease, 2)} hint="Of seen exits, a confident match to the wrong car" />
+                <Stat label="Wrong exit match" value={pct(reid.wrongRelease, 2)} hint="Of seen exits, a confident match to the wrong car" />
                 <Stat label="Parked-car links correct" value={pct(reid.linkCorrect)} />
               </div>
             </>}

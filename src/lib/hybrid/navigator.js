@@ -89,7 +89,7 @@ export function createTrip(engine, spaces, opts) {
     if (!target) return pick(now);
     const p = engine.pNow(target.space.id, now);
     const st = engine.stateOf(target.space.id, now);
-    const taken = p > 0.5 || st === "likely-occupied" || st === "verified-occupied" || engine.isHeldByOther(target.space.id, o.by, now);
+    const taken = Boolean(engine.raw(target.space.id).lock) || p > 0.5 || st === "likely-occupied" || st === "verified-occupied" || engine.isHeldByOther(target.space.id, o.by, now);
     if (!taken) return { kind: "ok", ...target };
     engine.release(target.space.id, o.by);
     tried.add(target.space.id);
