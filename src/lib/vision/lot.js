@@ -361,7 +361,7 @@ export function stallUnder(stalls, box, view = "angled") {
 // Routing along the drawn lanes (lot space).
 
 export function buildLaneGraph(lanes, { step, snap } = {}) {
-  if (lanes.some(l => direction(l) || closedLane(l))) return trafficGraph(lanes);
+  if (lanes.some(l => l.connector || direction(l) || closedLane(l))) return trafficGraph(lanes);
   const nodes = [];
   const edges = new Map();
   const add = (a, b) => {

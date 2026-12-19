@@ -117,13 +117,15 @@ function reshape(s, poly) {
 
 // scene: the camera picture redrawn as an illustrated map (sceneStyle.js), in
 // the same place as backdrop; it shows whatever is around the lot.
-export default function DriverMap({ lot, statuses, recommended, route = [], backdrop = null, photo = false, scene = null, walkPath = null }) {
+export default function DriverMap({ lot, landmarks, footprints, landmarkId, statuses, recommended, route = [], backdrop = null, photo = false, scene = null, walkPath = null }) {
   const stalls = useMemo(() => tidyStalls(lot.stalls), [lot]);
   const tidyTarget = recommended ? stalls.find((s) => s.id === recommended.id) || recommended : null;
   const geo = useMemo(() => {
     const pts = stalls.flatMap((s) => s.poly);
     if (lot.entrance) pts.push(lot.entrance);
     if (lot.building) pts.push(lot.building);
+    const primary = landmarks?.find(b=>b.id===landmarkId);
+    if (primary) pts.push(primary);
     const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
     let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
     const stallW = median(stalls.map((s) => dist(s.poly[0], s.poly[1])));
@@ -146,7 +148,7 @@ export default function DriverMap({ lot, statuses, recommended, route = [], back
       stroke: Math.max(0.15, stallW * 0.045),
       font,
     };
-  }, [stalls, lot.entrance, lot.building, backdrop, scene, photo]);
+  }, [stalls, lot.entrance, lot.building, backdrop, scene, photo, landmarks, landmarkId]);
 
   const { box, stroke, font } = geo;
   const showPhoto = Boolean(photo && backdrop);
@@ -181,6 +183,9 @@ export default function DriverMap({ lot, statuses, recommended, route = [], back
         <rect x={box.x + font * 0.3} y={box.y + font * 0.3} width={box.w - font * 0.6} height={box.h - font * 0.6} rx={font * 0.8} fill={C.surface} stroke={C.surfaceEdge} strokeWidth={stroke} />
       )}
 
+      {landmarks && footprints?.map(f => <path key={f.id} fillRule="evenodd" d={[f.points,...(f.holes || [])].map(r=>"M"+r.map(p=>p.x+","+p.y).join("L")+"Z").join(" ")}
+        fill={f.id===landmarkId ? "#8a6d3b" : "#435065"} stroke="#93a4b8" strokeWidth={stroke} />)}
+      {landmarks?.filter(b=>b.id===landmarkId).map(b=><Pill key={b.id} x={b.x} y={b.y} text={b.name} font={font} bg="#fbbf24" fg="#1c1917" />)}
       {/* spaces */}
       {stalls.map((s) => {
         const taken = statuses?.get(s.id)?.status === "occupied";
