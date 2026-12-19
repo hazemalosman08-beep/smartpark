@@ -1,4 +1,4 @@
-import { distM } from "./worldHost.js";
+import { distM, distToLot, inRing } from "./worldHost.js";
 
 const clean = text => String(text || "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
   .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\bbldg\b/g, "building");
@@ -41,23 +41,50 @@ export function detroitBuildings(elements) {
   return out;
 }
 
+// A vector feature can group many unrelated roofs. Search and taps must
+// always use the individual polygon, excluding the inside of courtyards.
+export function buildingParts(geometry) {
+  const polygons = geometry?.type === "MultiPolygon" ? geometry.coordinates :
+    geometry?.type === "Polygon" ? [geometry.coordinates] : [];
+  return (Array.isArray(polygons) ? polygons : []).filter(p => Array.isArray(p) && p.length &&
+    p.every(r=>Array.isArray(r) && r.length>=4 && r.every(valid)));
+}
+export const containsBuilding = (shape,pt) => Boolean(shape?.ring && inRing(pt,shape.ring)
+  && !shape.holes?.some(r=>inRing(pt,r)));
+export function clickedRoof(geometry,pt) {
+  for(const [ring,...holes] of buildingParts(geometry)){
+    if(containsBuilding({ring,holes},pt)) return {ring,holes};
+  }
+  return null;
+}
+
 // Use the vector tiles already loaded, even when the map hid a label to avoid collisions.
-export function mapBuildings(map) {
+// For directions keep unnamed roofs near the lot too, including just off screen.
+export function mapBuildings(map,nearLot=null) {
   if (!map?.getSource("world") || map.getZoom() < 13) return [];
   const out = [];
   for (const layer of ["poi", "building"]) {
     for (const f of map.querySourceFeatures("world", { sourceLayer: layer })) {
       const p = f.properties || {};
       const name = p["name:en"] || p.name;
-      if (!name) continue;
+      if (!name && !(nearLot && layer === "building" && map.getZoom() >= 14)) continue;
       const kind = String(p.class || "").replaceAll("_", " ");
       if (other.test(kind) || /^(parking|garage|garages|carport|roof|shed|ruins|construction)$/.test(p.building || kind)) continue;
       if (layer === "poi" && !/^(college|library|university|school|hospital|museum|theatre|place of worship|town hall|office|community centre|clinic|lodging)$/i.test(kind)
         && !/\b(hall|building|library|center|centre|tower|pavilion|laborator(y|ies)|gymnasium|auditorium)\b/i.test(name)) continue;
       const g = f.geometry;
-      const b = g?.type === "Point" && valid(g.coordinates) ? { name, centre: g.coordinates } :
-        g?.type === "Polygon" && footprint(name, g.coordinates[0], Number(p.render_height));
-      if (b && map.getBounds().contains(b.centre)) out.push({ ...b, detail: "On this map", aliases: p.name, scope: "map" });
+      if (p.hide_3d || p.render_min_height > 0) continue;
+      const add = b => {
+        if (!b || (nearLot ? distToLot(b.centre,nearLot)>1000 : !map.getBounds().contains(b.centre))) return;
+        out.push({ ...b, detail: "On this map", aliases: p.name, scope: "map" });
+      };
+      if (g?.type === "Point" && valid(g.coordinates) && name) add({name,centre:g.coordinates});
+      else for(const [ring,...holes] of buildingParts(g)) {
+        const b=footprint(name || "Nearest building",ring,Number(p.render_height));
+        if (!b) continue;
+        b.shape.holes=holes;
+        add(b);
+      }
     }
   }
   return out;
@@ -97,7 +124,11 @@ export function findBuildings(items, text, scope, origin, limit = 100) {
   matches.sort((a,b) => a.score - b.score || a.b.name.localeCompare(b.b.name, undefined, { numeric: true }));
   const results = [];
   for (const { b } of matches) {
-    if (results.some(r => clean(r.name) === clean(b.name) && distM(r.centre, b.centre) < 80)) continue;
+    const same = results.findIndex(r => clean(r.name) === clean(b.name) && distM(r.centre, b.centre) < 80);
+    if (same >= 0) {
+      if (!results[same].shape && b.shape && containsBuilding(b.shape,results[same].centre)) results[same] = b;
+      continue;
+    }
     results.push(b);
     if (results.length >= limit) break;
   }

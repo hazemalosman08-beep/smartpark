@@ -225,6 +225,7 @@ export class LotScene {
       const isBuilding = sp.userData.priority === 90 || sp.userData.priority === 40;
       if (isBuilding) {
         sp.position.y = sp.userData.anchorY;
+        sp.center.y = 0.5;
         const [width,height] = sp.userData.dimensions;
         const factor = Math.min(1, size.x * 0.54 / (k*width), (guiding ? 28 : 36)/(k*height));
         sp.scale.set(width*factor,height*factor,1);
@@ -256,7 +257,7 @@ export class LotScene {
       if (isBuilding) sp.center.x = 0.5 + (anchor-x)/w;
       const pad = 4; // px between labels
       const r = { x0: x - w / 2 - pad, x1: x + w / 2 + pad, y0: y - h / 2 - pad, y1: y + h / 2 + pad };
-      const collides = (dx) => taken.some(q => r.x0+dx < q.x1 && r.x1+dx > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
+      const collides = (dx,dy=0) => taken.some(q => r.x0+dx < q.x1 && r.x1+dx > q.x0 && r.y0+dy < q.y1 && r.y1+dy > q.y0);
       let hit = collides(0);
       if (hit && isBuilding) {
         // A short sideways adjustment can keep two neighbouring roofs labelled.
@@ -265,6 +266,18 @@ export class LotScene {
           sp.center.x -= dx/w;
           r.x0+=dx;
           r.x1+=dx;
+          hit=false;
+          break;
+        }
+      }
+      // From above, the nearest space often masks its destination. Keep
+      // the marker fixed and move the name down onto the roof if it fits.
+      if (hit && sp.userData.priority === 90 && (this.mode === "bird" || this.mode === "top")) {
+        for (const dy of [h, 2*h, 3*h]) {
+          if (r.y1+dy > size.y-(this.insetBottom || 0)-4 || collides(0,dy)) continue;
+          sp.center.y += dy/h;
+          r.y0+=dy;
+          r.y1+=dy;
           hit=false;
           break;
         }
@@ -540,7 +553,7 @@ export class LotScene {
     // In a campus map the real buildings are already there.
     const footprints = this.embedded ? [] : [
       ...(features?.buildings || []),
-      ...(lot.footprints || []).map((f) => ({ outer: f.points, holes: [], id:f.id, height:f.height })),
+      ...(lot.footprints || []).map((f) => ({ outer: f.points, holes: f.holes || [], id:f.id, height:f.height })),
     ];
     // The building people walk to: a warm roof, easy to spot from above.
     const door = lot.building;
@@ -775,7 +788,10 @@ export class LotScene {
     // a remote landmark on the other side of a long building.
     if (landmarks?.length) {
       const base = {...b}, margin = 0.5 * Math.max(b.maxX-b.minX,b.maxZ-b.minZ);
-      for (const p of landmarks) {
+      // The destination's label can be on one wing. Keep the rest of
+      // its footprint in frame too, up to the same distance limit.
+      const goal = this.data.lot.footprints?.find(f => f.id === this.data.lot.landmarkId);
+      for (const p of goal ? [...landmarks, ...goal.points] : landmarks) {
         const x=p.x*this.m, z=p.y*this.m;
         if (x<base.minX-margin || x>base.maxX+margin || z<base.minZ-margin || z>base.maxZ+margin) continue;
         b.minX=Math.min(b.minX,x);

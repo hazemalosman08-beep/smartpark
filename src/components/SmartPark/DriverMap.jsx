@@ -183,7 +183,7 @@ export default function DriverMap({ lot, landmarks, footprints, landmarkId, stat
         <rect x={box.x + font * 0.3} y={box.y + font * 0.3} width={box.w - font * 0.6} height={box.h - font * 0.6} rx={font * 0.8} fill={C.surface} stroke={C.surfaceEdge} strokeWidth={stroke} />
       )}
 
-      {landmarks && footprints?.map(f => <polygon key={f.id} points={f.points.map(p=>p.x+","+p.y).join(" ")}
+      {landmarks && footprints?.map(f => <path key={f.id} fillRule="evenodd" d={[f.points,...(f.holes || [])].map(r=>"M"+r.map(p=>p.x+","+p.y).join("L")+"Z").join(" ")}
         fill={f.id===landmarkId ? "#8a6d3b" : "#435065"} stroke="#93a4b8" strokeWidth={stroke} />)}
       {landmarks?.filter(b=>b.id===landmarkId).map(b=><Pill key={b.id} x={b.x} y={b.y} text={b.name} font={font} bg="#fbbf24" fg="#1c1917" />)}
       {/* spaces */}

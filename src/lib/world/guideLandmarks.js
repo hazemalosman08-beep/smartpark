@@ -51,7 +51,10 @@ export function withGuideLandmarks(lot, feed, goal, candidates = [], reach = 60)
       if (d === 0) break;
     }
     if (d > limit) continue;
-    list.push({ center, points, name: title(b), selected, d, height: Number(b.shape.height) });
+    const holes = (b.shape.holes || [])
+      .filter((r) => Array.isArray(r) && r.length >= 4 && r.every(valid))
+      .map((r) => r.map(project));
+    list.push({ center, points, holes, name: title(b), selected, d, height: Number(b.shape.height) });
   }
   list.sort((a, b) => Number(b.selected) - Number(a.selected) || Number(!!b.name) - Number(!!a.name) || a.d - b.d);
   const footprints = [],
@@ -69,7 +72,9 @@ export function withGuideLandmarks(lot, feed, goal, candidates = [], reach = 60)
       continue;
     }
     const id = "osm-guide-" + footprints.length;
-    const pin = pins.find((p) => pointToPolygon(p, b.points).d === 0);
+    const pin = pins.find(
+      (p) => pointToPolygon(p, b.points).d === 0 && !b.holes.some((h) => pointToPolygon(p, h).d === 0),
+    );
     const name = (pin?.selected && pin.name) || b.name || pin?.name || "";
     if (b.selected || pin?.selected) selectedId = id;
     const height = Number.isFinite(b.height) && b.height > 0 ? Math.min(80, b.height) : undefined;
@@ -95,7 +100,7 @@ export function withGuideLandmarks(lot, feed, goal, candidates = [], reach = 60)
   // Leave manually mapped geometry intact. Avoid duplicate blocks in the same place.
   const extras = footprints
     .filter((f) => !lot.footprints?.some((p) => pointToPolygon(f.center, p.points).d === 0))
-    .map(({ id, points, height }) => ({ id, points, height }));
+    .map(({ id, points, holes, height }) => ({ id, points, holes, height }));
   return {
     ...lot,
     landmarkId: selectedId,
