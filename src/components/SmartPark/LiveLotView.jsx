@@ -9,6 +9,7 @@ import { warpFrameToPlan } from "@/lib/vision/warp";
 import { fetchHolds, heldByOthers } from "@/lib/holds";
 import { feedPictures, feedStatuses } from "@/lib/campusFeeds";
 import { withSurroundings } from "@/lib/feedPlacement";
+import { withGuideLandmarks } from "@/lib/world/guideLandmarks";
 import { closestSpace } from "@/lib/world/parkingTarget";
 import useAislePosition from "@/hooks/useAislePosition";
 
@@ -93,17 +94,23 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const [accessible, setAccessible] = useState(false);
   const nearest = trip?.nearest || Boolean(trip?.onShuffle);
   const destination = trip?.destination || feed.destination;
+  const landmarks = trip?.landmarks || feed.landmarks;
+  // Keep scenery independent of live readings and the navigation graph.
+  const placementKey = JSON.stringify([feed.auto,feed.placement]);
+  const sceneLot = useMemo(() => withGuideLandmarks(lot,feed,destination,landmarks),
+    [lot,placementKey,destination,landmarks]); // eslint-disable-line react-hooks/exhaustive-deps
   const gps = useAislePosition(feed, lot, trip?.nearest && !feed.demo && !info.stale, trip?.gps || feed.test);
-  const phoneAt = gps.match?.point;
-  const tracks = phoneAt ? [{ vehicle_id:PHONE, ground:phoneAt, heading:gps.match.heading, state:"tracking", motion:"moving" }] : [];
+  const parked = gps.confirmed;
+  const phoneAt = parked?.centroid || gps.match?.point;
+  const tracks = phoneAt ? [{ vehicle_id:PHONE, ground:phoneAt, heading:parked?.heading ?? gps.match?.heading, state:"tracking", motion:parked ? "parked" : "moving", spot_label:parked?.label }] : [];
   const followId = phoneAt ? PHONE : null;
   const [gate,setGate] = useState(trip?.startAt || 0);
   const [preferred, setPreferred] = useState(null);
   const [resume,setResume] = useState(null);
   const from = phoneAt || resume || lot.entrances[gate] || lot.entrance;
-  const goal = useMemo(() => nearest ? closestSpace(feed,destination,statuses,lot,graph,accessible,
+  const goal = useMemo(() => parked ? {targetId:parked.id,name:"Parking confirmed",alternatives:[]} : nearest ? closestSpace(feed,destination,statuses,lot,graph,accessible,
     {from, preferred, fallback:true, limit:3, obstacle:features?.obstacle}) : null,
-    [feed, nearest, destination, statuses, lot, graph, accessible, from, preferred, features?.obstacle]);
+    [parked, feed, nearest, destination, statuses, lot, graph, accessible, from, preferred, features?.obstacle]);
   useEffect(() => {
     if (nearest) setPreferred(goal?.targetId || null);
   }, [nearest,goal?.targetId]);
@@ -132,7 +139,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return (
       <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={goal ? goal.targetId : trip.targetId || null}
-        nav={{ goal, nearest, gps, resume, choose, take, changeGate, accessible, setAccessible: nearest && goal ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
+        nav={{ goal, sceneLot, nearest, gps, resume, choose, take, changeGate, accessible, setAccessible: nearest && goal ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
   }
   return (

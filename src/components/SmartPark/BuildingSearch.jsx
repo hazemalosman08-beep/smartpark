@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Building2, ChevronRight, Globe2, Search, X } from "lucide-react";
 import { searchPlaces } from "@/lib/osm";
+import { siteBuildings } from "@/lib/world/siteBuildings";
 import { localIndex, findBuildings, mapBuildings, onlineBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
 
 const scopes = [["all", "All"], ["occ", "Orchard Ridge"], ["wsu", "Wayne State"]];
@@ -26,7 +27,7 @@ export default function BuildingSearch({ map, buildings, heights, onClose, onSel
   }, []);
 
   const items = useMemo(() => [
-    ...orchardBuildings(buildings, heights), ...(district || []), ...visible, ...online,
+    ...orchardBuildings(buildings, heights), ...siteBuildings, ...(district || []), ...visible, ...online,
   ], [buildings, heights, district, visible, online]);
   const matches = useMemo(() => findBuildings(items, text, scope, origin), [items, text, scope, origin]);
   const reset = () => {

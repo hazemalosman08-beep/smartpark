@@ -85,11 +85,11 @@ export async function unpublishLot(feed, fetchImpl = fetch) {
  * A camera lot's latest reading, for every driver's phone. Only the device
  * that saved the lot can post it. Resolves to the server's receive time, or null.
  */
-export async function publishReading(feed, fetchImpl = fetch) {
+export async function publishReading(feed, fetchImpl = fetch, assist = undefined) {
   const token = tokenFor(feed.id, false);
   if (!token || !feed.reading?.spaces) return null;
   try {
-    const r = await fetchImpl(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: feed.id, token, reading: { at: feed.reading.at, spaces: feed.reading.spaces, online: feed.reading.online !== false } }) });
+    const r = await fetchImpl(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: feed.id, token, reading: { at: feed.reading.at, assist, spaces: feed.reading.spaces, online: feed.reading.online !== false } }) });
     return r.ok ? (await r.json()).receivedAt : null;
   } catch { return null; }
 }

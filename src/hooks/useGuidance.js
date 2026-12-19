@@ -21,7 +21,7 @@ function saveMyCar(value) {
  *                  when the driver chose it; without it there is no live
  *                  position and the route starts at the entrance.
  */
-export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks = [], features = null, destinationId = null, accessible = false, driverId = null, targetId = null, requireTarget = false }) {
+export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks = [], features = null, destinationId = null, accessible = false, driverId = null, targetId = null, requireTarget = false, confirmedId = null }) {
   const obstacle = features?.obstacle || null;
   // The walk from each space to the chosen building, along walkways and
   // crossings read from the picture; it ranks the spaces.
@@ -44,11 +44,12 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   // The space picked on the campus map ("Take me there"), while it is free;
   // else the guide's own best space.
   const best = useMemo(() => {
+    if (confirmedId) return lot.stalls.find(s => s.id === confirmedId) || null;
     const picked = targetId ? lot.stalls.find(s => s.id === targetId && eligibleSpace(s, accessible)
       && statuses?.get(s.id)?.status === "free") : null;
     if (requireTarget) return picked || null;
     return picked || recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible });
-  }, [navLot, graph, fromEntrance, occupiedKey, accessible, targetId, requireTarget]);
+  }, [navLot, graph, fromEntrance, occupiedKey, accessible, targetId, requireTarget, confirmedId]);
 
   // While a driver is being guided, their space is kept (no flipping between
   // two equally good spaces); it changes only when someone else takes it.
@@ -81,15 +82,15 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   const fromKey = driver ? `${Math.round(driver.ground.x / unit)},${Math.round(driver.ground.y / unit)}` : "entrance";
   const route = useMemo(() => {
     const from = driver?.ground || lot.entrance;
-    if (!target || !from) return [];
+    if (confirmedId || !target || !from) return [];
     return routeToStall(navLot, graph, target, from, { obstacle, strict:requireTarget });
-  }, [navLot, graph, target?.id, fromKey, obstacle, requireTarget]);
+  }, [navLot, graph, target?.id, fromKey, obstacle, requireTarget, confirmedId]);
 
   const maneuvers = useMemo(() => buildManeuvers(route, target, lot.metersPerUnit), [route, target, lot.metersPerUnit]);
   const summary = useMemo(() => routeSummary(route, lot.metersPerUnit), [route, lot.metersPerUnit]);
 
   // Arrival: the guided car stands still in a space (seen by the camera).
-  const parkedIn = driver && driver.motion !== "moving" && driver.spot_label
+  const parkedIn = confirmedId ? target : driver && driver.motion !== "moving" && driver.spot_label
     ? lot.stalls.find((s) => s.label === driver.spot_label) || null : null;
   const arrived = Boolean(parkedIn && target && parkedIn.id === target.id);
   // The walk from where the car is (or will be) parked, not from the entrance.

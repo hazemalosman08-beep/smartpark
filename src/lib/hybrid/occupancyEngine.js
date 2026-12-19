@@ -1,3 +1,5 @@
+import { updateLock } from "./spaceLock.js";
+
 // The occupancy engine: one belief per parking space, fed by every source
 // (fixed cameras, PTZ cameras, entrance/exit tags, phones), and one record per
 // tagged vehicle (tags.js).
@@ -55,7 +57,7 @@ export function createOccupancyEngine({
     S.set(s.id, {
       id: s.id, x: s.x, y: s.y, zone: s.zone ?? null, lat: s.lat ?? null, lon: s.lon ?? null,
       p: prior, at: startAt, obsAt: -Infinity, source: null, conf: 0, tagId: null,
-      hold: null, observedOcc: null, lastFlipAt: -Infinity,
+      lock: null, hold: null, observedOcc: null, lastFlipAt: -Infinity,
     });
   }
   const total = S.size;
@@ -110,6 +112,10 @@ export function createOccupancyEngine({
 
   function stateOf(s, now) {
     const p = pNow(s, now);
+    if (s.lock) {
+      if (s.lock.checking || s.lock.emptyAt != null) return "unknown";
+      return now-s.obsAt<=verifyWindow && p>=verified.occupied ? "verified-occupied" : "likely-occupied";
+    }
     if (s.hold && s.hold.until > now) return "assigned";
     const age = now - s.obsAt;
     if (age <= verifyWindow && s.directSource) {
@@ -132,10 +138,22 @@ export function createOccupancyEngine({
    * A direct or indirect reading of one space.
    * obs: { spaceId, occupied, at, source, conf = 1 }
    */
-  function observe({ spaceId, occupied, at, source, conf = 1 }) {
+  function observe({ spaceId, occupied, at, source, conf = 1, visible = true }) {
     const s = S.get(spaceId);
     if (!s) return null;
+    if (!Number.isFinite(at) || (at < s.at && s.obsAt !== -Infinity)) return null;
     const rel = sources[source] || sources.ptz;
+    const visual = ["ptz","fixed","camera-smoothed"].includes(source);
+    if (visual) {
+      if (at <= s.obsAt || at*1000 <= s.lock?.at) return null;
+      if (visible !== true || typeof occupied !== "boolean" || !Number.isFinite(conf) || conf < 0 || conf > 1) {
+        s.lock = updateLock(s.lock, "unseen", at * 1000);
+        return null;
+      }
+      const event = conf < 0.8 ? "unseen" : occupied ? "taken" : "clear";
+      s.lock = updateLock(s.lock,event,at*1000);
+    }
+    if (typeof occupied !== "boolean" || !Number.isFinite(conf)) return null;
     settle(s, at);
     const before = s.p;
     // conf < 1 pulls the reading toward "no information"
@@ -175,7 +193,8 @@ export function createOccupancyEngine({
       }
       s.observedOcc = occupied;
       s.obsAt = at; s.source = source; s.directSource = true; s.conf = conf;
-      if (!conflicted && (source !== "driver" || said)) verify.delete(spaceId);
+      if (s.lock?.checking || s.lock?.emptyAt != null) requestVerify(spaceId,"check vacancy",10,at);
+      else if (!conflicted && (source !== "driver" || said)) verify.delete(spaceId);
     } else {
       requestVerify(spaceId, source, 3, at);
     }
@@ -194,10 +213,11 @@ export function createOccupancyEngine({
    */
   function observeLeft({ spaceId, at, source, conf = LEFT_SOURCES[source] ?? 0.8 }) {
     const s = S.get(spaceId);
-    if (!s) return null;
+    if (!s || at < s.at) return null;
     settle(s, at);
     s.p = clampP(s.p * (1 - conf));
-    requestVerify(spaceId, source, 3, at);
+    s.lock = updateLock(s.lock, source === "gate-exit" ? "exit" : "unseen", at * 1000);
+    requestVerify(spaceId, source, 10, at);
     return s;
   }
 
@@ -239,11 +259,11 @@ export function createOccupancyEngine({
     noteRate(at, 0);
     if (!tags) return { sure: false };
     const r = tags.exit({ at, fingerprint });
-    if (r.sure && r.tag.confirmedSpace) {
+    if (r.sure && r.tag.confirmedSpace && S.get(r.tag.confirmedSpace)?.tagId === r.tag.id) {
       const s = S.get(r.tag.confirmedSpace);
       if (s && s.tagId === r.tag.id) s.tagId = null;
       observeLeft({ spaceId: r.tag.confirmedSpace, at, source: "gate-exit", conf: 0.9 * Math.min(1, r.score / 0.8) });
-      log({ type: "exit-released", at, spaceId: r.tag.confirmedSpace, score: +r.score.toFixed(2) });
+      log({ type: "exit-recheck", at, spaceId: r.tag.confirmedSpace, score: +r.score.toFixed(2) });
     } else if (!r.sure) {
       for (const c of r.candidates) {
         const t = tags.get(c.id);
@@ -264,9 +284,9 @@ export function createOccupancyEngine({
   }
   const s0FreeAt = (id) => { const s = S.get(id); return s && s.observedOcc === false ? s.obsAt : null; };
   /** A PTZ / fixed camera reading of a space, with the car's fingerprint if seen. */
-  function cameraReading({ spaceId, occupied, at, source = "ptz", conf = 1, fingerprint = null }) {
+  function cameraReading({ spaceId, occupied, at, source = "ptz", conf = 1, fingerprint = null, visible = true }) {
     const wasFreeAt = s0FreeAt(spaceId);
-    const s = observe({ spaceId, occupied, at, source, conf });
+    const s = observe({ spaceId, occupied, at, source, conf, visible });
     if (!s || !tags) return s;
     if (occupied) {
       // Linking a car to its tag costs a search over all tags: once per car,
@@ -284,7 +304,7 @@ export function createOccupancyEngine({
       }
     } else if (s.tagId || s.linkTriedAt != null) {
       s.linkTriedAt = null;
-      if (!s.tagId || s.p > 0.3) return s; // one odd "free" reading doesn't unlink the car
+      if (s.lock || !s.tagId || s.p > 0.3) return s; // one odd "free" reading doesn't unlink the car
       const t = tags.get(s.tagId);
       if (t && t.confirmedSpace === spaceId) tags.unlocate(t.id);
       s.tagId = null;
@@ -324,7 +344,7 @@ export function createOccupancyEngine({
   /** Hold a space for one driver until `until`; false if someone else holds it now. */
   function hold(spaceId, by, until, now) {
     const s = S.get(spaceId);
-    if (!s) return false;
+    if (!s || s.lock) return false;
     if (s.hold && s.hold.by !== by && s.hold.until > now) return false;
     s.hold = { by, until };
     return true;
@@ -351,7 +371,8 @@ export function createOccupancyEngine({
       for (const t of tags.resolveUnmatched(now)) {
         if (!t.confirmedSpace) continue;
         const s = S.get(t.confirmedSpace);
-        if (s && s.tagId === t.id) s.tagId = null;
+        if (!s || s.tagId !== t.id) continue;
+        s.tagId = null;
         observeLeft({ spaceId: t.confirmedSpace, at: now, source: "gate-exit", conf: 0.85 });
         log({ type: "exit-resolved-later", at: now, spaceId: t.confirmedSpace });
       }
@@ -383,7 +404,7 @@ export function createOccupancyEngine({
     const s = S.get(id);
     if (!s) return null;
     return { id, x: s.x, y: s.y, zone: s.zone, lat: s.lat, lon: s.lon, p: pNow(s, now), state: stateOf(s, now),
-      tagId: s.tagId, verifiedAt: Number.isFinite(s.obsAt) ? s.obsAt : null, source: s.source, conf: s.conf,
+      locked: Boolean(s.lock), checking: Boolean(s.lock?.checking), tagId: s.tagId, verifiedAt: Number.isFinite(s.obsAt) ? s.obsAt : null, source: s.source, conf: s.conf,
       hold: s.hold && s.hold.until > now ? s.hold : null };
   }
   function* all(now) { for (const id of S.keys()) yield space(id, now); }
@@ -394,7 +415,7 @@ export function createOccupancyEngine({
       const e = z.get(k) || { zone: k, spaces: 0, expectedFree: 0, verifiedFree: 0, likelyFree: 0, unknown: 0, x: 0, y: 0, turnover: 0 };
       const st = stateOf(s, now), p = pNow(s, now);
       e.spaces += 1; e.x += s.x; e.y += s.y;
-      if (st !== "assigned") e.expectedFree += 1 - p;
+      if (st !== "assigned" && !s.lock) e.expectedFree += 1 - p;
       if (st === "verified-available") e.verifiedFree += 1;
       if (st === "likely-available") e.likelyFree += 1;
       if (st === "unknown") e.unknown += 1;

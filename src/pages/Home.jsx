@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Image as ImageIcon, Map as MapIcon, Navigation, Radio } from "lucide-react";
+import { startAssist, sealCars } from "@/lib/world/cameraAssist";
 import { availability, availabilityText } from "@/lib/availability";
 import { recordOccupancy } from "@/lib/cameraHistory";
 import useReadingClock from "@/hooks/useReadingClock";
@@ -371,6 +372,13 @@ export default function Home({ initialTab = "world" }) {
     setActiveFeedId((id) => (id === feed.id ? null : id));
   }, [setFeeds]);
   // While this camera runs as a feed, its readings go to that lot (every 2 s).
+  const [assist,setAssist] = useState(null);
+  useEffect(() => {
+    if (!assist) return undefined;
+    if (assist.id !== activeFeedId || !live.camera || !staffUser || feedSetup) { setAssist(null); return undefined; }
+    const timer = setTimeout(() => setAssist(null),Math.max(0,assist.expires-Date.now()));
+    return () => clearTimeout(timer);
+  },[assist,activeFeedId,live.camera,staffUser,feedSetup]);
   const lastFeedWrite = useRef(0);
   const sharedPlan = useRef({ key: "", at: 0 });
   useEffect(() => {
@@ -384,15 +392,27 @@ export default function Home({ initialTab = "world" }) {
     const next = cur.camera
       ? { ...cur, cameraLot: true, camera: { ...cur.camera, calibration }, reading: readingFrom(cur.calibration, mapToAerial(cur.calibration, calibration, cur.camera.link, live.statuses), now) }
       : { ...cur, cameraLot: true, calibration, reading: readingFrom(calibration, live.statuses, now) };
+    // Only paired test devices can read the camera measurements. No phone
+    // coordinates, camera identifiers or images are sent with a reading.
+    const publish = async () => {
+      let packet;
+      if (assist && staffUser) {
+        try {
+          packet = await sealCars(assist,next,live.tracks,lot,cur.camera ? deriveLot(cur.calibration) : lot);
+        } catch { /* retain ordinary occupancy if camera assistance fails */ }
+      }
+      if (lastFeedWrite.current === now && broadcastingId.current === next.id)
+        await publishReading(next,fetch,packet);
+    };
     recordOccupancy(next);
     setFeeds((prev) => prev.map((f) => (f.id === activeFeedId ? next : f)));
     // Every driver's phone gets it too: the lot's plan (again when its spaces change) and each reading.
     const planKey = `${next.id}:${next.calibration.stalls.map((st) => st.id).join(",")}:${JSON.stringify(next.placement || {})}`;
     if (sharedPlan.current.key !== planKey && now - sharedPlan.current.at > 10000) {
       sharedPlan.current = { key: planKey, at: now, pending: true };
-      publishLot(next).then(() => { sharedPlan.current.pending = false; publishReading(next); }).catch(() => { sharedPlan.current = { key: "", at: now }; });
-    } else if (sharedPlan.current.key === planKey && !sharedPlan.current.pending) publishReading(next);
-  }, [live, activeFeedId, feedSetup, calibration, setFeeds]);
+      publishLot(next).then(() => { sharedPlan.current.pending = false; publish(); }).catch(() => { sharedPlan.current = { key: "", at: now }; });
+    } else if (sharedPlan.current.key === planKey && !sharedPlan.current.pending) publish();
+  }, [live, activeFeedId, feedSetup, calibration, setFeeds, assist, staffUser, lot]);
 
   const broadcastingId = useRef(null);
   useEffect(() => {
@@ -592,6 +612,11 @@ export default function Home({ initialTab = "world" }) {
             <b>{activeFeed.lotName || "Camera lot"}</b>
             <span>{availabilityText(availability(activeFeed, statusTime))}</span>
             {live.streaming && !live.camera && <span>Preview only · No live updates</span>}
+            {staffUser && live.camera && window.crypto?.subtle && (assist ? <>
+              <label>Private pilot code <input readOnly onFocus={e=>e.target.select()} value={assist.code} className="w-48 rounded bg-black/30 p-2 font-mono" /></label>
+              <button onClick={()=>setAssist(null)} className="min-h-11 px-2">Stop sharing</button>
+              <span>Only share with authorized testers. Code holders can read moving car positions for up to 15 minutes.</span>
+            </> : <button onClick={()=>setAssist(startAssist(activeFeed.id))} className="min-h-11 px-2">Share car positions · 15 min pilot</button>)}
             <button onClick={() => setActiveFeedId(null)} className="ml-auto rounded-md px-2 py-1 ring-1 ring-brand-400/40 hover:bg-white/5">Stop feed</button>
           </section>
         )}

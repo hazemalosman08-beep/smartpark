@@ -117,10 +117,12 @@ export function mapToAerial(aerialCal, cameraCal, link, statuses) {
     }
     if (k < 0) continue;
     const st = statuses?.get(cs.id)?.status;
-    const prev = out.get(aerial[k].id)?.status;
-    // Two camera spaces on one satellite space: taken wins, then free.
-    const status = prev === "occupied" || st === "occupied" ? "occupied" : prev === "free" || st === "free" ? "free" : "unknown";
-    out.set(aerial[k].id, { status, confidence: 1, vehicle_id: "" });
+    const previous = out.get(aerial[k].id);
+    const locked = previous?.locked || statuses?.get(cs.id)?.locked;
+    // A second camera polygon must never turn a locked bay into an offer.
+    const status = previous?.status === "occupied" || st === "occupied" ? "occupied" :
+      locked ? "unknown" : previous?.status === "free" || st === "free" ? "free" : "unknown";
+    out.set(aerial[k].id, { status, confidence: status === "unknown" ? 0 : 1, vehicle_id: "", ...(locked ? {locked:true} : {}) });
   }
   return out;
 }

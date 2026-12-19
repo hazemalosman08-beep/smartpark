@@ -6,12 +6,13 @@ import { arrivalHint, availability, availabilityText, rankParking, restriction, 
 import useReadingClock from "@/hooks/useReadingClock";
 import { AccessDialog, ArrivalCard } from "./DriverActions";
 import MobileDriverMap from "./MobileDriverMap";
-import { localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
-import { parkingDestination } from "@/lib/world/parkingTarget";
+import { siteBuildings } from "@/lib/world/siteBuildings";
+import { clickedRoof, containsBuilding, localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
+import { guideBuildings } from "@/lib/world/guideBuildings";
 import worldStyle from "./driverWorld.css?inline";
 import { readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
-import { directionsDemo, takeDemoSpace } from "@/lib/world/directionsDemo";
+import { demoPreset, directionsDemo, takeDemoSpace } from "@/lib/world/directionsDemo";
 import { testFeedFor } from "@/lib/world/testPlan";
 import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
 import { MAPS_APPS, directionsUrl } from "@/lib/parkedCar";
@@ -255,7 +256,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const byId = new Map([...shared, ...feeds.filter(f => f.camera || f.cameraLot)].map(f => [f.id, f]));
     return [...byId.values()].map(f => {
       const r = readings[f.id];
-      return r && r.at > (f.reading?.at || 0) ? { ...f, reading: readingFromSpaces(r.spaces, r.at, r.online) } : f;
+      return r && r.at > (f.reading?.at || 0) ? { ...f, reading: { ...readingFromSpaces(r.spaces, r.at, r.online), assist:r.assist } } : f;
     });
   }, [feeds, shared, readings]);
   const fixRef = useRef(null);
@@ -350,35 +351,31 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     map.on("moveend", load);
     return () => map.off("moveend", load);
   }, [state]);
-  const destinationFor = l => {
-    if (!l) return null;
+  const guideContext = (l, saved = null) => {
+    if (!l) return { destination:saved, landmarks:[] };
     const selected = selectedBuilding.current;
-    if (selected && distToLot(selected.centre, l) <= 1000) return selected;
+    const pins = [];
     const options = [...orchardBuildings(campusBuildings, campusHeights), ...district.current];
     const map = apiRef.current?.map;
     try {
       // Campus POI pins may sit in a driveway. Only use actual buildings
       // for automatic selection. A driver can still explicitly choose a pin.
-      options.push(...mapBuildings(map).filter(b => b.shape?.ring));
-      // Unlabelled footprints still give a useful nearest building on other campuses.
-      if (map?.getSource("world") && map.getZoom() >= 14) {
-        for (const f of map.querySourceFeatures("world", { sourceLayer: "building" })) {
-          const props = f.properties || {};
-          if (props.hide_3d || props.render_min_height > 0 ||
-              /^(parking|garage|garages|carport|roof|shed|ruins|construction)$/.test(props.building || props.class)) continue;
-          const ring = f.geometry.type === "Polygon" && f.geometry.coordinates[0];
-          if (!ring || ring.length < 4) continue;
-          const centre = ring.slice(0, -1).reduce(([x,y], p, _, r) => [x + p[0]/r.length, y + p[1]/r.length], [0,0]);
-          if (distToLot(centre, l) > 1000) continue;
-          options.push({ name: f.properties?.name || "Nearest building", centre, shape: { ring } });
-        }
+      for (const b of mapBuildings(map,l)) {
+        if (b.shape?.ring) options.push(b);
+        else pins.push(b);
       }
     } catch { /* bundled buildings still work without loaded vector tiles */ }
-    return parkingDestination(l, null, options);
+    const chosen = saved || (selected && distToLot(selected.centre,l)<=1000 ? selected : null);
+    return guideBuildings(l, chosen, options, pins);
   };
   const testDrive = l => {
-    const target = nearby[0]?.lot || l;
-    const start = () => setTrial(directionsDemo(target, null, Math.random, destinationFor(target)) || directionsDemo());
+    // During a site search, the map can still hold the previous selection.
+    const target = nearby[0]?.lot || (near?.demoFeedId && distToLot(near.centre,l)>350 ? null : l);
+    const start = () => {
+      const context = guideContext(target, !target && near?.demoFeedId ? near : null);
+      const demo = directionsDemo(target, null, Math.random, context.destination);
+      setTrial(demo ? { ...demo, landmarks:context.landmarks } : directionsDemo());
+    };
     if (target) requireAccess(target,start,"park");
     else start();
   };
@@ -393,6 +390,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       const feats = api.map.queryRenderedFeatures(e.point);
       const f = feats.find((x) => /building/i.test(x.sourceLayer || x.layer?.id || ""));
       let b = buildingAt(campusBuildings, at);
+      const site = siteBuildings.find(s=>containsBuilding(s.shape,at));
+      if (site) { selectedBuilding.current = site; setNear(site); return; }
       // A tap inside a lot is World's (it selects the lot), unless it is on a building:
       // some lots are mapped around the buildings they serve.
       if (!b && !f && lots.some((l) => l.ring?.length >= 4 && inRing(at, l.ring))) return;
@@ -400,14 +399,17 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         const i = campusBuildings.findIndex((x) => x[1] === b.ring);
         b.height = campusHeights[i] ?? 10;
       } else if (f) {
-        const ring = f.geometry?.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry?.type === "MultiPolygon" ? f.geometry.coordinates[0][0] : null;
+        const roof = clickedRoof(f.geometry,at);
+        if (!roof) return;
+        const {ring,holes} = roof;
         const mid = ring?.length >= 4 ? ring.slice(0, -1).reduce((a, q, _, r) => [a[0] + q[0] / r.length, a[1] + q[1] / r.length], [0, 0]) : at;
         // Map tiles carry no building names: use a named place drawn inside it (e.g. "West Oaks I").
-        const label = ring ? api.map.queryRenderedFeatures({ layers: ["sp-poi-name"] }).find((x) => x.geometry?.type === "Point" && inRing(x.geometry.coordinates, ring)) : null;
-        b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: ring && inRing(mid, ring) ? mid : at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
+        const label = api.map.getLayer("sp-poi-name") && api.map.queryRenderedFeatures({ layers: ["sp-poi-name"] })
+          .find(x=>x.geometry?.type==="Point" && containsBuilding(roof,x.geometry.coordinates));
+        b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: containsBuilding(roof,mid) ? mid : at, ring, holes, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
-      selectedBuilding.current = { name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null };
+      selectedBuilding.current = { name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, holes:b.holes, height: b.height, base: b.base || 0 } : null };
       setNear(selectedBuilding.current);
     };
     api.map.on("click", onClick);
@@ -447,7 +449,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const startParkHere = (l) => requireAccess(l, () => beginParking(l), "park");
   const beginParking = async (l) => {
     if (!l) return;
-    const rec = { source: "world", access:l.access, destination: destinationFor(l), lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
+    const rec = { source: "world", access:l.access, destination: guideContext(l).destination, lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
     setArmed(null);
     setMe(null);
     setArrived(null);
@@ -474,7 +476,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const text = info ? availabilityText(info) : "No camera here. Check signs and look for an open space.";
     const feed = info?.stale ? null : lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
     if (feed) {
-      const open = () => { setArrived(null); setInside({ ...feed, gps, destination:a.destination || destinationFor(l) }); };
+      const open = () => { setArrived(null); setInside({ ...feed, gps, ...guideContext(l,a.destination) }); };
       if (l.access === "no" || l.access !== a.access) requireAccess(l,open,"park");
       else open();
     }
@@ -512,7 +514,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
   const openLive = (l, feed) => {
     if (!l || !feed) return;
-    const open = () => setInside({ ...feed, destination:destinationFor(l) });
+    const open = () => setInside({ ...feed, ...guideContext(l) });
     if (staff) open();
     else requireAccess(l,open,"park");
   };
@@ -572,7 +574,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
           const demo = doc.createElement("button");
           demo.type = "button";
           demo.className = "sp-trial";
-          demo.textContent = current()?.spaces?.length >= 3 ? "Test directions · simulated cars" : "Test directions · sample lot";
+          demo.textContent = current()?.spaces?.length >= 3 || demoPreset(current()) ? "Test directions · simulated cars" : "Test directions · sample lot";
           demo.onclick = () => actRef.current.testDrive(current());
           actions.append(demo);
         }
@@ -867,24 +869,25 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   useEffect(() => {
     const api = apiRef.current;
     const best = nearby?.[0]?.lot;
-    if (state !== "ready" || !api || !best) return undefined;
+    if (state !== "ready" || !api || !near) return undefined;
     const map = api.map;
-    let data = best.ring?.length >= 4
+    let data = best?.ring?.length >= 4
       ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [best.ring] } }
-      : Array.isArray(best.pos) ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: best.pos } } : null;
-    if (!data) return undefined;
+      : Array.isArray(best?.pos) ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: best.pos } } : null;
+    if (!data && !near.shape?.ring) return undefined;
     // Made in World's own window: its MapLibre does not take objects from this one.
     const win = frameRef.current?.contentWindow;
-    if (win) data = win.JSON.parse(JSON.stringify(data));
+    if (data && win) data = win.JSON.parse(JSON.stringify(data));
     // The tapped building in yellow: drawn just outside its own walls and roof.
     const shape = near.shape;
-    let bdata = shape?.ring?.length >= 4 ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [growRing(shape.ring, 0.7)] } } : null;
+    let bdata = shape?.ring?.length >= 4 ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [growRing(shape.ring, 0.7), ...(shape.holes || [])] } } : null;
     if (bdata && win) bdata = win.JSON.parse(JSON.stringify(bdata));
     const ids = ["sp-bldg", "sp-near-glow", "sp-near-line", "sp-near-dot"];
     const add = () => {
       try {
         if (bdata && !map.getSource("sp-bldg")) map.addSource("sp-bldg", { type: "geojson", data: bdata });
         if (bdata && !map.getLayer("sp-bldg")) map.addLayer(win ? win.JSON.parse(JSON.stringify({ id: "sp-bldg", type: "fill-extrusion", source: "sp-bldg", paint: { "fill-extrusion-color": "#facc15", "fill-extrusion-height": shape.height + 0.8, "fill-extrusion-base": shape.base || 0, "fill-extrusion-opacity": 0.95 } })) : null);
+        if (!data) return;
         if (!map.getSource("sp-near")) map.addSource("sp-near", { type: "geojson", data });
         const poly = data.geometry.type === "Polygon";
         if (poly && !map.getLayer("sp-near-glow")) map.addLayer({ id: "sp-near-glow", type: "line", source: "sp-near", paint: { "line-color": "#3b82f6", "line-width": 12, "line-opacity": 0.35, "line-blur": 4 } });
@@ -892,13 +895,13 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         if (!poly && !map.getLayer("sp-near-dot")) map.addLayer({ id: "sp-near-dot", type: "circle", source: "sp-near", paint: { "circle-radius": 14, "circle-color": "rgba(59,130,246,0.25)", "circle-stroke-color": "#3b82f6", "circle-stroke-width": 4 } });
       } catch { /* style still loading: added on its next styledata */ }
     };
-    try { if (map.getSource("sp-near")) map.getSource("sp-near").setData(data); if (bdata && map.getSource("sp-bldg")) map.getSource("sp-bldg").setData(bdata); } catch { /* none yet */ }
+    try { if (data && map.getSource("sp-near")) map.getSource("sp-near").setData(data); if (bdata && map.getSource("sp-bldg")) map.getSource("sp-bldg").setData(bdata); } catch { /* none yet */ }
     add();
     map.on("styledata", add); // World swaps styles (3D map / satellite): add it again
     // Building and its closest lot both in view, clear of the card. (World already pads
     // the map for its own panel, which the card takes the place of on a phone; this adds to it.)
     try {
-      const pts = [...(shape?.ring || [near.centre]), ...(best.ring || (best.pos ? [best.pos] : []))];
+      const pts = [...(shape?.ring || [near.centre]), ...(best?.ring || (best?.pos ? [best.pos] : []))];
       if (pts.length) {
         const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
         const phone = (frameRef.current?.clientWidth || 999) <= 760;
@@ -974,8 +977,13 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 )}
                 </React.Fragment>
               );
-            }) : <p className="mt-1 text-xs text-neutral-400">{nearLots.length ? "No eligible lots nearby. Check access and availability on the map." : "No mapped parking found within 1 km yet."}</p>}
-            <p className="mt-2 text-[11px] leading-tight text-slate-400">Straight-line distances · Estimated walking times</p>
+            }) : !nearLots.length && !staff && DRIVER_TEST && near.demoFeedId ? (
+              <div className="mt-2 flex items-center gap-3">
+                <button type="button" onClick={() => testDrive(null)} className="min-h-10 rounded-xl bg-emerald-300 px-4 text-sm font-semibold text-emerald-950">Test directions</button>
+                <span className="text-xs text-slate-300">Saved layout · simulated cars</span>
+              </div>
+            ) : <p className="mt-1 text-xs text-neutral-400">{nearLots.length ? "No eligible lots nearby. Check access and availability on the map." : "No mapped parking found within 1 km yet."}</p>}
+            {nearby.length > 0 && <p className="mt-2 text-[11px] leading-tight text-slate-400">Straight-line distances · Estimated walking times</p>}
           </div>
         )}
         {testMode && (
@@ -1093,7 +1101,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
+            <LiveLotView key={activeFeed.id} feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, landmarks:inside.landmarks, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
           </div>
         </Suspense>
       )}

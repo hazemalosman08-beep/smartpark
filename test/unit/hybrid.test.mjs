@@ -78,7 +78,7 @@ test("engine: decay goes toward the lot's fill, conflicts ask for a look", () =>
   assert.ok(e.verifyRequests().has("A2"));
 });
 
-test("engine: a sure exit match frees the car's space (likely, not verified)", () => {
+test("engine: a sure exit match requests verification and withholds the space", () => {
   const tags = createTagRegistry({ rand: seeded(5) });
   const e = createOccupancyEngine({ spaces: row(3), prior: 0.5, tags });
   const t = e.gateEntry({ at: 0, fingerprint: fp(4) });
@@ -88,7 +88,8 @@ test("engine: a sure exit match frees the car's space (likely, not verified)", (
   e.gateExit({ at: 500, fingerprint: fp(4) });
   assert.equal(tags.get(t.id), null);
   assert.ok(e.pNow("A2", 500) < 0.5);
-  assert.notEqual(e.stateOf("A2", 500), "verified-available");
+  assert.equal(e.stateOf("A2", 500), "unknown");
+  assert.equal(e.space("A2", 500).locked, true);
   assert.ok(e.verifyRequests().has("A2"));
 });
 
