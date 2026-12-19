@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Box, Building2, Car, Compass, Home, Layers, Menu, Minus, Plus, Route, Satellite, User, Users, X } from "lucide-react";
+import { siteBuildings } from "@/lib/world/siteBuildings";
 import { findBuildings, localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
 
 // Keep the native map's search, lot selection, gestures and attribution. Only
@@ -105,7 +106,7 @@ export default function MobileDriverMap({ api, doc, buildings, heights, actions,
       const { buildings: rows, heights: h } = callbacks.current;
       let visible = [];
       try { visible = mapBuildings(map); } catch { /* tiles still loading */ }
-      const initial = [...orchardBuildings(rows, h), ...visible];
+      const initial = [...orchardBuildings(rows, h), ...siteBuildings, ...visible];
       setLocal(initial);
       localIndex().then(extra => { if (current) setLocal([...initial, ...extra]); }).catch(() => {});
     };
@@ -115,7 +116,7 @@ export default function MobileDriverMap({ api, doc, buildings, heights, actions,
     const submit = e => {
       const q = search.value.trim().toLowerCase();
       const b = callbacks.current.matches[0];
-      if (b && q && (b.name.toLowerCase().includes(q) || /^(occ|wsu)\s/.test(q) || /^building [a-z]$/.test(q))
+      if (b && q && (b.name.toLowerCase().includes(q) || (b.scope === "local" && q.includes(b.name.toLowerCase())) || /^(occ|wsu)\s/.test(q) || /^building [a-z]$/.test(q))
           && !results.querySelector(".highlight")) {
         e.stopImmediatePropagation();
         e.preventDefault();

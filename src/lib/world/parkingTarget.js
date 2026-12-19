@@ -29,7 +29,7 @@ export function parkingDestination(lot, selected, buildings = []) {
 
 // Undo the rotation in planFromWorldLot, or use the saved placement of a
 // camera plan. No attempt to guess the orientation of an unaligned camera.
-function projector(feed) {
+export function projector(feed) {
   const g = feed.calibration.geo;
   const a = feed.auto;
   if (g && [g.turn, g.lon0, g.lat0, g.x0, g.y0].every(Number.isFinite)) {

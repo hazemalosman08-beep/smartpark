@@ -124,6 +124,14 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   // After turning into the bay, left/right no longer describes the approach.
   const next = upcoming?.kind === "park" && done > upcoming.at && g.target
     ? { ...upcoming, side:"ahead", text:"Park in " + g.target.label } : upcoming;
+  // Once the simulated vehicle has stopped, show where the destination
+  // is relative to the stall even if the vehicle faces away from it.
+  const arrivalLandmark = trial && arrived && nav?.sceneLot?.landmarkId;
+  useEffect(() => {
+    if (!arrivalLandmark) return;
+    const id = setTimeout(() => setView(v => v === "driver" ? "bird" : v), 1100);
+    return () => clearTimeout(id);
+  }, [arrivalLandmark, g.target?.id]);
   const simulated = trial || nav?.test || source === "demo" || source === "test";
   const voice = useTurnVoice({ active:Boolean(nav), target:g.target, next, route:g.route, unit:lot.metersPerUnit,
     paused, preview:stationary, simulated, arrived });
@@ -214,17 +222,23 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           {can3d ? (
             // 3D and 2D: one scene; 2D looks straight down and moves by hand.
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
-              <Guide3D
-                lot={lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                stationary={stationary} guidance={g} destinationId={g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
+              <Guide3D key={startAt}
+                lot={nav?.sceneLot || lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
+                stationary={stationary} guidance={g} destinationId={nav?.sceneLot?.landmarkId || g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
               />
             </Suspense>
           ) : (
             <div className="absolute inset-0 p-1 sm:p-3">
-              <DriverMap lot={g.navLot} statuses={statuses} recommended={g.target} route={g.route} backdrop={backdrop} photo={photo} scene={scene?.dark || null} walkPath={wk?.path} />
+              <DriverMap lot={g.navLot} landmarks={nav?.sceneLot?.landmarks} footprints={nav?.sceneLot?.footprints} landmarkId={nav?.sceneLot?.landmarkId} statuses={statuses} recommended={g.target} route={g.route} backdrop={backdrop} photo={photo} scene={scene?.dark || null} walkPath={wk?.path} />
             </div>
           )}
 
+          {nav?.sceneLot?.landmarks && <div className="absolute right-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white/90"
+            style={{ bottom: driving ? cardH + 16 : 4 }}>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+            {" · "}<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+            {" · "}<a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a>
+          </div>}
           </div>
           {nav && <div ref={banner} className="absolute inset-x-3 z-10 mx-auto flex max-w-lg items-center gap-3 rounded-[20px] bg-[#084c3b]/95 p-2.5 pl-4 text-white shadow-lg ring-1 ring-emerald-200/20 backdrop-blur"
             style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}>
@@ -389,8 +403,9 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                     </button>)}</div>}
                 </div>}
                 {simulated && <p className="mt-1.5 text-xs text-violet-200">Simulation · Availability and routes are for testing</p>}
+                {lot.calibration?.frontage && <p className="mt-3 text-sm font-semibold">Start on {lot.calibration.frontage}</p>}
                 {entrances.length > 1 && <div className="mt-2 flex gap-2 overflow-auto">
-                  {entrances.map((_,i) => <button key={i} aria-pressed={startAt === i} onClick={() => { setStartAt(i); nav.changeGate?.(i); }} className="min-h-11 shrink-0 rounded-xl bg-white/10 px-3 text-sm aria-pressed:text-emerald-300">Entrance {i+1}</button>)}
+                  {entrances.map((_,i) => <button key={i} aria-pressed={startAt === i} onClick={() => { if (startAt === i) return; setProgress(null); setStartAt(i); nav.changeGate?.(i); if (trial) {setView("driver"); setSheetOpen(false);} }} className="min-h-11 shrink-0 rounded-xl bg-white/10 px-3 text-sm aria-pressed:text-emerald-300">{lot.calibration?.gateNames?.[i] || `Entrance ${i+1}`}</button>)}
                 </div>}
                 {g.target && (
                 <ol className="mt-3 space-y-1.5">

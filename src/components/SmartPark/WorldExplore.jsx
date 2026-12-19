@@ -6,11 +6,15 @@ import { arrivalHint, availability, availabilityText, rankParking, restriction, 
 import useReadingClock from "@/hooks/useReadingClock";
 import { AccessDialog, ArrivalCard } from "./DriverActions";
 import MobileDriverMap from "./MobileDriverMap";
-import { localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
-import { parkingDestination } from "@/lib/world/parkingTarget";
+import { siteBuildings } from "@/lib/world/siteBuildings";
+import { clickedRoof, containsBuilding, localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
+import { guideBuildings } from "@/lib/world/guideBuildings";
 import worldStyle from "./driverWorld.css?inline";
 import { readingFromSpaces } from "@/lib/campusFeeds";
 import { fetchReadings, fetchSharedLots } from "@/lib/sharedLots";
+import LotConnections, { useLotConnections } from "./LotConnections";
+import { directionSite, drivingPoint, east, front, linkedLots, lotKey, mosque, mosqueAt } from "@/lib/world/lotLinks";
+import { linkedPlan } from "@/lib/world/linkedPlan";
 import { directionsDemo, takeDemoSpace } from "@/lib/world/directionsDemo";
 import { testFeedFor } from "@/lib/world/testPlan";
 import { addSearch, buildingAt, campusBuildingHeights, distToLot, growRing, inRing, liveOnWorld, lotPoint, nearestLots, walkMin } from "@/lib/world/worldHost";
@@ -136,12 +140,17 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
 
   // ---- Drivers / Staff and the app's other screens, in World's own header ----
   const [testMode, setTest] = useState(() => staff && new URLSearchParams(location.search).get("test") === "allfree");
-  const [trial, setTrial] = useState(() => DRIVER_TEST && !staff && new URLSearchParams(location.search).get("test") === "directions" ? directionsDemo() : null);
+  const connections = useLotConnections();
+  const [trial, setTrial] = useState(null);
+  const [chooseTest, setChooseTest] = useState("");
+  const launchTest = useRef(DRIVER_TEST && !staff && new URLSearchParams(location.search).get("test") === "directions");
   const endTrial = () => {
     setTrial(null);
+    setChooseTest("");
     const url = new URL(location.href);
     if (url.searchParams.get("test") === "directions") {
       url.searchParams.delete("test");
+      if (url.searchParams.get("site") === "mosque") url.searchParams.delete("site");
       window.history.replaceState(window.history.state, "", url);
     }
   };
@@ -205,7 +214,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   useEffect(() => {
     const api = apiRef.current;
     if (state !== "ready" || !api) return undefined;
-    const update = () => setLotsKey([...api.campus, ...api.lots].map((l) => l.id).join(","));
+    const update = () => setLotsKey([...api.campus, ...api.lots].map(l => l.id + ":" + (l.spaces?.length || 0)).join(","));
     update();
     // Tile lots can arrive after the flight to a searched building finishes.
     api.map.on("moveend", update);
@@ -350,37 +359,57 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     map.on("moveend", load);
     return () => map.off("moveend", load);
   }, [state]);
-  const destinationFor = l => {
-    if (!l) return null;
+  const guideContext = (l, saved = null) => {
+    if (!l) return { destination:saved, landmarks:[] };
     const selected = selectedBuilding.current;
-    if (selected && distToLot(selected.centre, l) <= 1000) return selected;
+    const pins = [];
     const options = [...orchardBuildings(campusBuildings, campusHeights), ...district.current];
     const map = apiRef.current?.map;
     try {
       // Campus POI pins may sit in a driveway. Only use actual buildings
       // for automatic selection. A driver can still explicitly choose a pin.
-      options.push(...mapBuildings(map).filter(b => b.shape?.ring));
-      // Unlabelled footprints still give a useful nearest building on other campuses.
-      if (map?.getSource("world") && map.getZoom() >= 14) {
-        for (const f of map.querySourceFeatures("world", { sourceLayer: "building" })) {
-          const props = f.properties || {};
-          if (props.hide_3d || props.render_min_height > 0 ||
-              /^(parking|garage|garages|carport|roof|shed|ruins|construction)$/.test(props.building || props.class)) continue;
-          const ring = f.geometry.type === "Polygon" && f.geometry.coordinates[0];
-          if (!ring || ring.length < 4) continue;
-          const centre = ring.slice(0, -1).reduce(([x,y], p, _, r) => [x + p[0]/r.length, y + p[1]/r.length], [0,0]);
-          if (distToLot(centre, l) > 1000) continue;
-          options.push({ name: f.properties?.name || "Nearest building", centre, shape: { ring } });
-        }
+      for (const b of mapBuildings(map,l)) {
+        if (b.shape?.ring) options.push(b);
+        else pins.push(b);
       }
     } catch { /* bundled buildings still work without loaded vector tiles */ }
-    return parkingDestination(l, null, options);
+    const chosen = saved || (selected && distToLot(selected.centre,l)<=1000 ? selected : null);
+    return guideBuildings(l, chosen, options, pins);
   };
-  const testDrive = l => {
-    const target = nearby[0]?.lot || l;
-    const start = () => setTrial(directionsDemo(target, null, Math.random, destinationFor(target)) || directionsDemo());
-    if (target) requireAccess(target,start,"park");
-    else start();
+  const testDrive = (l, requested = null, savedLayout = false) => {
+    const map = apiRef.current.map;
+    const centre = map.getCenter().toArray();
+    const zoom = map.getZoom();
+    const title = frameRef.current.contentDocument.querySelector(".destination")?.title || "";
+    const target = requested ? null : near ? nearby[0]?.lot : l;
+    const selected = requested || near || (target && selectedBuilding.current &&
+      distToLot(selectedBuilding.current.centre,target) <= 350 ? selectedBuilding.current : null);
+    const site = directionSite({ lot:target, selected, lots:worldLots, links:connections.links, permits, centre, zoom, title });
+    if (!site) {
+      setChooseTest("Select a parking lot or building on the map to test its directions.");
+      return;
+    }
+    const {first,second,destination} = site;
+    const start = () => {
+      const context = guideContext(first,destination);
+      const savedSite = [front,east].includes(lotKey(first));
+      const layout = savedLayout && savedSite ? {
+        ...site, first:{...first,spaces:[]}, second:second && {...second,spaces:[]}
+      } : site;
+      const plan = (second || savedSite) ? linkedPlan(layout) : null;
+      if ((second || savedSite) && !plan) {
+        setChooseTest(second ? "These lots are linked, but the mapped aisles do not meet the driveway. Check the layout in Staff." : "This parking layout is incomplete.");
+        return;
+      }
+      const demo = directionsDemo(first,null,Math.random,context.destination,plan);
+      if (!demo) {
+        setChooseTest("This lot needs a usable layout before directions can start.");
+        return;
+      }
+      setChooseTest("");
+      setTrial({...demo,landmarks:context.landmarks});
+    };
+    requireAccess(first,start,"park");
   };
   const lotsRef = useRef([]);
   lotsRef.current = worldLots;
@@ -388,11 +417,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const api = apiRef.current;
     if (state !== "ready" || !api) return undefined;
     const onClick = (e) => {
+      if (actRef.current.editing) return;
       const at = [e.lngLat.lng, e.lngLat.lat];
       const lots = lotsRef.current;
       const feats = api.map.queryRenderedFeatures(e.point);
       const f = feats.find((x) => /building/i.test(x.sourceLayer || x.layer?.id || ""));
       let b = buildingAt(campusBuildings, at);
+      const site = siteBuildings.find(s=>containsBuilding(s.shape,at));
+      if (site) { selectedBuilding.current = site; setNear(site); return; }
       // A tap inside a lot is World's (it selects the lot), unless it is on a building:
       // some lots are mapped around the buildings they serve.
       if (!b && !f && lots.some((l) => l.ring?.length >= 4 && inRing(at, l.ring))) return;
@@ -400,14 +432,17 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         const i = campusBuildings.findIndex((x) => x[1] === b.ring);
         b.height = campusHeights[i] ?? 10;
       } else if (f) {
-        const ring = f.geometry?.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry?.type === "MultiPolygon" ? f.geometry.coordinates[0][0] : null;
+        const roof = clickedRoof(f.geometry,at);
+        if (!roof) return;
+        const {ring,holes} = roof;
         const mid = ring?.length >= 4 ? ring.slice(0, -1).reduce((a, q, _, r) => [a[0] + q[0] / r.length, a[1] + q[1] / r.length], [0, 0]) : at;
         // Map tiles carry no building names: use a named place drawn inside it (e.g. "West Oaks I").
-        const label = ring ? api.map.queryRenderedFeatures({ layers: ["sp-poi-name"] }).find((x) => x.geometry?.type === "Point" && inRing(x.geometry.coordinates, ring)) : null;
-        b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: ring && inRing(mid, ring) ? mid : at, ring, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
+        const label = api.map.getLayer("sp-poi-name") && api.map.queryRenderedFeatures({ layers: ["sp-poi-name"] })
+          .find(x=>x.geometry?.type==="Point" && containsBuilding(roof,x.geometry.coordinates));
+        b = { name: f.properties?.name || label?.properties?.["name:en"] || label?.properties?.name || "", centre: containsBuilding(roof,mid) ? mid : at, ring, holes, height: Number(f.properties?.render_height) || 8, base: Number(f.properties?.render_min_height) || 0 };
       }
       if (!b) { setNear(null); return; }
-      selectedBuilding.current = { name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, height: b.height, base: b.base || 0 } : null };
+      selectedBuilding.current = { name: b.name || "This building", centre: b.centre, shape: b.ring ? { ring: b.ring, holes:b.holes, height: b.height, base: b.base || 0 } : null };
       setNear(selectedBuilding.current);
     };
     api.map.on("click", onClick);
@@ -447,7 +482,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   const startParkHere = (l) => requireAccess(l, () => beginParking(l), "park");
   const beginParking = async (l) => {
     if (!l) return;
-    const rec = { source: "world", access:l.access, destination: destinationFor(l), lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
+    const rec = { source: "world", access:l.access, destination: guideContext(l).destination, lotId: l.id, name: l.name || "Parking lot", pos: l.pos || null, ring: l.ring || null, at: Date.now() };
     setArmed(null);
     setMe(null);
     setArrived(null);
@@ -474,7 +509,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const text = info ? availabilityText(info) : "No camera here. Check signs and look for an open space.";
     const feed = info?.stale ? null : lv?.test ? testFeedFor(l, fixRef.current) : lv?.feed;
     if (feed) {
-      const open = () => { setArrived(null); setInside({ ...feed, gps, destination:a.destination || destinationFor(l) }); };
+      const open = () => { setArrived(null); setInside({ ...feed, gps, ...guideContext(l,a.destination) }); };
       if (l.access === "no" || l.access !== a.access) requireAccess(l,open,"park");
       else open();
     }
@@ -512,12 +547,13 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   // "Take me here" (the phone's maps app) and "Park here"; its Drive mode is hidden.
   const openLive = (l, feed) => {
     if (!l || !feed) return;
-    const open = () => setInside({ ...feed, destination:destinationFor(l) });
+    const open = () => setInside({ ...feed, ...guideContext(l) });
     if (staff) open();
     else requireAccess(l,open,"park");
   };
+  const connectedIndex = useMemo(() => linkedLots(worldLots), [worldLots]);
   const actRef = useRef({});
-  actRef.current = { refresh: actRef.current.refresh, mapsApp, dirUrl, setAskMaps, startParkHere, requireAccess, lot, liveMap, testDrive, openLive };
+  actRef.current = { connectedIndex, editing:connections.editing, links:connections.links, connect:connections.setEditing, refresh: actRef.current.refresh, mapsApp, dirUrl, setAskMaps, startParkHere, requireAccess, lot, liveMap, testDrive, openLive };
   useEffect(() => {
     const doc = frameRef.current?.contentDocument;
     if (state !== "ready" || !doc?.body) return undefined;
@@ -540,7 +576,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         a.disabled = !at;
         a.onclick = () => {
           const l = current();
-          const p = lotPoint(l);
+          const p = drivingPoint(l);
           if (!p) return;
           actRef.current.requireAccess(l, () => {
             if (actRef.current.mapsApp) window.open(actRef.current.dirUrl(p), "_blank", "noopener,noreferrer");
@@ -567,12 +603,29 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
             if (reading?.feed && !reading.stale) actRef.current.openLive(l, reading.feed);
           };
           actions.append(liveButton);
+          const partner = doc.createElement("button");
+          partner.type = "button";
+          partner.className = "sp-connected";
+          partner.hidden = true;
+          partner.onclick = () => {
+            const other = actRef.current.connectedIndex.get(partner.dataset.lot);
+            if (other) selectLot(apiRef.current,other);
+          };
+          actions.append(partner);
+        }
+        if (staff) {
+          const connect = doc.createElement("button");
+          connect.type = "button";
+          connect.className = "sp-trial";
+          connect.textContent = "Connect lots";
+          connect.onclick = () => actRef.current.connect(current());
+          actions.append(connect);
         }
         if (DRIVER_TEST && !staff) {
           const demo = doc.createElement("button");
           demo.type = "button";
           demo.className = "sp-trial";
-          demo.textContent = current()?.spaces?.length >= 3 ? "Test directions · simulated cars" : "Test directions · sample lot";
+          demo.textContent = "Test directions · simulated cars";
           demo.onclick = () => actRef.current.testDrive(current());
           actions.append(demo);
         }
@@ -583,6 +636,27 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       swap();
       const l = apiRef.current?.selected || actRef.current.lot;
       const v = actRef.current.liveMap.get(l?.id);
+      const partner = doc.querySelector("#detail .sp-connected");
+      if (partner) {
+        const {links,connectedIndex}=actRef.current;
+        const key=lotKey(l);
+        const id=links.flatMap(edge=>edge.from===key?[edge.to]:edge.to===key && !edge.oneWay?[edge.from]:[]).find(other=>connectedIndex.has(other));
+        partner.hidden = !id;
+        if(id) {
+          partner.dataset.lot=id;
+          const other=connectedIndex.get(id);
+          const text="View connected lot · "+(id===front?"Front lot":id===east?"East lot":other.name||id);
+          if(partner.textContent!==text)partner.textContent=text;
+        }
+      }
+      const detailButton = doc.querySelector("#detail .sp-trial");
+      if (detailButton) {
+        const key = lotKey(l);
+        const paired = actRef.current.links.some(edge=>edge.from===key || edge.to===key);
+        const text = staff ? (paired ? "Manage connected lots" : "Connect lots")
+          : (paired ? "Test directions · connected lots" : "Test directions · simulated cars");
+        if (detailButton.textContent !== text) detailButton.textContent = text;
+      }
       const liveButton = doc.querySelector(".sp-live");
       if (liveButton) liveButton.hidden = !v?.feed || v.stale;
       const field = [...doc.querySelectorAll("#detail dt")].find(el => el.textContent === "Occupancy")?.nextElementSibling;
@@ -598,7 +672,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     actRef.current.refresh = update;
     return () => { obs.disconnect(); style.remove(); };
   }, [state, staff]);
-  useEffect(() => { actRef.current.refresh?.(); }, [liveMap, lot]);
+  useEffect(() => { actRef.current.refresh?.(); }, [liveMap, lot, connections.links, connectedIndex]);
 
   // ---- Start like a maps app, not on one campus: at the driver's location (when
   // the browser already allows it), else where they last looked, else a wide view
@@ -626,6 +700,12 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (state !== "ready" || !api || !doc) return undefined;
     const map = api.map;
     const positioned = startRef.current(false);
+    positioned.then(() => {
+      if (disposed || !launchTest.current) return;
+      launchTest.current = false;
+      const explicit = new URLSearchParams(location.search).get("site") === "mosque";
+      actRef.current.testDrive(null,explicit ? mosque : null);
+    });
     // Remember the view (like a maps app reopening where you were).
     const keep = () => { try { const c = map.getCenter(); localStorage.setItem(VIEW_KEY, JSON.stringify({ center: [c.lng, c.lat], zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() })); } catch { /* blocked */ } };
     map.on("moveend", keep);
@@ -725,6 +805,10 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       sub = "";
       api.map.once("moveend", () => {
         const c = api.map.getCenter();
+        if (/muslim community mosque/i.test(label) && mosqueAt([c.lng,c.lat],api.map.getZoom(),label)) {
+          selectedBuilding.current = mosque;
+          setNear(mosque);
+        }
         saveHistory(addSearch(readHistory(), { label, sub: line, center: [c.lng, c.lat], zoom: api.map.getZoom() }));
       });
     };
@@ -867,24 +951,25 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
   useEffect(() => {
     const api = apiRef.current;
     const best = nearby?.[0]?.lot;
-    if (state !== "ready" || !api || !best) return undefined;
+    if (state !== "ready" || !api || !near) return undefined;
     const map = api.map;
-    let data = best.ring?.length >= 4
+    let data = best?.ring?.length >= 4
       ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [best.ring] } }
-      : Array.isArray(best.pos) ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: best.pos } } : null;
-    if (!data) return undefined;
+      : Array.isArray(best?.pos) ? { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: best.pos } } : null;
+    if (!data && !near.shape?.ring) return undefined;
     // Made in World's own window: its MapLibre does not take objects from this one.
     const win = frameRef.current?.contentWindow;
-    if (win) data = win.JSON.parse(JSON.stringify(data));
+    if (data && win) data = win.JSON.parse(JSON.stringify(data));
     // The tapped building in yellow: drawn just outside its own walls and roof.
     const shape = near.shape;
-    let bdata = shape?.ring?.length >= 4 ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [growRing(shape.ring, 0.7)] } } : null;
+    let bdata = shape?.ring?.length >= 4 ? { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [growRing(shape.ring, 0.7), ...(shape.holes || [])] } } : null;
     if (bdata && win) bdata = win.JSON.parse(JSON.stringify(bdata));
     const ids = ["sp-bldg", "sp-near-glow", "sp-near-line", "sp-near-dot"];
     const add = () => {
       try {
         if (bdata && !map.getSource("sp-bldg")) map.addSource("sp-bldg", { type: "geojson", data: bdata });
         if (bdata && !map.getLayer("sp-bldg")) map.addLayer(win ? win.JSON.parse(JSON.stringify({ id: "sp-bldg", type: "fill-extrusion", source: "sp-bldg", paint: { "fill-extrusion-color": "#facc15", "fill-extrusion-height": shape.height + 0.8, "fill-extrusion-base": shape.base || 0, "fill-extrusion-opacity": 0.95 } })) : null);
+        if (!data) return;
         if (!map.getSource("sp-near")) map.addSource("sp-near", { type: "geojson", data });
         const poly = data.geometry.type === "Polygon";
         if (poly && !map.getLayer("sp-near-glow")) map.addLayer({ id: "sp-near-glow", type: "line", source: "sp-near", paint: { "line-color": "#3b82f6", "line-width": 12, "line-opacity": 0.35, "line-blur": 4 } });
@@ -892,13 +977,13 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         if (!poly && !map.getLayer("sp-near-dot")) map.addLayer({ id: "sp-near-dot", type: "circle", source: "sp-near", paint: { "circle-radius": 14, "circle-color": "rgba(59,130,246,0.25)", "circle-stroke-color": "#3b82f6", "circle-stroke-width": 4 } });
       } catch { /* style still loading: added on its next styledata */ }
     };
-    try { if (map.getSource("sp-near")) map.getSource("sp-near").setData(data); if (bdata && map.getSource("sp-bldg")) map.getSource("sp-bldg").setData(bdata); } catch { /* none yet */ }
+    try { if (data && map.getSource("sp-near")) map.getSource("sp-near").setData(data); if (bdata && map.getSource("sp-bldg")) map.getSource("sp-bldg").setData(bdata); } catch { /* none yet */ }
     add();
     map.on("styledata", add); // World swaps styles (3D map / satellite): add it again
     // Building and its closest lot both in view, clear of the card. (World already pads
     // the map for its own panel, which the card takes the place of on a phone; this adds to it.)
     try {
-      const pts = [...(shape?.ring || [near.centre]), ...(best.ring || (best.pos ? [best.pos] : []))];
+      const pts = [...(shape?.ring || [near.centre]), ...(best?.ring || (best?.pos ? [best.pos] : []))];
       if (pts.length) {
         const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
         const phone = (frameRef.current?.clientWidth || 999) <= 760;
@@ -935,6 +1020,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     <div className="flex flex-1 flex-col" inert={trial ? "" : undefined}>
       <div className="relative w-full" style={{ height: "100dvh" }}>
         <div ref={hostRef} className="absolute inset-0" data-testid="world-host" />
+        {state === "ready" && apiRef.current && <LotConnections map={apiRef.current.map} lots={worldLots} model={connections} staff={staff} />}
+        {chooseTest && <div role="dialog" aria-label="Test directions" className="absolute inset-x-3 bottom-12 z-30 mx-auto max-w-sm space-y-3 rounded-2xl bg-[#101c22] p-5 text-sm text-white shadow-lg">
+          <div className="flex items-center justify-between"><strong className="text-lg">Test directions</strong>
+            <button onClick={endTrial} className="p-1 text-emerald-300">Back to map</button></div>
+          <p className="text-slate-300">{chooseTest}</p>
+          <button onClick={()=>testDrive(null,mosque,true)} className="w-full rounded-xl bg-emerald-300 p-3 font-bold text-emerald-950">Muslim Community Mosque · saved layout</button>
+          <button onClick={()=>{setChooseTest(""); setTrial(directionsDemo());}} className="w-full rounded-xl bg-white/10 p-3">Use sample lot</button>
+        </div>}
         {!staff && state === "ready" && apiRef.current && (
           <MobileDriverMap api={apiRef.current} doc={frameRef.current.contentDocument} buildings={campusBuildings}
             heights={campusHeights} actions={actRef} canTest={DRIVER_TEST} onResetMaps={mapsApp ? resetMapsApp : null} hasPermits={Object.keys(permits).length > 0}
@@ -974,8 +1067,14 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
                 )}
                 </React.Fragment>
               );
-            }) : <p className="mt-1 text-xs text-neutral-400">{nearLots.length ? "No eligible lots nearby. Check access and availability on the map." : "No mapped parking found within 1 km yet."}</p>}
-            <p className="mt-2 text-[11px] leading-tight text-slate-400">Straight-line distances · Estimated walking times</p>
+            }) : !nearLots.length && !staff && DRIVER_TEST && near.demoFeedId ? (
+              <div className="mt-2 flex items-center gap-3">
+                <button type="button" onClick={() => testDrive(null)} className="min-h-10 rounded-xl bg-emerald-300 px-4 text-sm font-semibold text-emerald-950">Test directions</button>
+                <span className="text-xs text-slate-300">Saved layout · simulated cars</span>
+              </div>
+            ) : <p className="mt-1 text-xs text-neutral-400">{nearLots.length ? "No eligible lots nearby. Check access and availability on the map." : "No mapped parking found within 1 km yet."}</p>}
+            {!!nearLots.length && !staff && DRIVER_TEST && near.demoFeedId && <button className="mt-2 min-h-10 w-full rounded-xl bg-white/10 font-medium text-emerald-200" onClick={()=>testDrive(null,near)}>Test directions · simulated cars</button>}
+            {nearby.length > 0 && <p className="mt-2 text-[11px] leading-tight text-slate-400">Straight-line distances · Estimated walking times</p>}
           </div>
         )}
         {testMode && (
@@ -997,8 +1096,8 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
             distance={armedAway}
             onCancel={() => { checkRef.current += 1; setChecking(""); setArmed(null); setArrived(null); }}
             onArrive={() => { setArmed(null); arrive(armed, false); }}
-            href={lotPoint(armed) ? dirUrl(lotPoint(armed)) : null}
-            onDirections={e => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: lotPoint(armed), mode: "driving" }); } }}
+            href={drivingPoint(armed) ? dirUrl(drivingPoint(armed)) : null}
+            onDirections={e => { if (!mapsApp) { e.preventDefault(); setAskMaps({ at: drivingPoint(armed), mode: "driving" }); } }}
           />
         </div>}
         {askMaps && (
@@ -1093,7 +1192,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
+            <LiveLotView key={activeFeed.id} feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, landmarks:inside.landmarks, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
           </div>
         </Suspense>
       )}

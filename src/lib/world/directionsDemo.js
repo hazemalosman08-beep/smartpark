@@ -1,12 +1,30 @@
+import { builtInLots } from "../builtInLots.js";
+import { osmIdOf } from "./lotDrafts.js";
+import { siteBuildings } from "./siteBuildings.js";
 import { eligibleSpace } from "../vision/traffic.js";
 import { closestSpace } from "./parkingTarget.js";
 import { feedStatuses, readingFromSpaces } from "../campusFeeds.js";
 import { sampleCalibration } from "../vision/lot.js";
 import { planFromWorldLot, testTarget } from "./testPlan.js";
 
+// Only use a built-in layout for its mapped lots or an explicitly selected
+// building while lots are loading. Never replace existing stall geometry.
+export function demoPreset(worldLot, building) {
+  if (!worldLot) return building?.demoFeedId && builtInLots().find(f => f.id === building.demoFeedId);
+  if (worldLot.spaces?.length || !worldLot.id) return null;
+  const id = osmIdOf(worldLot.id, worldLot.source) || worldLot.id;
+  return builtInLots().find(f => f.lotIds.includes(id));
+}
+
 // A disposable trip for the guide. Never register this with campus or camera feeds.
-export function directionsDemo(worldLot = null, previous = null, random = Math.random, destination = previous?.destination || null) {
-  const calibration = previous?.calibration || (worldLot ? planFromWorldLot(worldLot) : { ...sampleCalibration(), building: { x: 70, y: 1, name: "Sample building" } });
+export function directionsDemo(worldLot = null, previous = null, random = Math.random, destination = previous?.destination || null, plan = null) {
+  const preset = !plan && !previous && demoPreset(worldLot, destination);
+  const auto = previous?.auto || preset?.auto;
+  // The mapped footprint replaces the sketch in the disposable copy only.
+  if (preset && !destination) destination = siteBuildings.find(b => b.demoFeedId === preset.id);
+  const calibration = previous?.calibration || plan || (preset
+    ? { ...preset.calibration, buildings: [], building: null, footprints: [] }
+    : worldLot ? planFromWorldLot(worldLot) : { ...sampleCalibration(), building: { x: 70, y: 1, name: "Sample building" } });
   if (!calibration || calibration.stalls.length < 2) return null;
   const stalls = calibration.stalls;
   const rate = 0.45 + 0.45 * random();
@@ -23,10 +41,10 @@ export function directionsDemo(worldLot = null, previous = null, random = Math.r
   taken.delete(targetId);
   if (!taken.size) taken.add(stalls.find(s => s.id !== targetId).id);
   const reading = readingFromSpaces(stalls.map(s => [s.id, taken.has(s.id) ? "o" : "f"]), Date.now());
-  const goal = closestSpace({ calibration }, destination, feedStatuses({ reading }));
+  const goal = closestSpace({ calibration, auto }, destination, feedStatuses({ reading }));
   return {
-    id: "driver-directions-test", demo: true, calibration, reading, targetId: goal?.targetId || targetId, goal, destination,
-    lotName: previous?.lotName || (worldLot ? worldLot.name || "Selected lot" : "Sample lot"),
+    id: "driver-directions-test", demo: true, calibration, auto, reading, targetId: goal?.targetId || targetId, goal, destination, landmarks: previous?.landmarks,
+    lotName: previous?.lotName || preset?.lotName || (worldLot ? worldLot.name || "Selected lot" : "Sample lot"),
   };
 }
 
