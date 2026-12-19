@@ -133,3 +133,28 @@ test("stopping a camera clears free bays even for clients without the offline ba
   assert.equal(result.readings["feed-abc123"].online,false);
   assert.deepEqual(result.readings["feed-abc123"].spaces,[["s1","u"]]);
 });
+
+test("pilot readings relay bounded opaque data only for recent online snapshots",async()=>{
+  const store=memStore();
+  const id="feed-abc123";
+  await put(store,{lot:lot({cameraLot:true}),token:TOK});
+  const sample="z".repeat(100);
+  const post=async(assist,online=true)=>{
+    const reading={at:Date.now(),spaces:[["s1","f"]],online,assist,tracks:[{vehicle_id:"local"}]};
+    const response=await handle(new Request(U,{method:"POST",body:JSON.stringify({id,token:TOK,reading})}),store);
+    assert.equal(response.status,200);
+  };
+  const read=async()=> (await (await handle(new Request(U+"?readings="+id),store)).json()).readings[id];
+  await post(sample);
+  assert.equal((await read()).assist,sample);
+  assert.equal((await read()).tracks,undefined);
+  const stale=await read();
+  await store.setJSON("r/"+id,{...stale,receivedAt:Date.now()-6000});
+  assert.equal((await read()).assist,undefined);
+  await post(sample,false);
+  assert.equal((await read()).assist,undefined);
+  await post({points:[]});
+  assert.equal((await read()).assist,undefined);
+  await post("x".repeat(16001));
+  assert.equal((await read()).assist,undefined);
+});

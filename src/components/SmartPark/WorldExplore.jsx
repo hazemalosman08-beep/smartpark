@@ -255,7 +255,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     const byId = new Map([...shared, ...feeds.filter(f => f.camera || f.cameraLot)].map(f => [f.id, f]));
     return [...byId.values()].map(f => {
       const r = readings[f.id];
-      return r && r.at > (f.reading?.at || 0) ? { ...f, reading: readingFromSpaces(r.spaces, r.at, r.online) } : f;
+      return r && r.at > (f.reading?.at || 0) ? { ...f, reading: { ...readingFromSpaces(r.spaces, r.at, r.online), assist:r.assist } } : f;
     });
   }, [feeds, shared, readings]);
   const fixRef = useRef(null);
@@ -1093,7 +1093,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
       {inside && (
         <Suspense fallback={<div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#0b111b] text-sm text-neutral-300">Opening the guide…</div>}>
           <div className="fixed inset-0 z-[80] overflow-auto bg-[#0b111b]">
-            <LiveLotView feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
+            <LiveLotView key={activeFeed.id} feed={activeFeed} trip={staff ? null : { nearest: true, destination: inside.destination, gps:inside.gps }} lotName={inside.lotName || lot?.name} onBack={() => setInside(null)} />
           </div>
         </Suspense>
       )}

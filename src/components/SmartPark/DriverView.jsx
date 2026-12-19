@@ -104,7 +104,13 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   // door drawn on the camera plan.
   const geographic = nav?.goal && !nav.goal.destinationId;
   const guideLot = useMemo(() => geographic ? { ...startLot, buildings: [], building: null } : startLot, [geographic, startLot]);
-  const g = useGuidance({ lot: guideLot, requireTarget: Boolean(nav?.goal), graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
+  const gps = nav?.gps;
+  const suggestion = gps?.candidate;
+  const g = useGuidance({ lot: guideLot, confirmedId:gps?.confirmed?.id, requireTarget: Boolean(nav?.goal), graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
+  useEffect(() => {
+    // Hold the last measured route until a new observation arrives.
+    if (gps?.route && gps.match?.source !== "prediction") gps.route.current = g.route;
+  },[gps?.route,gps?.match,g.route]);
   const { total, open, unknown, percent: pct } = occupancyCounts(lot.stalls, statuses);
   const full = total > 0 && open === 0;
   const steps = useMemo(() => directionsFor(g.route, g.target, lot.metersPerUnit), [g.route, g.target, lot.metersPerUnit]);
@@ -115,7 +121,17 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   // re-planned from your live position).
   // A simulation animates a preview. Never advance real instructions on a timer.
   const stationary = Boolean(nav && !g.driver && (!trial || !can3d));
-  const paused = Boolean(nav?.gps?.active && !g.driver);
+  // A freshly occupied target may be our own car. Give the stationary
+  // phone and second camera frame a moment to agree before redirecting.
+  const [checking,setChecking] = useState(false);
+  const stopped = gps?.active && gps.match?.speed != null && gps.match.speed < 0.65;
+  useEffect(() => {
+    if (!stopped || suggestion) { setChecking(false); return undefined; }
+    if (!checking) return undefined;
+    const timer = setTimeout(()=>setChecking(false),7000);
+    return () => clearTimeout(timer);
+  },[checking,stopped,suggestion]);
+  const paused = Boolean(checking || suggestion || (nav?.gps?.active && !g.driver));
   const previewing = !stationary && !g.driver && can3d; // the 2D view is the same scene, from above
   const done = previewing && progress?.id === g.target?.id ? progress?.meters || 0 : 0;
   const remaining = Math.max(0, g.summary.meters - done);
@@ -132,13 +148,16 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   const previous = useRef(null);
   useEffect(() => {
     const old = previous.current;
+    if (suggestion || gps?.confirmed) { previous.current = g.target; setReroute(""); return; }
     if (nav && old && old.id !== g.target?.id && statuses.get(old.id)?.status !== "free") {
+      if (stopped && statuses.get(old.id)?.status === "occupied" &&
+          Math.hypot(old.centroid.x-gps.match.point.x,old.centroid.y-gps.match.point.y)*lot.metersPerUnit < 9) setChecking(true);
       setReroute(g.target ? old.label + " unavailable · Rerouted to " + g.target.label : old.label + " unavailable · No open alternative");
       setSheetOpen(false);
       setAlternates(false);
     } else if (old?.id !== g.target?.id) setReroute("");
     previous.current = g.target;
-  }, [nav,g.target,statuses]);
+  }, [nav,g.target,statuses,suggestion,gps?.confirmed,gps?.match,stopped,lot.metersPerUnit]);
   useEffect(() => {
     if (!reroute) return undefined;
     const timer = setTimeout(() => setReroute(""),6000);
@@ -230,9 +249,17 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             style={{ top: "calc(env(safe-area-inset-top) + 10px)" }}>
             <ManeuverIcon className="h-8 w-8 shrink-0 text-emerald-100" strokeWidth={2.6} />
             <div className="min-w-0 flex-1 leading-tight">
-              <p className="text-xl font-bold tabular-nums">{paused ? "Guidance paused" : arrived ? "Arrived" : next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No eligible space"}</p>
+              <p className="text-xl font-bold tabular-nums">{suggestion ? "Parked in " + suggestion.stall.label + "?" : checking ? "Checking your space" : paused ? "Guidance paused" : arrived ? "Arrived" : next ? next.kind === "park" && next.inMeters < 3 ? "Arriving" : Math.max(1, Math.round(next.inMeters)) + " m" : g.target ? "Your route" : "No eligible space"}</p>
+              {suggestion && <>
+                <p className="text-xs text-emerald-100">{suggestion.evidence === "track" ? "Camera match" : "Nearby space changed"} · Estimate</p>
+                <div className="mt-1 flex gap-2">
+                  <button onClick={gps.accept} className="min-h-11 rounded-xl bg-[#54edc1] px-3 font-semibold text-[#092724]">Yes</button>
+                  <button onClick={gps.decline} className="min-h-11 rounded-xl bg-white/10 px-3">No</button>
+                </div>
+              </>}
+              {arrived && !next && g.target && <p>Space {g.target.label}</p>}
               {next && <p className="text-sm font-medium text-emerald-50">{arrived ? "Space " + g.target?.label : next.text}</p>}
-              {reroute && <p role="status" className="mt-1 text-xs text-amber-200">{reroute}</p>}
+              {!checking && !suggestion && reroute && <p role="status" className="mt-1 text-xs text-amber-200">{reroute}</p>}
               {voice.error && <p role="status" className="text-xs text-amber-200">Voice paused · Tap speaker to retry</p>}
             </div>
             {voice.supported && <button type="button" aria-label={voice.enabled ? "Mute directions" : "Enable voice directions"}
@@ -306,7 +333,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   className="flex min-h-[76px] min-w-0 flex-1 cursor-pointer select-none items-center gap-2 pb-2 pt-4" style={{ touchAction: "none" }}>
                   <span className="absolute left-1/2 top-2 h-1 w-9 -translate-x-1/2 rounded-full bg-white/30" />
                   <div className="min-w-0 flex-1">
-                    {g.target ? <div className="flex flex-wrap items-center gap-x-2 text-[15px] font-medium tabular-nums">
+                    {suggestion || checking ? <strong>Check the space number</strong> : g.target ? <div className="flex flex-wrap items-center gap-x-2 text-[15px] font-medium tabular-nums">
                       <strong className="text-[22px] leading-7 text-[#54edc1]">{g.target.label}</strong>
                       <span aria-hidden className="text-slate-500">·</span>
                       {arrived ? <span>Arrived</span> : <><span>{Math.round(remaining)} m</span>
@@ -314,7 +341,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                     </div> : <p className="text-sm">{accessible ? "No open accessible space" : "No available space found"}</p>}
                     <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-slate-300">
                       {simulated && <span className="shrink-0 rounded bg-violet-300/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-200">Simulated</span>}
-                      {nav.unconfirmed ? <span className="text-amber-200">Unverified · may be taken</span>
+                      {suggestion ? <span>Confirm only after parking</span> : nav.unconfirmed ? <span className="text-amber-200">Unverified · may be taken</span>
                         : <span className="truncate">{(!trial || !can3d) && (stationary || nav.gps?.active) && (nav.gps?.message || "Preview") + " · "}{nav.goal?.name || nav.title}</span>}
                     </div>
                   </div>
@@ -352,10 +379,26 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                       onChange={e => voice.setVolume(Number(e.target.value))} className="block h-11 w-full accent-emerald-300" />
                     <p className="text-xs text-slate-300">{voice.enabled ? "Test voice previews your selection at this volume." : "Test voice turns on spoken directions."}</p>
                   </div> : <p className="text-sm text-slate-300">Voice unavailable in this browser</p>}
-                  {nav.gps?.available && <label className="flex min-h-11 items-center gap-2 text-sm"><Navigation size={18} /> Follow my GPS
+                  {nav.gps?.available && !gps.confirmed && <label className="flex min-h-11 items-center gap-2 text-sm"><Navigation size={18} /> Follow my GPS
                     <input className="ml-auto h-5 w-5 accent-emerald-400" type="checkbox" checked={nav.gps.active} onChange={e => nav.gps.setFollowing(e.target.checked)} />
                   </label>}
-                  {nav.setAccessible && lot.stalls.some(s => s.kind === "accessible") &&
+                  {gps?.active && <div className="space-y-2 rounded-2xl bg-white/5 p-3 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>Phone motion</span>
+                      <button type="button" aria-pressed={gps.motion === "on"} onClick={gps.toggleMotion} className="min-h-11 rounded-xl bg-white/10 px-3">
+                        {gps.motion === "on" ? "Turn off" : gps.motion === "unavailable" ? "Unavailable · Retry" : "Enable motion"}
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-300">Mount the phone before driving. Turns and GPS stay on your phone.</p>
+                    {gps.camera && (gps.code ? <div className="flex items-center justify-between gap-2">
+                      <span>Camera · {gps.link || "Pairing…"}</span>
+                      <button type="button" onClick={()=>gps.pair("")} className="min-h-11 px-2">Disconnect</button>
+                    </div> : <form className="flex gap-2" onSubmit={e=>{ e.preventDefault(); gps.pair(e.currentTarget.elements.pilot.value.trim()); }}>
+                      <input type="password" name="pilot" autoComplete="off" required pattern="[A-Za-z0-9_\-]{22}" aria-label="Private camera code" placeholder="Camera pilot code" className="min-w-0 flex-1 rounded-lg bg-black/30 px-2 text-base" />
+                      <button type="submit" className="min-h-11 px-2 font-semibold text-emerald-300">Pair</button>
+                    </form>)}
+                  </div>}
+                  {!gps?.confirmed && nav.setAccessible && lot.stalls.some(s => s.kind === "accessible") &&
                     <label className="flex min-h-11 items-center gap-2 text-sm"><Accessibility size={18} /> Accessible spaces only
                       <input type="checkbox" checked={accessible} onChange={e => setAccessible(e.target.checked)} className="ml-auto h-5 w-5 accent-emerald-400" />
                     </label>}
@@ -389,7 +432,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                     </button>)}</div>}
                 </div>}
                 {simulated && <p className="mt-1.5 text-xs text-violet-200">Simulation · Availability and routes are for testing</p>}
-                {entrances.length > 1 && <div className="mt-2 flex gap-2 overflow-auto">
+                {!gps?.confirmed && entrances.length > 1 && <div className="mt-2 flex gap-2 overflow-auto">
                   {entrances.map((_,i) => <button key={i} aria-pressed={startAt === i} onClick={() => { setStartAt(i); nav.changeGate?.(i); }} className="min-h-11 shrink-0 rounded-xl bg-white/10 px-3 text-sm aria-pressed:text-emerald-300">Entrance {i+1}</button>)}
                 </div>}
                 {g.target && (
@@ -430,7 +473,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
           {g.notice && (
             <div className="absolute inset-x-3 bottom-20 z-20 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-semibold text-amber-950 shadow-lg sm:left-1/2 sm:right-auto sm:-translate-x-1/2">{g.notice}</div>
           )}
-          {g.parkedIn && (
+          {g.parkedIn && !gps?.confirmed && (
             <div className="absolute inset-x-3 bottom-20 z-20 rounded-xl bg-emerald-400 px-4 py-2.5 text-sm text-emerald-950 shadow-lg sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
               <b>Parked in {g.parkedIn.label}.</b>{wk ? ` ${walkTime(wk.seconds)} walk (${wk.meters} m) to ${g.navLot.destination?.name || "the building"}.` : ""} Saved for <Link to="/find" className="underline">Find my car</Link> (ID {g.driver?.vehicle_id}).
             </div>

@@ -94,16 +94,17 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const nearest = trip?.nearest || Boolean(trip?.onShuffle);
   const destination = trip?.destination || feed.destination;
   const gps = useAislePosition(feed, lot, trip?.nearest && !feed.demo && !info.stale, trip?.gps || feed.test);
-  const phoneAt = gps.match?.point;
-  const tracks = phoneAt ? [{ vehicle_id:PHONE, ground:phoneAt, heading:gps.match.heading, state:"tracking", motion:"moving" }] : [];
+  const parked = gps.confirmed;
+  const phoneAt = parked?.centroid || gps.match?.point;
+  const tracks = phoneAt ? [{ vehicle_id:PHONE, ground:phoneAt, heading:parked?.heading ?? gps.match?.heading, state:"tracking", motion:parked ? "parked" : "moving", spot_label:parked?.label }] : [];
   const followId = phoneAt ? PHONE : null;
   const [gate,setGate] = useState(trip?.startAt || 0);
   const [preferred, setPreferred] = useState(null);
   const [resume,setResume] = useState(null);
   const from = phoneAt || resume || lot.entrances[gate] || lot.entrance;
-  const goal = useMemo(() => nearest ? closestSpace(feed,destination,statuses,lot,graph,accessible,
+  const goal = useMemo(() => parked ? {targetId:parked.id,name:"Parking confirmed",alternatives:[]} : nearest ? closestSpace(feed,destination,statuses,lot,graph,accessible,
     {from, preferred, fallback:true, limit:3, obstacle:features?.obstacle}) : null,
-    [feed, nearest, destination, statuses, lot, graph, accessible, from, preferred, features?.obstacle]);
+    [parked, feed, nearest, destination, statuses, lot, graph, accessible, from, preferred, features?.obstacle]);
   useEffect(() => {
     if (nearest) setPreferred(goal?.targetId || null);
   }, [nearest,goal?.targetId]);

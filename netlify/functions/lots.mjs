@@ -78,7 +78,11 @@ export async function handle(req, store, staffStore = null) {
     if (req.method === "GET" && url.searchParams.has("readings")) {
       const ids = [...new Set((url.searchParams.get("readings") || "").split(",").filter((x) => ID.test(x)))].slice(0, MAX_READINGS);
       const out = {};
-      for (const [i, r] of (await Promise.all(ids.map((id) => store.get(`r/${id}`, { type: "json" })))).entries()) if (r) out[ids[i]] = r;
+      for (const [i, r] of (await Promise.all(ids.map((id) => store.get(`r/${id}`, { type: "json" })))).entries()) if (r) {
+        const { assist, ...reading } = r;
+        if (assist && Date.now()-r.receivedAt <= 5000) reading.assist = assist;
+        out[ids[i]] = reading;
+      }
       return json({ readings: out, now: Date.now() });
     }
     if (req.method === "POST") {
@@ -96,8 +100,11 @@ export async function handle(req, store, staffStore = null) {
       if (owner.tokenHash !== (await sha256(token))) return json({ error: "this lot was saved by another device" }, 403);
       const receivedAt = Date.now();
       const online = reading.online !== false;
+      // Only accept bounded encrypted pilot packets from the lot owner.
+      const assist = online && typeof reading.assist === "string" && /^[A-Za-z0-9_-]{40,16000}$/.test(reading.assist)
+        ? reading.assist : undefined;
       // A stopped camera must also clear free bays on older clients.
-      await store.setJSON(`r/${id}`, { at: reading.at, receivedAt, online, spaces: online ? spaces : spaces.map(([key]) => [key, "u"]) });
+      await store.setJSON(`r/${id}`, { at: reading.at, receivedAt, online, assist, spaces: online ? spaces : spaces.map(([key]) => [key, "u"]) });
       return json({ ok: true, receivedAt });
     }
     if (req.method === "GET") {
