@@ -930,3 +930,38 @@ button.sf-hint {
 .sf-ground [role="button"]:focus:not(:focus-visible) {
   outline: none;
 }
+
+.sf-test-map {
+  position: absolute;
+  inset: 0;
+  padding: calc(80px + env(safe-area-inset-top)) 12px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.sf-test-map svg {
+  width: 100%;
+  max-width: 750px;
+  min-height: 0;
+}
+.sf-test-map p {
+  color: #bcdae0;
+  font-size: 12px;
+  text-align: center;
+}
+.sf-start-choice {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--mint);
+  font-size: 13px;
+  font-weight: 650;
+}
+.sf-start-choice select {
+  background: var(--card);
+  color: inherit;
+  max-width: 56vw;
+  min-height: 44px;
+}

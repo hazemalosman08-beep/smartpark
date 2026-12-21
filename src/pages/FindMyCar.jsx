@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CarFront, Loader2, Search, Box, Camera } from "lucide-react";
 import { db } from "@/lib/localStore";
 import { loadLotLayout } from "@/lib/lotLayout";
@@ -7,6 +7,7 @@ import { LOCATION_STATUS, formatClock, formatDuration } from "@/lib/vehicleSessi
 import FindCarMap from "@/components/SmartPark/FindCarMap";
 import WalkGuide from "@/components/SmartPark/WalkGuide";
 import CarLens from "@/components/SmartPark/CarLens";
+const MosqueFinder = React.lazy(() => import("@/components/SmartPark/MosqueFinder"));
 const FinderDemo = React.lazy(() => import("@/components/SmartPark/FinderDemo"));
 import { getParked, parkedAgo, walkBackUrl, clearParked } from "@/lib/parkedCar";
 import { loadMyCar } from "@/hooks/useGuidance";
@@ -24,6 +25,18 @@ const normalizeId = (value) => {
 };
 
 export default function FindMyCar() {
+  const [params] = useSearchParams();
+  if (params.get("test") === "mosque") {
+    return (
+      <React.Suspense fallback={<p className="p-6">Opening the mosque practice lot…</p>}>
+        <MosqueFinder />
+      </React.Suspense>
+    );
+  }
+  return <SavedCarFinder />;
+}
+
+function SavedCarFinder() {
   // The car the driver guide saw you park (on this device) is filled in.
   const [parked, setParked] = useState(() => {
     try {

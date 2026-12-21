@@ -275,8 +275,11 @@ export function createFinderScene(el, car, hud) {
   pulse.scale.setScalar(1.35);
   const origin = road && Math.hypot(...road) > 4 ? road : [0, 12];
   const d = Math.hypot(...origin);
-  const start = { x: (origin[0] * Math.max(5, d - 0.65)) / d, y: (origin[1] * Math.max(5, d - 0.65)) / d };
-  let rot = bearingToCar(start),
+  const start = car.practiceStart?.position ?? {
+    x: (origin[0] * Math.max(5, d - 0.65)) / d,
+    y: (origin[1] * Math.max(5, d - 0.65)) / d,
+  };
+  let rot = car.practiceStart?.heading ?? bearingToCar(start),
     pitch = -6,
     raf,
     previous = 0,
@@ -287,7 +290,7 @@ export function createFinderScene(el, car, hud) {
   const update = ({ mode, pose, position, recenter, full, reverse }) => {
     const pos = position || start;
     if (recenter !== update.reset) {
-      rot = bearingToCar(pos);
+      rot = recenter === 0 && car.practiceStart ? car.practiceStart.heading : bearingToCar(pos);
       pitch = -6;
       update.reset = recenter;
     }

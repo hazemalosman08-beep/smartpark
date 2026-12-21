@@ -23,7 +23,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
   const [mode, setMode] = useState("intro"),
     [issue, setIssue] = useState(""),
     [status, setStatus] = useState({});
-  const { label, point, layout, simulated } = car;
+  const { label, point, layout, simulated, practiceStart } = car;
   const exit = () => {
     cleanup.current?.();
     close();
@@ -58,7 +58,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
       document.removeEventListener("visibilitychange", hide);
     };
   }, [close, calibration]);
-  function start(virtual = false) {
+  function start(virtual = false, onSite = false) {
     cleanup.current?.();
     setIssue("");
     setShot(null);
@@ -89,7 +89,8 @@ export default function CarLens({ car, close, toMap, alignment }) {
       old = "",
       drag = null;
     const since = performance.now();
-    const practice = simulated || virtual;
+    const practice = (simulated && !(onSite && practiceStart)) || virtual;
+    if (practiceStart) calibration.clear();
     const canAlign = !practice && layout?.geographic && layout?.rows?.length > 0;
     let lastScan = -Infinity,
       paused = false,
@@ -171,7 +172,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
         calibration.remember(value, pos, performance.now());
       },
     };
-    const demo = { x: 0, y: 18, accuracy: 0 };
+    const demo = practiceStart?.position ?? { x: 0, y: 18, accuracy: 0 };
     const orient = (e) => {
       if (stopped) return;
       if (e.type === "deviceorientation") {
@@ -306,6 +307,8 @@ export default function CarLens({ car, close, toMap, alignment }) {
           msg: fix ? "GPS is too uncertain" : "Locating you…",
           hint: "Move outside with a clear view of the sky.",
         });
+      if (onSite && Math.hypot(sensor.x, sensor.y) > 350)
+        return update({ msg: "Outside the test area", hint: "At home, go back and use the simulated entrance." });
       if (!practice && !usable())
         return update({ msg: "Waiting for compass", hint: "Hold your phone upright, then turn slowly." });
       let fixVisual = canAlign ? calibration.active(sensor, performance.now()) : null;
@@ -345,25 +348,33 @@ export default function CarLens({ car, close, toMap, alignment }) {
         previous = pose;
       }
       const { pos, pose: calibrated } = corrected(sensor, sensed, fixVisual);
-      const target = practice ? (pose ? angle(pose.heading - baseHeading) : 0) + offset : calibrated.heading;
+      const target = practice
+        ? (practiceStart?.heading ?? 0) + (pose ? angle(pose.heading - baseHeading) : 0) + offset
+        : calibrated.heading;
       heading = angle(heading + angle(target - heading) * (!old || !motion ? 1 : 0.35));
       const view = {
         heading,
-        pitch: practice ? -8 : calibrated.pitch,
+        pitch: practice
+          ? practiceStart && usable()
+            ? Math.max(-50, Math.min(50, pose.pitch))
+            : -8
+          : calibrated.pitch,
         roll: practice ? 0 : pose.roll,
         accuracy: practice ? 0 : pose.accuracy,
       };
       const radar = aim(pos, view);
       const registration = canAlign ? { aligned: fixVisual?.source, canAlign: true, disabled } : {};
       const distance = Math.round(radar.distance);
-      const gps = practice ? "Practice view" : "GPS ±" + Math.ceil(pos.accuracy) + " m";
+      const gps = practice ? practiceStart?.label || "Practice view" : "GPS ±" + Math.ceil(pos.accuracy) + " m";
       const hint =
         fixVisual?.source === "sights"
           ? fixVisual.reference == null
             ? "Compass estimate. Check the space label."
             : "Aligned estimate · Stay still and turn slowly."
           : practice
-            ? "Turn your phone or drag to look around."
+            ? practiceStart
+              ? "Simulated car · Turn your phone or drag."
+              : "Turn your phone or drag to look around."
             : canAlign && !fixVisual && !disabled
               ? "For a closer match, align with nearby markings."
               : "Approximate direction · Check your surroundings.";
@@ -402,7 +413,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
         distance,
         turn: !facing ? Math.round(radar.delta / 5) * 5 : 0,
       };
-      if (radar.showRows && (practice || layout?.geographic)) {
+      if ((radar.showRows || (practiceStart && practice)) && (practice || layout?.geographic)) {
         const draw = (row, main) => {
           const path = projection.polygon(row);
           if (path.length < 3) return;
@@ -575,9 +586,11 @@ export default function CarLens({ car, close, toMap, alignment }) {
           <ScanLine size={48} color="#61ecc4" strokeWidth={1.5} />
           <h2>{mode === "starting" ? "Opening camera…" : "Look for " + label}</h2>
           <p>
-            {simulated
-              ? "Practice with a simulated lot and car. The marker is placed relative to your first view."
-              : "Point your rear camera toward the lot. GPS and your compass estimate where to look."}
+            {practiceStart
+              ? "Your first view faces north from the selected entrance. Hold your phone upright and turn right to find the simulated car in the east lot."
+              : simulated
+                ? "Practice with a simulated lot and car. The marker is placed relative to your first view."
+                : "Point your rear camera toward the lot. GPS and your compass estimate where to look."}
           </p>
           <p>
             Video stays on this device. Stand still while using the camera.{" "}
@@ -588,20 +601,27 @@ export default function CarLens({ car, close, toMap, alignment }) {
             <>
               <button type="button" className="sf-primary" onClick={() => start(false)}>
                 <Camera size={20} />
-                {simulated ? "Try with camera" : "Enable camera guide"}
+                {practiceStart ? "Start at entrance" : simulated ? "Try with camera" : "Enable camera guide"}
               </button>
+              {practiceStart && (
+                <button type="button" className="sf-quiet" onClick={() => start(false, true)}>
+                  <Compass size={18} /> At the mosque? Use my GPS
+                </button>
+              )}
               {simulated && (
-                <button type="button" className="sf-quiet" onClick={() => start(true)}>
+                <button type="button" className="sf-quiet" onClick={() => (practiceStart ? exit() : start(true))}>
                   <MoveHorizontal size={18} />
-                  Explore without camera
+                  {practiceStart ? "Return to 3D lot" : "Explore without camera"}
                 </button>
               )}
             </>
           )}
-          <button className="sf-quiet" onClick={exit}>
-            <X size={16} />
-            Back to finder
-          </button>
+          {!practiceStart && (
+            <button className="sf-quiet" onClick={exit}>
+              <X size={16} />
+              Back to finder
+            </button>
+          )}
         </div>
       )}
     </div>,
