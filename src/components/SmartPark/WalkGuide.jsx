@@ -61,8 +61,8 @@ export function WalkMap({ plan, reverse = false }) {
   );
 }
 
-export default function WalkGuide({ parked, onExit, returning = false }) {
-  const { plan, layout, label, simulated, saved, point } = parked;
+export default function WalkGuide({ parked, onExit, returning = false, practiceMap, startControl }) {
+  const { plan, layout, label, simulated, saved, point, practiceStart } = parked;
   const [reverse, toggle] = useState(returning || !plan);
   const [map, showMap] = useState(!returning && !!plan);
   const [lens, openLens] = useState(false);
@@ -104,14 +104,16 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
       aria-label={reverse ? "Find my car" : "Walking guide"}
     >
       <div className="sf-stage">
-        {!lens && has3d ? (
+        {!lens && practiceMap && (map || !has3d) ? (
+          practiceMap
+        ) : !lens && has3d ? (
           <VirtualLot alignment={alignment} car={parked} overview={map} reverse={reverse} unavailable={fallback} />
         ) : !lens && plan ? (
           <div className="sf-legacy">
             <WalkMap plan={plan} reverse={reverse} />
           </div>
         ) : null}
-        {!has3d && !plan && (
+        {!has3d && !plan && !practiceMap && (
           <div className="sf-legacy">
             <CarFront size={60} />
             <p>3D layout unavailable for this space</p>
@@ -138,11 +140,18 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
               <strong>{reverse ? "Space " + label : plan?.name}</strong>
               <small>{reverse ? parked.lotName || "Parked car" : "From space " + label}</small>
             </div>
-            {plan && (
+            {practiceStart ? (
               <div className="sf-eta">
-                <b>{plan.meters < 78 ? "< 1" : Math.ceil(plan.meters / 78)} min</b>
-                <small>~{plan.meters} m</small>
+                <b>{practiceStart.distance} m</b>
+                <small>Direct</small>
               </div>
+            ) : (
+              plan && (
+                <div className="sf-eta">
+                  <b>{plan.meters < 78 ? "< 1" : Math.ceil(plan.meters / 78)} min</b>
+                  <small>~{plan.meters} m</small>
+                </div>
+              )
             )}
           </div>
           {plan && (
@@ -155,7 +164,11 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
               . Use marked crossings.
             </p>
           )}
-          {!plan && <p className="sf-info">Saved location only. Walking route unavailable.</p>}
+          {practiceStart ? (
+            <p className="sf-info">East lot · Far right end of row G</p>
+          ) : (
+            !plan && <p className="sf-info">Saved location only. Walking route unavailable.</p>
+          )}
           {reverse ? (
             <div className="sf-tabs">
               {has3d && (
@@ -164,7 +177,7 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
                   3D lot
                 </button>
               )}
-              {(has3d || plan) && (
+              {(has3d || plan || practiceMap) && (
                 <button aria-pressed={map || !has3d} onClick={() => showMap(true)}>
                   <Map size={18} />
                   Map
@@ -185,15 +198,16 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
             </button>
           )}
           <div className="sf-footer">
-            <button onClick={onExit}>Back to map</button>
-            {reverse && plan ? (
-              <button onClick={flip}>
-                <ArrowLeftRight size={15} />
-                Walk to building
-              </button>
-            ) : (
-              <small>{simulated ? "Nothing saved" : saved ? "Location saved" : "Location unavailable"}</small>
-            )}
+            <button onClick={onExit}>{practiceStart ? "Exit test" : "Back to map"}</button>
+            {startControl ||
+              (reverse && plan ? (
+                <button onClick={flip}>
+                  <ArrowLeftRight size={15} />
+                  Walk to building
+                </button>
+              ) : (
+                <small>{simulated ? "Nothing saved" : saved ? "Location saved" : "Location unavailable"}</small>
+              ))}
           </div>
         </div>
       </section>

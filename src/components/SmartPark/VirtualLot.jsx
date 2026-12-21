@@ -90,7 +90,8 @@ export default function VirtualLot({ alignment, car, overview, reverse, unavaila
       }
     };
     const end = car.plan && inFrame(car.layout.frame, car.plan.path.at(-1));
-    const initial = end && Math.hypot(...end) > 4 ? bearingToCar({ x: end[0], y: end[1] }) : 0;
+    const initial =
+      car.practiceStart?.heading ?? (end && Math.hypot(...end) > 4 ? bearingToCar({ x: end[0], y: end[1] }) : 0);
     const refresh = () => {
       if (gone) return;
       const gps = simulated ? null : cameraFix(car.point, fix, Date.now());
@@ -115,7 +116,9 @@ export default function VirtualLot({ alignment, car, overview, reverse, unavaila
       sync();
       tell(
         simulated
-          ? "Turn your phone to look around"
+          ? car.practiceStart
+            ? "Turn your phone"
+            : "Turn your phone to look around"
           : adjust
             ? "Visually aligned · Estimate"
             : "Approximate view · GPS ±" + Math.ceil(p.accuracy) + " m",
@@ -215,7 +218,7 @@ export default function VirtualLot({ alignment, car, overview, reverse, unavaila
           </div>
           <div className="sf-hint">
             <span>{tracking ? <Compass size={17} /> : <MoveHorizontal size={17} />}</span>
-            {hint || "Drag to look around"}
+            {hint || (car.practiceStart ? "Tap Motion or drag" : "Drag to look around")}
           </div>
         </>
       ) : (
