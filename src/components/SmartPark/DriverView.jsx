@@ -104,7 +104,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
   // door drawn on the camera plan.
   const geographic = nav?.goal && !nav.goal.destinationId;
   const guideLot = useMemo(() => geographic ? { ...startLot, buildings: [], building: null } : startLot, [geographic, startLot]);
-  const g = useGuidance({ lot: guideLot, requireTarget: Boolean(nav?.goal), graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
+  const g = useGuidance({ lot: guideLot, ev:nav?.ev, requireTarget: Boolean(nav?.goal), graph, fromEntrance: fromStart, statuses, tracks, features, destinationId, accessible, driverId, targetId });
   const { total, open, unknown, percent: pct } = occupancyCounts(lot.stalls, statuses);
   const full = total > 0 && open === 0;
   const steps = useMemo(() => directionsFor(g.route, g.target, lot.metersPerUnit), [g.route, g.target, lot.metersPerUnit]);
@@ -224,7 +224,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-slate-400">Loading map…</div>}>
               <Guide3D key={startAt}
                 lot={nav?.sceneLot || lot} features={features} scene={scene} rect={sceneRect} statuses={statuses} tracks={tracks}
-                stationary={stationary} guidance={g} destinationId={nav?.sceneLot?.landmarkId || g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 14 : 0} insetTop={driving ? topH + 6 : 0}
+                stationary={stationary} guidance={g} destinationId={nav?.sceneLot?.landmarkId || g.navLot.destination?.id} theme={theme} mode={dim === "2d" ? "top" : view} onProgress={meters => setProgress({id:g.target?.id, meters})} resetKey={resetKey} insetBottom={driving ? cardH + 47 : 0} insetTop={driving ? topH + 6 : 0}
               />
             </Suspense>
           ) : (
@@ -335,6 +335,9 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   <ChevronUp className={`h-5 w-5 shrink-0 text-slate-300 ${sheetOpen ? "rotate-180" : ""}`} />
                 </div>
               </div>
+              {paused && <button type="button" className="mb-2 min-h-11 w-full rounded-xl bg-amber-200/10 px-2 text-sm text-amber-100" onClick={()=>nav.gps.setFollowing(false)}>GPS uncertain · Preview from entrance</button>}
+              {nav.onPark && g.target && !settings && (sheetOpen || arrived || (g.driver && remaining<=12)) &&
+                <button type="button" className="mb-3 min-h-12 w-full rounded-xl bg-emerald-300 text-sm font-bold text-emerald-950" onClick={()=>nav.onPark(g.target)}>I parked in {g.target.label}{simulated?" · Test walk":""}</button>}
               {sheetOpen && <div className="max-h-[min(42dvh,370px)] overflow-auto overscroll-contain border-t border-white/10 pb-3 pt-2">
                 {settings ? <div className="space-y-3">
                   <h3 className="text-sm font-semibold">View settings</h3>
@@ -369,10 +372,13 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   {nav.gps?.available && <label className="flex min-h-11 items-center gap-2 text-sm"><Navigation size={18} /> Follow my GPS
                     <input className="ml-auto h-5 w-5 accent-emerald-400" type="checkbox" checked={nav.gps.active} onChange={e => nav.gps.setFollowing(e.target.checked)} />
                   </label>}
-                  {nav.setAccessible && lot.stalls.some(s => s.kind === "accessible") &&
+                  {nav.setAccessible &&
                     <label className="flex min-h-11 items-center gap-2 text-sm"><Accessibility size={18} /> Accessible spaces only
                       <input type="checkbox" checked={accessible} onChange={e => setAccessible(e.target.checked)} className="ml-auto h-5 w-5 accent-emerald-400" />
                     </label>}
+                  {nav.setEV && <label className="flex min-h-11 items-center gap-2 text-sm">EV charging only
+                    <input type="checkbox" checked={nav.ev} onChange={e=>nav.setEV(e.target.checked)} className="ml-auto h-5 w-5 accent-emerald-400"/>
+                  </label>}
                   {can3d ? <>
                     <Choices items={[["3d","3D"],["2d","2D"]]} value={dim} onChange={setDim} />
                     {dim === "3d" ? <Choices items={[["driver","Driver"],["bird","Bird's-eye"],["free","Free"]]} value={view} onChange={setView} />
@@ -383,6 +389,7 @@ export default function DriverView({ lot, graph, fromEntrance, statuses, tracks 
                   <button className="min-h-11 w-full rounded-xl bg-white/10 text-sm" onClick={() => setSettings(false)}>Show steps</button>
                 </div> : <>
                 <p className="text-sm font-semibold">{nav.title}</p>
+                {nav.cameraAt && <p className="mt-1 text-xs text-emerald-200">Camera checked at {new Date(nav.cameraAt).toLocaleTimeString()}</p>}
                 {nav.goal?.name && <p className="mt-1 text-xs text-slate-300">{nav.goal.name !== "Nearest building" && (nav.goal.automatic ? "Nearest building · " : "Destination · ")}{nav.goal.name}{nav.goal.meters != null && ` · ~${Math.round(nav.goal.meters)} m straight-line`}</p>}
                 {nav.nearest && !nav.goal?.name && <p className="mt-1 text-xs text-amber-200">Building distance unavailable for this layout</p>}
                 {trial && <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-violet-300/10 pl-3 text-xs text-violet-100">

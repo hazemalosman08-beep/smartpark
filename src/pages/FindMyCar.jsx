@@ -5,6 +5,7 @@ import { db } from "@/lib/localStore";
 import { loadLotLayout } from "@/lib/lotLayout";
 import { LOCATION_STATUS, formatClock, formatDuration } from "@/lib/vehicleSessions";
 import FindCarMap from "@/components/SmartPark/FindCarMap";
+import { WalkMap } from "@/components/SmartPark/WalkGuide";
 import { getParked, parkedAgo, walkBackUrl, clearParked } from "@/lib/parkedCar";
 import { loadMyCar } from "@/hooks/useGuidance";
 
@@ -80,6 +81,7 @@ export default function FindMyCar() {
           <section className="mt-6 rounded-2xl border border-white/10 bg-[#102529] p-5">
             <p className="text-xs font-medium text-[#54edc1]">Saved on this device · {parkedAgo(usePin ? parked.at : Date.parse(tracked.at))}</p>
             <h2 className="mt-2 text-xl font-semibold">{usePin ? [parked.lotName || "Saved location", parked.spaceLabel].filter(Boolean).join(" · ") : "Space " + tracked.spot_label}</h2>
+            {usePin && parked.walkPlan && <><p className="mt-3 text-sm">Estimated walk from {parked.walkPlan.name} · {parked.walkPlan.meters} m</p><WalkMap plan={parked.walkPlan} reverse/><p className="text-[10px]">© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles</p></>}
             {usePin && <a className="mt-4 inline-flex min-h-11 items-center rounded-xl bg-[#54edc1] px-4 text-sm font-semibold text-[#052d25]" href={walkBackUrl(parked)} target="_blank" rel="noreferrer">
               {parked.spaceLabel ? "Walk back to my car" : "Walk back to this lot"}
             </a>}

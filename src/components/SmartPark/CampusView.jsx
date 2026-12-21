@@ -934,7 +934,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
       const ids = [ll.lotId, ...(ll.feed?.lotIds || [])];
       if (trip.manual ? !ids.includes(trip.chosen.lot.id) : !ids.some((id) => usable(optionOf(id)))) continue;
       for (const sp of ll.spaces) {
-        if ((sp.status !== "free" && sp.status !== "unknown") || sp.kind === "accessible" || sp.kind === "reserved") continue;
+        if ((sp.status !== "free" && sp.status !== "unknown") || sp.kind === "accessible" || sp.kind === "reserved" || sp.kind === "ev") continue;
         if (heldOthers.has(`${ll.feedId}|${sp.id}`)) continue; // another SmartPark driver is on the way
         const c = centreOf(sp);
         // the map lot the space is in (a lot plan can cover several)

@@ -35,7 +35,7 @@ const TOOLS = {
   entrance: { label: "Entrance", icon: MapPin, points: 1, color: "#4ade80", hint: ["Click where cars enter the lot"] },
   building: { label: "Building", icon: Building2, points: 1, color: "#fbbf24", hint: ["Click a building entrance drivers walk to. Each click adds one destination (drivers choose on the Driver tab); the guide picks the free space with the shortest walk."] },
   outline: { label: "Building outline", icon: Building, points: Infinity, color: "#fbbf24", hint: ["Click around the building's outline (seen from above). Double-click or press Enter to finish. It is shown as a 3D block on the Driver tab."] },
-  spaceType: { label: "Space type", icon: Accessibility, points: 0, color: "#60a5fa", hint: ["Click a space to switch it: normal → accessible → reserved → normal"] },
+  spaceType: { label: "Space type", icon: Accessibility, points: 0, color: "#60a5fa", hint: ["Click a space to switch it: normal → accessible → reserved → EV charging → normal"] },
   exit: { label: "Exit", icon: ExitIcon, points: 1, color: "#f472b6", hint: ["Click where cars leave the lot"] },
   ground: { label: "Lot corners", icon: SquareDashed, points: 4, color: "#38bdf8", hint: ["Click the far-left corner of the paved lot", "Far-right corner", "Near-right corner", "Near-left corner"] },
   gate: { label: "Count at the gate", icon: ArrowLeftRight, points: 3, color: "#facc15", hint: ["Click one side of the entrance road", "Click the other side: a line across the road that every car crosses", "Click inside the lot (the side cars drive in to)"] },
@@ -724,7 +724,7 @@ export default function LiveCamera({
       const cal = calRef.current;
       const stall = [...cal.stalls].reverse().find((s) => pointInPolygon(p, s.poly));
       if (stall) {
-        const next = { undefined: "accessible", accessible: "reserved", reserved: undefined }[stall.kind];
+        const next = { undefined: "accessible", accessible: "reserved", reserved: "ev", ev: undefined }[stall.kind];
         update({ stalls: cal.stalls.map((s) => (s.id === stall.id ? { ...s, kind: next } : s)) });
       }
       return;

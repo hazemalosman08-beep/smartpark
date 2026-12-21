@@ -1,3 +1,4 @@
+import Operations from "./Operations";
 import CameraChecks from "./CameraChecks";
 import useReadingClock from "@/hooks/useReadingClock";
 import React, { useEffect, useMemo, useState } from "react";
@@ -18,8 +19,12 @@ const SOURCE_STYLE = {
  * and what needs fixing. Tapping a lot opens it on the map, where the fixes are.
  */
 export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, onClose }) {
+  const [details,setDetails] = useState(false);
   const now = useReadingClock();
-  const rows = useMemo(() => overviewRows(feeds, checkins, now), [feeds, checkins, now]);
+  const rows = useMemo(() => overviewRows(feeds, checkins, now).map(r => {
+    if (!r.health || r.health.simulated || !r.unknown || (r.health.stale && r.problems.length)) return r;
+    return {...r, problems: [...r.problems, r.unknown+" spaces unverified"]};
+  }), [feeds, checkins, now]);
   const totals = useMemo(() => overviewTotals(rows), [rows]);
   const [onlyProblems, setOnlyProblems] = useState(false);
   // Check-in arrivals over the last 28 days (null: no server here, e.g. a local preview).
@@ -42,22 +47,24 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
     </div>
   );
   return (
-    <div className="fixed inset-0 z-[70] flex items-stretch justify-center bg-black/60 p-0 sm:p-6" role="dialog" aria-label="Lots overview">
-      <div className="flex w-full max-w-5xl flex-col overflow-hidden bg-[#0e1524] text-sm text-brand-50 shadow-2xl sm:rounded-2xl sm:ring-1 sm:ring-white/10">
+    <div className="fixed inset-0 z-[70] flex items-stretch justify-center bg-[#060e14]/95 p-0 sm:p-6" role="dialog" aria-label="Lots overview">
+      <div className="flex w-full max-w-5xl flex-col overflow-hidden bg-[#0d191f] text-sm text-brand-50 shadow-2xl sm:rounded-2xl sm:ring-1 sm:ring-white/10">
         <header className="flex items-center gap-3 border-b border-white/10 px-4 py-3">
           <div className="min-w-0 flex-1">
-            <p className="text-xs uppercase tracking-wide text-brand-200">Lots overview</p>
+            <p className="text-xs uppercase tracking-wide text-brand-200">Staff dashboard</p>
             <p className="truncate font-semibold text-white">{placeName}</p>
           </div>
+          <button type="button" className="min-h-11 rounded-xl bg-white/10 px-3 text-xs font-semibold text-emerald-200" onClick={()=>setDetails(!details)}>{details?"Dashboard":"All lots"}</button>
           <button onClick={onClose} aria-label="Close" className="rounded-full p-2 text-brand-100 hover:bg-white/10"><X className="h-5 w-5" /></button>
         </header>
-        <div className="grid grid-cols-2 gap-2 px-4 py-3 sm:grid-cols-5">
+        <div className="grid grid-cols-3 gap-2 px-4 py-3 max-sm:[&>div:nth-child(n+4)]:hidden sm:grid-cols-5">
           {tile(totals.lots, "lots")}
           {tile(totals.spaces, "spaces")}
           {tile(totals.free, "known free now")}
           {tile(totals.checkedIn, "drivers checked in now")}
-          {tile(totals.needWork, "lots need work")}
+          {tile(totals.needWork, "lots with issues")}
         </div>
+        {details ? <>
         <section className="mx-4 mb-3 rounded-xl bg-white/[0.03] px-3 py-2 ring-1 ring-white/10" aria-label="Arrivals by hour">
           <p className="flex flex-wrap items-baseline gap-x-2 text-xs font-semibold text-white">
             Arrivals by hour
@@ -136,9 +143,12 @@ export default function StaffOverview({ placeName, feeds, checkins, onOpenLot, o
           </table>
           {!shown.length && <p className="px-2 py-6 text-center text-brand-100/60">{onlyProblems ? "Every lot is OK." : "No lots yet."}</p>}
         </div>
-        <footer className="border-t border-white/10 px-4 py-2 text-[11px] text-brand-100/60">
-          Free / taken counts only real data: cameras and drivers&apos; check-ins (never demo cars). Tap a lot to open it on the map and fix it there.
-          Busy times come only from check-ins, so they show when drivers who use the app arrive, not every car.
+        </> : <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          <Operations rows={rows} feeds={feeds} history={history} now={now} checkins={checkins} onOpenLot={onOpenLot}/>
+        </div>}
+        <footer className="hidden border-t border-white/10 px-4 py-2 text-[11px] text-brand-100/70 sm:block">
+          Counts use current camera readings and driver check-ins. Unknown spaces stay unverified.
+          The forecast covers app check-ins only.
         </footer>
       </div>
     </div>

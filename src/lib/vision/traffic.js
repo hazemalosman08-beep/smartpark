@@ -10,11 +10,14 @@ export function direction(lane) {
   return yes(flag) || flag === "forward" || flag === "oneway" ? 1 : 0;
 }
 
-export function eligibleSpace(s, accessible = false) {
+export function eligibleSpace(s, accessible = false, charging = false) {
   if (!s || closedLane(s) || yes(s.reserved) || s.permitRequired || s.restriction || s.hold) return false;
   const kind = String(s.kind || "").toLowerCase();
   const adapted = kind === "accessible" || kind === "disabled" || yes(s.accessible) || yes(s.disabled);
   if (adapted !== accessible) return false;
+  const charger = ["ev", "charging", "electric", "ev_charging"].includes(kind) || yes(s.ev) || yes(s.charging);
+  if (charger !== charging) return false;
+  if (charger && ["ev", "charging", "electric", "ev_charging"].includes(kind)) return true;
   return !kind || ["normal","standard","regular","general","ordinary","parking","car","accessible","disabled"].includes(kind);
 }
 

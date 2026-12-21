@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import useReadingClock from "@/hooks/useReadingClock";
 import { availability, availabilityText } from "@/lib/availability";
 import { ArrowLeft } from "lucide-react";
+import { walkPlan } from "@/lib/walkPlan";
+import { parkHere } from "@/lib/parkedCar";
+import WalkGuide from "./WalkGuide";
 import DriverView from "@/components/SmartPark/DriverView";
 import useScene from "@/hooks/useScene";
 import { buildLaneGraph, deriveLot, distancesFrom, normalizeCalibration } from "@/lib/vision/lot";
@@ -10,7 +13,8 @@ import { fetchHolds, heldByOthers } from "@/lib/holds";
 import { feedPictures, feedStatuses } from "@/lib/campusFeeds";
 import { withSurroundings } from "@/lib/feedPlacement";
 import { withGuideLandmarks } from "@/lib/world/guideLandmarks";
-import { closestSpace } from "@/lib/world/parkingTarget";
+import { closestSpace, projector } from "@/lib/world/parkingTarget";
+import { readChoices } from "@/lib/driverChoices";
 import useAislePosition from "@/hooks/useAislePosition";
 
 // Inside one lot of the campus: the lot's own 3D guide (the Driver screen)
@@ -91,7 +95,8 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return { href: picture.url, x: 0, y: 0, w: 100 * (calibration.aspect || picture.width / picture.height), h: 100 };
   }, [picture, lot, warped, calibration.aspect]);
   const { scene, features, rect } = useScene(backdrop, lot);
-  const [accessible, setAccessible] = useState(false);
+  const [accessible, setAccessible] = useState(() => trip?.nearest ? readChoices().accessible : false);
+  const [ev, setEV] = useState(() => trip?.nearest ? readChoices().ev : false);
   const nearest = trip?.nearest || Boolean(trip?.onShuffle);
   const destination = trip?.destination || feed.destination;
   const landmarks = trip?.landmarks || feed.landmarks;
@@ -99,7 +104,8 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const placementKey = JSON.stringify([feed.auto,feed.placement]);
   const sceneLot = useMemo(() => withGuideLandmarks(lot,feed,destination,landmarks),
     [lot,placementKey,destination,landmarks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const gps = useAislePosition(feed, lot, trip?.nearest && !feed.demo && !info.stale, trip?.gps || feed.test);
+  const [parked,setParked] = useState(null);
+  const gps = useAislePosition(feed, lot, !parked && trip?.nearest && !feed.demo && !info.stale, trip?.gps || feed.test);
   const phoneAt = gps.match?.point;
   const tracks = phoneAt ? [{ vehicle_id:PHONE, ground:phoneAt, heading:gps.match.heading, state:"tracking", motion:"moving" }] : [];
   const followId = phoneAt ? PHONE : null;
@@ -108,8 +114,8 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   const [resume,setResume] = useState(null);
   const from = phoneAt || resume || lot.entrances[gate] || lot.entrance;
   const goal = useMemo(() => nearest ? closestSpace(feed,destination,statuses,lot,graph,accessible,
-    {from, preferred, fallback:true, limit:3, obstacle:features?.obstacle}) : null,
-    [feed, nearest, destination, statuses, lot, graph, accessible, from, preferred, features?.obstacle]);
+    {from, preferred, ev, fallback:true, limit:3, obstacle:features?.obstacle}) : null,
+    [feed, nearest, destination, statuses, lot, graph, accessible, ev, from, preferred, features?.obstacle]);
   useEffect(() => {
     if (nearest) setPreferred(goal?.targetId || null);
   }, [nearest,goal?.targetId]);
@@ -123,6 +129,20 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
   });
   const changeGate = i => { setGate(i); setPreferred(null); setResume(null); };
 
+  const onPark = stall => {
+    const simulated=Boolean(feed.demo||feed.test||trip?.test||trip?.onShuffle);
+    const walkLot=!sceneLot.landmarkId && destination?.shape
+      ? withGuideLandmarks(lot,feed,destination,landmarks,220) : sceneLot;
+    const plan=walkPlan(walkLot,stall,goal,features);
+    const point=projector(feed)?.(stall.centroid);
+    let saved=false;
+    if(!simulated&&point) {
+      try { saved=!!parkHere({lon:point[0],lat:point[1],lotName:lotName||feed.lotName,
+        feedId:feed.id,spaceId:stall.id,spaceLabel:stall.label,walkPlan:plan}); } catch { /* private storage */ }
+    }
+    setParked({plan,label:stall.label,simulated,saved});
+  };
+  if (parked) return <WalkGuide parked={parked} onExit={onBack}/>;
   if (camera && info.stale) return (
     <div className="absolute inset-0 z-20 grid place-items-center bg-[#0d171d] p-5 text-white">
       <section role="status" className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#122328] p-6">
@@ -138,7 +158,7 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     return (
       <DriverView lot={lot} graph={graph} fromEntrance={fromEntrance} statuses={statuses} tracks={tracks} followId={followId} source={source}
         backdrop={backdrop} scene={scene} features={features} sceneRect={rect} embedded targetId={goal ? goal.targetId : trip.targetId || null}
-        nav={{ goal, sceneLot, nearest, gps, resume, choose, take, changeGate, accessible, setAccessible: nearest && goal ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
+        nav={{ goal, sceneLot, ev, setEV:nearest ? setEV : null, onPark, cameraAt:camera ? info.at : null, nearest, gps, resume, choose, take, changeGate, accessible, setAccessible: nearest ? setAccessible : null, title: lotName || feed.lotName || "Parking lot", onExit: onBack, onShuffle: trip.onShuffle, test: trip.test, unconfirmed: trip.unconfirmed, startAt: trip.startAt || 0 }} />
     );
   }
   return (

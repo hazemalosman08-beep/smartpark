@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Box, Building2, Car, Compass, Home, Layers, Menu, Minus, Plus, Route, Satellite, User, Users, X } from "lucide-react";
+import { Box, Heart, Building2, Car, Compass, Home, Layers, Menu, Minus, Plus, Route, Satellite, User, Users, X } from "lucide-react";
 import { siteBuildings } from "@/lib/world/siteBuildings";
 import { findBuildings, localIndex, mapBuildings, orchardBuildings } from "@/lib/world/buildingSearch";
 
@@ -223,6 +223,7 @@ export default function MobileDriverMap({ api, doc, buildings, heights, actions,
           <p>Auto shows spaces when you zoom in or select a lot.</p>
           <div className="sp-switch"><button onClick={() => press("minus")} aria-label="Zoom out"><Minus /></button><button onClick={() => press("north")}><Compass /> North</button><button onClick={() => press("plus")} aria-label="Zoom in"><Plus /></button></div>
         </> : <>
+          <button onClick={action(()=>call("preferences"))}><Heart />Favorites &amp; preferences</button>
           {canTest && <button onClick={action(() => actions.current.testDrive(api.selected))}><Route />Test directions</button>}
           <button onClick={action(() => onBrowse(""))}><Building2 />Find a building</button>
           <button onClick={action(() => call("go:/find"))}><Car />Find my car</button>

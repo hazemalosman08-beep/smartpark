@@ -71,7 +71,7 @@ export function closestSpace(feed, destination, statuses, lot = deriveLot(feed.c
   const candidates = [];
   for (const st of lot.stalls) {
     const status = statuses.get(st.id);
-    if (!from || !eligibleSpace(st, accessible) || status?.status !== "free" || status.changing || status.held) continue;
+    if (!from || !eligibleSpace(st, accessible, !!options.ev) || status?.status !== "free" || status.changing || status.held) continue;
     if (table) {
       const aisle = { x: st.front.x + 0.35*(st.front.x-st.back.x), y: st.front.y + 0.35*(st.front.y-st.back.y) };
       if (!Number.isFinite(table[nearestNode(graph, aisle)])) continue;

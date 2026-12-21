@@ -21,7 +21,7 @@ function saveMyCar(value) {
  *                  when the driver chose it; without it there is no live
  *                  position and the route starts at the entrance.
  */
-export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks = [], features = null, destinationId = null, accessible = false, driverId = null, targetId = null, requireTarget = false }) {
+export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks = [], features = null, destinationId = null, accessible = false, driverId = null, targetId = null, ev = false, requireTarget = false }) {
   const obstacle = features?.obstacle || null;
   // The walk from each space to the chosen building, along walkways and
   // crossings read from the picture; it ranks the spaces.
@@ -44,11 +44,11 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
   // The space picked on the campus map ("Take me there"), while it is free;
   // else the guide's own best space.
   const best = useMemo(() => {
-    const picked = targetId ? lot.stalls.find(s => s.id === targetId && eligibleSpace(s, accessible)
+    const picked = targetId ? lot.stalls.find(s => s.id === targetId && eligibleSpace(s, accessible, ev)
       && statuses?.get(s.id)?.status === "free") : null;
     if (requireTarget) return picked || null;
-    return picked || recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible });
-  }, [navLot, graph, fromEntrance, occupiedKey, accessible, targetId, requireTarget]);
+    return picked || recommendStall(navLot, graph, statuses, lot.entrance, fromEntrance, { accessible, ev });
+  }, [navLot, graph, fromEntrance, occupiedKey, accessible, ev, targetId, requireTarget]);
 
   // While a driver is being guided, their space is kept (no flipping between
   // two equally good spaces); it changes only when someone else takes it.
@@ -66,7 +66,7 @@ export default function useGuidance({ lot, graph, fromEntrance, statuses, tracks
       } else setHeld(null);
     }
   }, [driverId, best?.id, occupiedKey, heldStall?.id, requireTarget]);
-  useEffect(() => { setHeld(null); }, [destinationId, accessible]);
+  useEffect(() => { setHeld(null); }, [destinationId, accessible, ev]);
   useEffect(() => {
     if (!notice) return undefined;
     const t = setTimeout(() => setNotice(null), 8000);

@@ -14,10 +14,10 @@ import { pointAlong } from "@/lib/vision/navigation";
 
 export const THEMES = {
   dark: {
-    bg: 0x0a0f14, ground: 0x141b22, line: 0xe2e8f0, lineOpacity: 0.7,
-    building: 0x3b4756, roof: 0x66768b, mainRoof: 0x8a6d3b, buildingEdge: 0x93a4b8, island: 0x1d4a33, curb: 0x5c6670,
-    trunk: 0x4b3a2a, canopy: 0x2c6a45,
-    free: 0x22c55e, taken: 0xef4444, reserved: 0x3b82f6, unknown: 0x64748b, accessible: 0x3b82f6,
+    bg: 0x0a161e, ground: 0x14272a, line: 0xe2e8f0, lineOpacity: 0.7,
+    building: 0x637482, roof: 0x8898a8, mainRoof: 0xc89849, buildingEdge: 0x93a4b8, island: 0x1d4a33, curb: 0x5c6670,
+    trunk: 0x4b3a2a, canopy: 0x398962,
+    free: 0x33d399, taken: 0xc66a62, reserved: 0x3b82f6, unknown: 0x64748b, accessible: 0x3b82f6,
     route: 0x3b82f6, routeGlow: 0x60a5fa, target: 0x4ade80, ghost: 0x60a5fa,
     walk: "#fbbf24",
     sky: 0xbfd4ff, skyGround: 0x1a1f24, hemi: 0.95, sun: 1.15,
@@ -511,6 +511,12 @@ export class LotScene {
         const [a,b]=lot.entrances.map(p=>this.W(p,0));
         const along=b.clone().sub(a).normalize();
         quads.push(stripe(a.addScaledVector(along,-28),b.addScaledVector(along,28),9));
+        const dashes=[];
+        for(let d=1;d<a.distanceTo(b)-3;d+=6) {
+          const start=a.clone().addScaledVector(along,d).setY(.015);
+          dashes.push(stripe(start,start.clone().addScaledVector(along,3),.13));
+        }
+        if(dashes.length)g.add(new THREE.Mesh(mergeQuads(dashes),new THREE.MeshBasicMaterial({color:t.line,side:THREE.DoubleSide,transparent:true,opacity:.55})));
       }
       const joints = [];
       for (const ln of lot.lanes || []) {
@@ -571,7 +577,18 @@ export class LotScene {
       if (!geo) continue;
       const isMain = !mainMarked && (lot.landmarkId ? poly.id === lot.landmarkId : nearDoor(poly.outer));
       if (isMain) mainMarked = true;
-      const mesh = new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: isMain ? t.mainRoof : t.roof, transparent: true }), new THREE.MeshLambertMaterial({ color: t.building, transparent: true })]);
+      // Procedural facade bands on existing walls, with no extra geometry.
+      const wall = new THREE.MeshLambertMaterial({ color: t.building, transparent:true });
+      wall.onBeforeCompile = shader => {
+        shader.vertexShader = "varying vec3 facade;\n" + shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\nfacade = position;");
+        shader.fragmentShader = "varying vec3 facade;\n" + shader.fragmentShader.replace("#include <color_fragment>", `#include <color_fragment>
+          vec2 uvWall = vec2((abs(normalize(cross(dFdx(facade), dFdy(facade))).x) > .7 ? facade.z : facade.x), facade.y);
+          vec2 grid = fract(uvWall / vec2(2.8, 3.7));
+          float glass = step(.15,grid.x)*step(grid.x,.85)*step(.26,grid.y)*step(grid.y,.72);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.06,.15,.20), glass*.65 * (1.0-smoothstep(.4,1.8,fwidth(uvWall.x))));
+        `);
+      };
+      const mesh = new THREE.Mesh(geo, [new THREE.MeshLambertMaterial({ color: isMain ? t.mainRoof : t.roof, transparent: true }), wall]);
       g.add(mesh);
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: t.buildingEdge, transparent: true, opacity: 0.6 }));
       g.add(edges);
@@ -585,6 +602,8 @@ export class LotScene {
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.18, 1, 6), new THREE.MeshLambertMaterial({ color: t.trunk }), trees.length);
       const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: t.canopy, flatShading: true }), trees.length);
       const mtx = new THREE.Matrix4();
+      const shade = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 16).rotateX(-Math.PI/2),
+        new THREE.MeshBasicMaterial({ color:0x071920, transparent:true, opacity:0.24, depthWrite:false }),trees.length);
       trees.forEach((tr, i) => {
         const r = Math.max(1.2, Math.min(5, tr.r * this.m));
         const h = 2 + r * 0.6;
@@ -592,14 +611,16 @@ export class LotScene {
         trunk.setMatrixAt(i, mtx);
         mtx.compose(new THREE.Vector3(tr.x * this.m, h + r * 0.55, tr.y * this.m), new THREE.Quaternion(), new THREE.Vector3(r, r * 0.85, r));
         canopy.setMatrixAt(i, mtx);
+        canopy.setColorAt(i,new THREE.Color().setScalar(.65+((i*7)%11)/22));
+        shade.setMatrixAt(i,mtx.makeScale(r*1.1,1,r*.87).setPosition(tr.x*this.m+.4,.006,tr.y*this.m+.5));
       });
-      g.add(trunk, canopy);
+      g.add(trunk, canopy, shade);
     }
 
     // Accessible / reserved marks painted in their spaces.
     for (const s of lot.stalls) {
       if (!s.kind) continue;
-      const tag = makeLabel(s.kind === "accessible" ? "♿" : "R", { bg: s.kind === "accessible" ? "#2563eb" : "#7c3aed", fg: "#fff", round: true });
+      const tag = makeLabel(s.kind === "accessible" ? "♿" : s.kind === "ev" ? "EV" : "R", { bg: s.kind === "accessible" ? "#2563eb" : "#7c3aed", fg: "#fff", round: true });
       const width = this.W(s.poly[0]).distanceTo(this.W(s.poly[1]));
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.6, width * 0.6), new THREE.MeshBasicMaterial({ map: tag.texture, transparent: true, depthWrite: false }));
       plane.rotation.x = -Math.PI / 2;
@@ -897,12 +918,12 @@ export class LotScene {
       const yaw = ego.heading + Math.max(-1.65, Math.min(1.65, turn)) * Math.min(0.7, dist / (dist + 7));
       dir.set(Math.cos(yaw), 0, Math.sin(yaw));
     }
-    const near = remaining < 12;
+    const far = THREE.MathUtils.smoothstep(remaining, 5, 22);
     // Low, just behind the car, looking down the aisle (a tall phone screen: a little higher).
     const k = this.camera.aspect < 1 ? 1.3 : 1;
-    const back = (near ? 11 : 15) * k;
-    const up = (this.insetTop ? (near ? 10 : 14) : (near ? 8.5 : 8)) * k;
-    const ahead = near ? 6 : this.insetTop ? 14 : 24;
+    const back = (11 + far * 4) * k;
+    const up = (this.insetTop ? (10 + far * 4) : (8.5 - far * 0.5)) * k;
+    const ahead = 6 + far * (this.insetTop ? 8 : 18);
     const p = new THREE.Vector3(ego.x, 0, ego.z);
     return { pos: p.clone().addScaledVector(dir, -back).setY(up), look: p.clone().addScaledVector(dir, ahead) };
   }

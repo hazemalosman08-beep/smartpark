@@ -154,3 +154,14 @@ body.sp-phone { --head: 0px; --float: #101d22f7; --safe: env(safe-area-inset-top
  .sp-phone #panel:not(.compact) #intro { min-height:48px; padding:14px 12px 4px; }
 }
 #detail .sp-actions .sp-live {grid-column:1/-1; color:var(--mint); background:#08372f;}
+
+#detail .sp-driver-actions {grid-template-columns:1fr 1fr;gap:4px 8px;}
+#detail .sp-driver-actions .go {grid-column:1/-1;font-size:15px;}
+#detail .sp-driver-actions .sp-directions, #detail .sp-driver-actions.sp-muted .go {background:transparent;color:#bdd0d7;font-weight:500;border:0}
+#detail .sp-driver-actions.sp-muted .sp-directions {order:-1;grid-column:1/-1;background:#dfebec;color:#152c32;font-size:15px}
+#detail .sp-driver-actions.sp-muted .go {grid-column:1/-1;font-size:13px}
+#detail .sp-driver-actions .sp-live {font-size:13px;color:#8ceccc;background:transparent}
+#detail .sp-driver-actions button[hidden] {display:none!important}
+#detail .sp-occupancy {text-wrap:balance}
+.sp-phone #search {border-radius:19px;box-shadow:0 4px 20px #03171842}
+.sp-phone #panel {box-shadow:0 4px 22px #061c235c}

@@ -543,9 +543,9 @@ export function stallCost(lot, graph, stall, distances = null) {
 // Recommended free stall.
 // Reserved spaces are never recommended; accessible spaces only to drivers who
 // need one (and then first).
-export function recommendStall(lot, graph, statuses, from = lot.entrance, distances = null, { accessible = false, exclude = null } = {}) {
+export function recommendStall(lot, graph, statuses, from = lot.entrance, distances = null, { accessible = false, ev = false, exclude = null } = {}) {
   // A space no camera sees ("unknown") is not offered: it may be taken.
-  const free = lot.stalls.filter(s => eligibleSpace(s, accessible) && !exclude?.has(s.id)
+  const free = lot.stalls.filter(s => eligibleSpace(s, accessible, ev) && !exclude?.has(s.id)
     && (!statuses?.has(s.id) || statuses.get(s.id)?.status === "free"));
   if (!free.length) return null;
   if (!from && !lot.building) return free[0];

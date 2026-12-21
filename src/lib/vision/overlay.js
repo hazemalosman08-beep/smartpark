@@ -64,7 +64,7 @@ export function drawOverlay(ctx, { width, height, calibration, statuses, tracks 
       ctx.stroke();
       ctx.setLineDash([]);
       const c = stall.poly.reduce((s, p) => ({ x: s.x + p.x / stall.poly.length, y: s.y + p.y / stall.poly.length }), { x: 0, y: 0 });
-      const tag = stall.kind === "accessible" ? `♿ ${stall.label}` : stall.kind === "reserved" ? `R ${stall.label}` : stall.label;
+      const tag = stall.kind === "accessible" ? `♿ ${stall.label}` : stall.kind === "reserved" ? `R ${stall.label}` : stall.kind === "ev" ? `EV ${stall.label}` : stall.label;
       if (stall.kind) {
         ctx.setLineDash([4, 3]);
         ctx.strokeStyle = stall.kind === "accessible" ? "#60a5fa" : "#a78bfa";
