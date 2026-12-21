@@ -4,12 +4,15 @@ import { aim, angle, cameraFix, cameraPose, geoPoint, lens } from "@/lib/finder"
 import { createPortal } from "react-dom";
 import { alignmentSession, corrected, sampleVideo, matchPaint, localFeatures } from "@/lib/visualCalibration";
 import AlignView from "./AlignView";
+import SightGuide from "./SightGuide";
+import { relativeReading, referenceHeading } from "@/lib/landmarkFix";
 import "./finder.css";
 
 // All measurements and the video element stay inside this mounted view.
 export default function CarLens({ car, close, toMap, alignment }) {
   const [privateSession] = useState(alignmentSession);
   const calibration = alignment || privateSession;
+  const [sighting, setSighting] = useState(false);
   const [shot, setShot] = useState(null);
   const [feedback, note] = useState("");
   const controls = useRef(null);
@@ -38,6 +41,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
         cleanup.current?.();
         calibration.clear();
         setShot(null);
+        setSighting(false);
         setMode("intro");
       }
     };
@@ -58,6 +62,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
     cleanup.current?.();
     setIssue("");
     setShot(null);
+    setSighting(false);
     note("");
     setStatus({});
     setMode("starting");
@@ -74,6 +79,8 @@ export default function CarLens({ car, close, toMap, alignment }) {
       timer,
       fix,
       pose,
+      relative = null,
+      relativeAt = -Infinity,
       seen = 0,
       heading = 0,
       offset = 0,
@@ -90,7 +97,26 @@ export default function CarLens({ car, close, toMap, alignment }) {
       previous = null;
     const usable = () => pose && performance.now() - seen < 4500;
     const location = () => cameraFix(point, fix, Date.now());
+    const livePose = () => ({ ...pose, relative: performance.now() - relativeAt < 350 ? relative : null });
     controls.current = {
+      begin() {
+        const pos = location();
+        if (!usable() || !pos || pos.accuracy > 12) return note("Wait for a better GPS and compass reading.");
+        if (localFeatures(layout, pos).points.length < 3) return controls.current.freeze();
+        paused = true;
+        ctx.clearRect(0, 0, box.clientWidth, box.clientHeight);
+        setSighting(true);
+        note("");
+      },
+      sight() {
+        const pos = location();
+        if (!usable() || performance.now() - seen > 650 || !pos || pos.accuracy > 12) return null;
+        return { ...livePose(), pos, time: performance.now() };
+      },
+      cancel() {
+        paused = false;
+        setSighting(false);
+      },
       reset() {
         calibration.clear();
         disabled = true;
@@ -126,11 +152,13 @@ export default function CarLens({ car, close, toMap, alignment }) {
       finish(frame, value) {
         paused = false;
         setShot(null);
+        setSighting(false);
         if (!value) return;
         const pos = location();
         if (
           !pos ||
           !usable() ||
+          referenceHeading(livePose(), value) === null ||
           performance.now() - frame.time > 90000 ||
           Math.hypot(pos.x - frame.pos.x, pos.y - frame.pos.y) > 2.5
         ) {
@@ -138,6 +166,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
           return;
         }
         note("");
+        old = "";
         disabled = false;
         calibration.remember(value, pos, performance.now());
       },
@@ -145,7 +174,11 @@ export default function CarLens({ car, close, toMap, alignment }) {
     const demo = { x: 0, y: 18, accuracy: 0 };
     const orient = (e) => {
       if (stopped) return;
-      if (e.type === "deviceorientation" && absolute) return;
+      if (e.type === "deviceorientation") {
+        relative = relativeReading(e);
+        relativeAt = performance.now();
+        if (absolute) return;
+      }
       const reading = cameraPose(e, practice, screen.orientation?.angle ?? window.orientation ?? 0);
       if (!reading) {
         if (e.absolute || e.webkitCompassAccuracy != null) pose = null;
@@ -173,6 +206,8 @@ export default function CarLens({ car, close, toMap, alignment }) {
       if (stopped) return;
       stopped = true;
       controls.current = null;
+      const pos = location();
+      if (pos && calibration.active(pos, performance.now())?.source === "sights") calibration.clear();
       stream?.getTracks().forEach((t) => t.stop());
       el.srcObject = null;
       if (geo != null) navigator.geolocation.clearWatch(geo);
@@ -191,6 +226,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
       if (!stopped) {
         stop();
         setShot(null);
+        setSighting(false);
         setIssue(msg);
         setMode("intro");
       }
@@ -273,7 +309,13 @@ export default function CarLens({ car, close, toMap, alignment }) {
       if (!practice && !usable())
         return update({ msg: "Waiting for compass", hint: "Hold your phone upright, then turn slowly." });
       let fixVisual = canAlign ? calibration.active(sensor, performance.now()) : null;
-      if (canAlign && !disabled && fixVisual?.source !== "corners" && t - lastScan >= 500) {
+      const sensed = livePose();
+      if (fixVisual?.source === "sights" && referenceHeading(sensed, fixVisual) == null) {
+        calibration.clear();
+        fixVisual = null;
+        note("Motion tracking changed. Align again or use the map.");
+      }
+      if (canAlign && !disabled && (!fixVisual || fixVisual.source === "paint") && t - lastScan >= 500) {
         lastScan = t;
         if (
           sensor.accuracy <= 12 &&
@@ -302,12 +344,12 @@ export default function CarLens({ car, close, toMap, alignment }) {
         }
         previous = pose;
       }
-      const { pos, pose: calibrated } = corrected(sensor, pose, fixVisual);
+      const { pos, pose: calibrated } = corrected(sensor, sensed, fixVisual);
       const target = practice ? (pose ? angle(pose.heading - baseHeading) : 0) + offset : calibrated.heading;
       heading = angle(heading + angle(target - heading) * (!old || !motion ? 1 : 0.35));
       const view = {
         heading,
-        pitch: practice ? -8 : pose.pitch,
+        pitch: practice ? -8 : calibrated.pitch,
         roll: practice ? 0 : pose.roll,
         accuracy: practice ? 0 : pose.accuracy,
       };
@@ -315,11 +357,16 @@ export default function CarLens({ car, close, toMap, alignment }) {
       const registration = canAlign ? { aligned: fixVisual?.source, canAlign: true, disabled } : {};
       const distance = Math.round(radar.distance);
       const gps = practice ? "Practice view" : "GPS ±" + Math.ceil(pos.accuracy) + " m";
-      const hint = practice
-        ? "Turn your phone or drag to look around."
-        : canAlign && !fixVisual && !disabled
-          ? "Hold still and aim at two painted lines."
-          : "Approximate direction · Check your surroundings.";
+      const hint =
+        fixVisual?.source === "sights"
+          ? fixVisual.reference == null
+            ? "Compass estimate. Check the space label."
+            : "Aligned estimate · Stay still and turn slowly."
+          : practice
+            ? "Turn your phone or drag to look around."
+            : canAlign && !fixVisual && !disabled
+              ? "For a closer match, align with nearby markings."
+              : "Approximate direction · Check your surroundings.";
       if (radar.near)
         return update({
           ...registration,
@@ -436,7 +483,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
       <div className={"sf-view " + (mode === "virtual" ? "virtual" : "")} ref={stage}>
         <video ref={video} aria-hidden="true" muted playsInline autoPlay />
         <canvas ref={canvas} aria-hidden="true" />
-        {active && status.x != null && (
+        {active && !sighting && status.x != null && (
           <div className="sf-beacon" style={{ left: status.x, top: status.y }}>
             <CarFront size={19} />
             {status.coarse ? "Near " : ""}
@@ -444,27 +491,39 @@ export default function CarLens({ car, close, toMap, alignment }) {
           </div>
         )}
       </div>
-      <header className="sf-head">
-        <button className="sf-round" onClick={exit} aria-label="Close camera">
-          <ChevronLeft />
-        </button>
-        <span className="sf-badge">{simulated ? "Simulation" : "Camera guide"}</span>
-        {toMap ? (
-          <button
-            className="sf-round"
-            onClick={() => {
-              cleanup.current?.();
-              toMap();
-            }}
-            aria-label="Lot map"
-          >
-            <Map size={19} />
+      {!sighting && (
+        <header className="sf-head">
+          <button className="sf-round" onClick={exit} aria-label="Close camera">
+            <ChevronLeft />
           </button>
-        ) : (
-          <span style={{ width: 44 }} />
-        )}
-      </header>
-      {active ? (
+          <span className="sf-badge">{simulated ? "Simulation" : "Camera guide"}</span>
+          {toMap ? (
+            <button
+              className="sf-round"
+              onClick={() => {
+                cleanup.current?.();
+                toMap();
+              }}
+              aria-label="Lot map"
+            >
+              <Map size={19} />
+            </button>
+          ) : (
+            <span style={{ width: 44 }} />
+          )}
+        </header>
+      )}
+      {active && sighting ? (
+        <SightGuide
+          layout={layout}
+          controls={controls}
+          close={() => controls.current?.cancel()}
+          photo={() => {
+            controls.current?.cancel();
+            controls.current?.freeze();
+          }}
+        />
+      ) : active ? (
         <>
           <div className="sf-aim">
             <Compass size={18} />
@@ -490,7 +549,9 @@ export default function CarLens({ car, close, toMap, alignment }) {
                     ? "Stripe heading"
                     : status.aligned === "corners"
                       ? "Corners aligned"
-                      : "GPS + compass"}
+                      : status.aligned === "sights"
+                        ? "Landmarks aligned"
+                        : "GPS + compass"}
                 </span>
                 {status.aligned && (
                   <button className="sf-reset" onClick={() => controls.current?.reset()}>
@@ -500,7 +561,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
                 {status.disabled ? (
                   <button onClick={() => controls.current?.resume()}>Resume scan</button>
                 ) : (
-                  <button onClick={() => controls.current?.freeze()}>Align view</button>
+                  <button onClick={() => controls.current?.begin()}>Align view</button>
                 )}
               </div>
             )}

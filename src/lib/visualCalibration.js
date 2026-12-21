@@ -1,5 +1,6 @@
 // On-device registration of a camera view to mapped geometry. Coordinates in
 // metres east/south relative to the saved space. Never alter the saved pin.
+import { referenceHeading } from "./landmarkFix.js";
 import { angle, radians } from "./finder.js";
 
 const len = (x, y) => Math.hypot(x, y);
@@ -253,7 +254,7 @@ export function alignmentSession() {
   };
   const active = (pos, now) => {
     if (!current) return null;
-    const corners = current.value.source === "corners";
+    const corners = current.value.source !== "paint";
     if (
       now < current.at ||
       now - current.at > (corners ? 30000 : 10000) ||
@@ -269,7 +270,7 @@ export function alignmentSession() {
     active,
     remember,
     observe(value, pos, now) {
-      if (active(pos, now)?.source === "corners") return;
+      if (active(pos, now) && current.value.source !== "paint") return;
       if (
         value &&
         last &&
@@ -284,6 +285,16 @@ export function alignmentSession() {
 }
 
 export function corrected(pos, pose, fix) {
+  if (fix?.source === "sights") {
+    const h = referenceHeading(pose, fix);
+    if (h == null) return { pos, pose };
+    return {
+      // Retain OS accuracy for display and the coarse GPS warning. A checked
+      // multi-point solution can guide closer than the GPS uncertainty circle.
+      pos: { ...pos, x: fix.x, y: fix.y, visuallyLocated: true },
+      pose: { ...pose, heading: angle(h + fix.yaw), pitch: pose.pitch + fix.tilt },
+    };
+  }
   return {
     pos: fix?.source === "corners" ? { ...pos, x: fix.x, y: fix.y } : pos,
     pose: fix ? { ...pose, heading: angle(pose.heading + fix.yaw) } : pose,

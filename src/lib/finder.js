@@ -26,6 +26,7 @@ export function lotMemory(lot, stall, project = null) {
   return {
     frame,
     rows,
+    labels: lot.stalls.map((s) => String(s.label ?? "").slice(0, 20)),
     target: lot.stalls.findIndex((s) => s.id === stall.id),
     geographic: geoPoint(anchor),
     buildings: (lot.footprints || []).map((f) => f.points.map((p) => inFrame(frame, [p.x, p.y]))),
@@ -82,7 +83,7 @@ export function bearingToCar(pos) {
 export function aim(pos, pose) {
   const distance = Math.hypot(pos.x, pos.y),
     delta = angle(bearingToCar(pos) - pose.heading);
-  const near = distance <= Math.max(3, pos.accuracy);
+  const near = distance <= (pos.visuallyLocated ? 3 : Math.max(3, pos.accuracy));
   const coarse = pos.accuracy > 8 || pose.accuracy > 20;
   return { distance, delta, near, coarse, showRows: !near && !coarse && distance < 180 };
 }

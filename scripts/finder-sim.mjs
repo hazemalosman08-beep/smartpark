@@ -1,6 +1,9 @@
 // Run from repository root with node scripts/finder-sim.mjs [seed] [replicates].
 // Simulation only. Geometry from SmartPark's connected demo plan (see
 // siteBuildings.js and lotLinks.js for OSM / OpenFreeMap attribution).
+// Add a fifth argument for a paired exact-bay and immediate-neighbour CSV.
+// node scripts/finder-sim.mjs 773301 3 errors.csv sights.csv > metrics.json
+import { evaluateSights, classify } from "./sight-sim.mjs";
 import { linkedPlan } from "../src/lib/world/linkedPlan.js";
 import { mosqueLots, mosque, driveway } from "../src/lib/world/lotLinks.js";
 import { withGuideLandmarks } from "../src/lib/world/guideLandmarks.js";
@@ -152,8 +155,10 @@ function measure(origin, truePos, bias, correction) {
     est = Math.hypot(estimate.x, estimate.y);
   const error = Math.hypot(est * Math.sin(bearing * deg), est * Math.cos(bearing * deg) - range);
   const hidden = aim(estimate, { heading: 0, accuracy: 0 }).near;
-  return { error, bearing, hidden };
+  const azimuth = (bearingToCar(estimate) - offset) * deg;
+  return { error, bearing, hidden, dx: est * Math.sin(azimuth), dy: -est * Math.cos(azimuth) };
 }
+const sights = [];
 const records = [],
   buildings = [];
 const byId = new Map();
@@ -250,6 +255,34 @@ for (let rep = 0; rep < reps; rep++)
         const base = score(null),
           auto = score(automatic),
           guided = score(manual || automatic);
+        if (process.argv[5]) {
+          const grade = (r) => (r.hidden ? "hidden" : classify(lot, stall, eye[0] + r.dx, eye[1] + r.dy));
+          sights.push(
+            evaluateSights(
+              lot,
+              layout,
+              env,
+              {
+                index,
+                rep,
+                type,
+                eye,
+                height,
+                fov,
+                first: raw.heading,
+                bias,
+                tilt,
+                direction,
+                gps,
+                vehicles,
+                base: grade(base),
+                auto: grade(auto),
+                guided: grade(guided),
+              },
+              (sights.length + 1) * 2654435761 + seed,
+            ),
+          );
+        }
         // Stress test for a consistent one-bay correspondence error. No random changes to the main run.
         let confused = false,
           accepted = false;
@@ -368,4 +401,10 @@ if (process.argv[4])
           ].join(","),
         ),
     ].join("\n") + "\n",
+  );
+
+if (sights.length)
+  writeFileSync(
+    process.argv[5],
+    [Object.keys(sights[0]).join(","), ...sights.map((r) => Object.values(r).join(","))].join("\n") + "\n",
   );
