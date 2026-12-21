@@ -4,6 +4,7 @@ import { CarFront, Footprints, Camera, Map, X, Box, ArrowRight, ArrowLeftRight }
 import CarLens from "./CarLens";
 import VirtualLot from "./VirtualLot";
 import { geoPoint } from "@/lib/finder";
+import { alignmentSession } from "@/lib/visualCalibration";
 import "./finder.css";
 
 export function WalkMap({ plan, reverse = false }) {
@@ -65,6 +66,7 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
   const [reverse, toggle] = useState(returning || !plan);
   const [map, showMap] = useState(!returning && !!plan);
   const [lens, openLens] = useState(false);
+  const [alignment] = useState(alignmentSession);
   const [failed, setFailed] = useState(false);
   const has3d = !!layout?.rows?.[layout.target]?.length && !failed;
   const camera = simulated || geoPoint(point);
@@ -79,13 +81,18 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
     const esc = (e) => {
       if (e.key === "Escape" && !document.querySelector(".sf-lens")) onExit();
     };
+    const clear = () => {
+      if (document.hidden) alignment.clear();
+    };
+    document.addEventListener("visibilitychange", clear);
     document.addEventListener("keydown", esc);
     return () => {
+      document.removeEventListener("visibilitychange", clear);
       if (app) app.inert = previous;
       document.body.style.overflow = overflow;
       document.removeEventListener("keydown", esc);
     };
-  }, [onExit]);
+  }, [alignment, onExit]);
   const flip = () => {
     toggle(!reverse);
     showMap(reverse);
@@ -98,7 +105,7 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
     >
       <div className="sf-stage">
         {!lens && has3d ? (
-          <VirtualLot car={parked} overview={map} reverse={reverse} unavailable={fallback} />
+          <VirtualLot alignment={alignment} car={parked} overview={map} reverse={reverse} unavailable={fallback} />
         ) : !lens && plan ? (
           <div className="sf-legacy">
             <WalkMap plan={plan} reverse={reverse} />
@@ -192,6 +199,7 @@ export default function WalkGuide({ parked, onExit, returning = false }) {
       </section>
       {lens && (
         <CarLens
+          alignment={alignment}
           car={parked}
           close={close}
           toMap={() => {

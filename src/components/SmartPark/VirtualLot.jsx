@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CarFront, Compass, LocateFixed, MoveHorizontal, Smartphone, Scan, Route } from "lucide-react";
+import { corrected } from "@/lib/visualCalibration";
 import { angle, bearingToCar, cameraFix, cameraPose, inFrame } from "@/lib/finder";
 
 // A virtual viewpoint is independent of the phone until the user opts in.
-export default function VirtualLot({ car, overview, reverse, unavailable }) {
+export default function VirtualLot({ alignment, car, overview, reverse, unavailable }) {
   const canvas = useRef(),
     pin = useRef(),
     turn = useRef(),
@@ -92,7 +93,9 @@ export default function VirtualLot({ car, overview, reverse, unavailable }) {
     const initial = end && Math.hypot(...end) > 4 ? bearingToCar({ x: end[0], y: end[1] }) : 0;
     const refresh = () => {
       if (gone) return;
-      const p = simulated ? null : cameraFix(car.point, fix, Date.now());
+      const gps = simulated ? null : cameraFix(car.point, fix, Date.now());
+      const adjust = gps && alignment.active(gps, performance.now());
+      const { pos: p, pose: adjustedPose } = corrected(gps, pose, pose && adjust);
       const usable =
         simulated ||
         (p && p.accuracy <= 10 && Math.hypot(p.x, p.y) < 300 && Math.hypot(p.x, p.y) > Math.max(3, p.accuracy));
@@ -108,10 +111,14 @@ export default function VirtualLot({ car, overview, reverse, unavailable }) {
         );
         return;
       }
-      state.current = { ...state.current, pose, position: p };
+      state.current = { ...state.current, pose: adjustedPose, position: p };
       sync();
       tell(
-        simulated ? "Turn your phone to look around" : "Approximate view · GPS ±" + Math.ceil(p.accuracy) + " m",
+        simulated
+          ? "Turn your phone to look around"
+          : adjust
+            ? "Visually aligned · Estimate"
+            : "Approximate view · GPS ±" + Math.ceil(p.accuracy) + " m",
       );
     };
     const read = (e) => {

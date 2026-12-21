@@ -2,10 +2,17 @@ import React, { useEffect, useRef, useState } from "react";
 import { Camera, CarFront, ChevronLeft, Compass, ScanLine, Map, MoveHorizontal, X } from "lucide-react";
 import { aim, angle, cameraFix, cameraPose, geoPoint, lens } from "@/lib/finder";
 import { createPortal } from "react-dom";
+import { alignmentSession, corrected, sampleVideo, matchPaint, localFeatures } from "@/lib/visualCalibration";
+import AlignView from "./AlignView";
 import "./finder.css";
 
 // All measurements and the video element stay inside this mounted view.
-export default function CarLens({ car, close, toMap }) {
+export default function CarLens({ car, close, toMap, alignment }) {
+  const [privateSession] = useState(alignmentSession);
+  const calibration = alignment || privateSession;
+  const [shot, setShot] = useState(null);
+  const [feedback, note] = useState("");
+  const controls = useRef(null);
   const video = useRef(),
     canvas = useRef(),
     stage = useRef(),
@@ -29,6 +36,8 @@ export default function CarLens({ car, close, toMap }) {
     const hide = (e) => {
       if (document.hidden || e.type === "pagehide") {
         cleanup.current?.();
+        calibration.clear();
+        setShot(null);
         setMode("intro");
       }
     };
@@ -44,10 +53,12 @@ export default function CarLens({ car, close, toMap }) {
       document.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [close]);
+  }, [close, calibration]);
   function start(virtual = false) {
     cleanup.current?.();
     setIssue("");
+    setShot(null);
+    note("");
     setStatus({});
     setMode("starting");
     const orientation = window.DeviceOrientationEvent;
@@ -72,6 +83,65 @@ export default function CarLens({ car, close, toMap }) {
       drag = null;
     const since = performance.now();
     const practice = simulated || virtual;
+    const canAlign = !practice && layout?.geographic && layout?.rows?.length > 0;
+    let lastScan = -Infinity,
+      paused = false,
+      disabled = false,
+      previous = null;
+    const usable = () => pose && performance.now() - seen < 4500;
+    const location = () => cameraFix(point, fix, Date.now());
+    controls.current = {
+      reset() {
+        calibration.clear();
+        disabled = true;
+        note("Alignment reset. Automatic scanning paused.");
+      },
+      resume() {
+        disabled = false;
+        note("");
+      },
+      freeze() {
+        const pos = location();
+        if (!usable() || !pos || pos.accuracy > 12) return note("Wait for a better GPS and compass reading.");
+        if (localFeatures(layout, pos).points.length < 2) return note("Try again near a mapped row or building.");
+        try {
+          const snap = sampleVideo(el, box.clientWidth, box.clientHeight, 960);
+          if (!snap) return note("Wait for the camera to start.");
+          const { image, aspect } = snap;
+          setShot({
+            w: image.width,
+            h: image.height,
+            aspect,
+            pos,
+            pose,
+            src: image.toDataURL("image/jpeg", 0.93),
+            time: performance.now(),
+          });
+          paused = true;
+          note("");
+        } catch {
+          note("Could not read this frame. Try again or use the map.");
+        }
+      },
+      finish(frame, value) {
+        paused = false;
+        setShot(null);
+        if (!value) return;
+        const pos = location();
+        if (
+          !pos ||
+          !usable() ||
+          performance.now() - frame.time > 90000 ||
+          Math.hypot(pos.x - frame.pos.x, pos.y - frame.pos.y) > 2.5
+        ) {
+          note("Your position changed. Hold still and try again.");
+          return;
+        }
+        note("");
+        disabled = false;
+        calibration.remember(value, pos, performance.now());
+      },
+    };
     const demo = { x: 0, y: 18, accuracy: 0 };
     const orient = (e) => {
       if (stopped) return;
@@ -102,6 +172,7 @@ export default function CarLens({ car, close, toMap }) {
     const stop = () => {
       if (stopped) return;
       stopped = true;
+      controls.current = null;
       stream?.getTracks().forEach((t) => t.stop());
       el.srcObject = null;
       if (geo != null) navigator.geolocation.clearWatch(geo);
@@ -119,6 +190,7 @@ export default function CarLens({ car, close, toMap }) {
     const fail = (msg) => {
       if (!stopped) {
         stop();
+        setShot(null);
         setIssue(msg);
         setMode("intro");
       }
@@ -180,7 +252,7 @@ export default function CarLens({ car, close, toMap }) {
     const frame = (t) => {
       if (stopped) return;
       raf = requestAnimationFrame(frame);
-      if (t - last < 32) return;
+      if (paused || t - last < 32) return;
       last = t;
       const w = box.clientWidth,
         h = box.clientHeight,
@@ -191,15 +263,47 @@ export default function CarLens({ car, close, toMap }) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       ctx.clearRect(0, 0, w, h);
-      const pos = practice ? demo : cameraFix(point, fix, Date.now());
-      if (!pos)
+      const sensor = practice ? demo : location();
+      if (!sensor || (!practice && !usable())) calibration.clear();
+      if (!sensor)
         return update({
           msg: fix ? "GPS is too uncertain" : "Locating you…",
           hint: "Move outside with a clear view of the sky.",
         });
-      if (!practice && (!pose || t - seen > 4500))
+      if (!practice && !usable())
         return update({ msg: "Waiting for compass", hint: "Hold your phone upright, then turn slowly." });
-      const target = practice ? (pose ? angle(pose.heading - baseHeading) : 0) + offset : pose.heading;
+      let fixVisual = canAlign ? calibration.active(sensor, performance.now()) : null;
+      if (canAlign && !disabled && fixVisual?.source !== "corners" && t - lastScan >= 500) {
+        lastScan = t;
+        if (
+          sensor.accuracy <= 12 &&
+          previous &&
+          Math.abs(angle(pose.heading - previous.heading)) < 4 &&
+          Math.abs(pose.pitch - previous.pitch) < 4
+        ) {
+          try {
+            const snap = sampleVideo(el, w, h);
+            if (snap) {
+              const { image, ctx, aspect } = snap;
+              const value = matchPaint(
+                ctx.getImageData(0, 0, image.width, image.height),
+                aspect,
+                sensor,
+                pose,
+                layout,
+              );
+              calibration.observe(value, sensor, performance.now());
+              fixVisual = calibration.active(sensor, performance.now());
+            }
+          } catch {
+            disabled = true;
+            note("Automatic scan unavailable. Use the map or align manually.");
+          }
+        }
+        previous = pose;
+      }
+      const { pos, pose: calibrated } = corrected(sensor, pose, fixVisual);
+      const target = practice ? (pose ? angle(pose.heading - baseHeading) : 0) + offset : calibrated.heading;
       heading = angle(heading + angle(target - heading) * (!old || !motion ? 1 : 0.35));
       const view = {
         heading,
@@ -208,13 +312,17 @@ export default function CarLens({ car, close, toMap }) {
         accuracy: practice ? 0 : pose.accuracy,
       };
       const radar = aim(pos, view);
+      const registration = canAlign ? { aligned: fixVisual?.source, canAlign: true, disabled } : {};
       const distance = Math.round(radar.distance);
       const gps = practice ? "Practice view" : "GPS ±" + Math.ceil(pos.accuracy) + " m";
       const hint = practice
         ? "Turn your phone or drag to look around."
-        : "Approximate direction · Check your surroundings.";
+        : canAlign && !fixVisual && !disabled
+          ? "Hold still and aim at two painted lines."
+          : "Approximate direction · Check your surroundings.";
       if (radar.near)
         return update({
+          ...registration,
           msg: "Within GPS range",
           gps,
           hint: "Look for space " + label + ". Use the map for the last few metres.",
@@ -236,8 +344,17 @@ export default function CarLens({ car, close, toMap }) {
             : "Tilt down"
           : radar.coarse
             ? "Approximate direction"
-            : "Car ahead";
-      const instruction = { msg, gps, hint, distance, turn: !facing ? Math.round(radar.delta / 5) * 5 : 0 };
+            : !practice && distance > 35
+              ? "Toward your space"
+              : "Car ahead";
+      const instruction = {
+        ...registration,
+        msg,
+        gps,
+        hint,
+        distance,
+        turn: !facing ? Math.round(radar.delta / 5) * 5 : 0,
+      };
       if (radar.showRows && (practice || layout?.geographic)) {
         const draw = (row, main) => {
           const path = projection.polygon(row);
@@ -315,6 +432,7 @@ export default function CarLens({ car, close, toMap }) {
   const active = mode === "active" || mode === "virtual";
   return createPortal(
     <div className="sf-lens sf" role="dialog" aria-modal="true" aria-label="Car camera">
+      {shot && <AlignView shot={shot} layout={layout} finish={(value) => controls.current?.finish(shot, value)} />}
       <div className={"sf-view " + (mode === "virtual" ? "virtual" : "")} ref={stage}>
         <video ref={video} aria-hidden="true" muted playsInline autoPlay />
         <canvas ref={canvas} aria-hidden="true" />
@@ -364,7 +482,28 @@ export default function CarLens({ car, close, toMap }) {
               </div>
               {status.distance != null && <b>~{status.distance} m</b>}
             </div>
-            <p>{status.hint}</p>
+            <p>{feedback && status.canAlign ? feedback : status.hint}</p>
+            {status.canAlign && (
+              <div className="sf-register">
+                <span data-active={!!status.aligned}>
+                  {status.aligned === "paint"
+                    ? "Stripe heading"
+                    : status.aligned === "corners"
+                      ? "Corners aligned"
+                      : "GPS + compass"}
+                </span>
+                {status.aligned && (
+                  <button className="sf-reset" onClick={() => controls.current?.reset()}>
+                    Reset
+                  </button>
+                )}
+                {status.disabled ? (
+                  <button onClick={() => controls.current?.resume()}>Resume scan</button>
+                ) : (
+                  <button onClick={() => controls.current?.freeze()}>Align view</button>
+                )}
+              </div>
+            )}
             {layout?.rows?.length > 0 && (
               <div className="sf-credit">© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles</div>
             )}
@@ -379,7 +518,10 @@ export default function CarLens({ car, close, toMap }) {
               ? "Practice with a simulated lot and car. The marker is placed relative to your first view."
               : "Point your rear camera toward the lot. GPS and your compass estimate where to look."}
           </p>
-          <p>Video stays on this device. Stop walking while using the camera.</p>
+          <p>
+            Video stays on this device. Stand still while using the camera.{" "}
+            {!simulated && layout?.geographic ? "SmartPark checks painted lines to improve direction." : ""}
+          </p>
           {issue && <p role="alert">{issue}</p>}
           {mode === "intro" && (
             <>
