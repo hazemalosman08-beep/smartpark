@@ -1,6 +1,10 @@
-import React, { useState } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Car, Footprints, X, ArrowLeftRight } from "lucide-react";
+import { CarFront, Footprints, Camera, Map, X, Box, ArrowRight, ArrowLeftRight } from "lucide-react";
+import CarLens from "./CarLens";
+import VirtualLot from "./VirtualLot";
+import { geoPoint } from "@/lib/finder";
+import "./finder.css";
 
 export function WalkMap({ plan, reverse = false }) {
   const [x, y, w, h] = plan.bounds;
@@ -56,69 +60,146 @@ export function WalkMap({ plan, reverse = false }) {
   );
 }
 
-export default function WalkGuide({ parked, onExit }) {
-  const [reverse, toggle] = useState(false);
-  const { plan, label, simulated, saved } = parked;
+export default function WalkGuide({ parked, onExit, returning = false }) {
+  const { plan, layout, label, simulated, saved, point } = parked;
+  const [reverse, toggle] = useState(returning || !plan);
+  const [map, showMap] = useState(!returning && !!plan);
+  const [lens, openLens] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const has3d = !!layout?.rows?.[layout.target]?.length && !failed;
+  const camera = simulated || geoPoint(point);
+  const close = useCallback(() => openLens(false), []);
+  const fallback = useCallback(() => setFailed(true), []);
+  useEffect(() => {
+    const overflow = document.body.style.overflow;
+    const app = document.getElementById("root");
+    const previous = app?.inert;
+    if (app) app.inert = true;
+    document.body.style.overflow = "hidden";
+    const esc = (e) => {
+      if (e.key === "Escape" && !document.querySelector(".sf-lens")) onExit();
+    };
+    document.addEventListener("keydown", esc);
+    return () => {
+      if (app) app.inert = previous;
+      document.body.style.overflow = overflow;
+      document.removeEventListener("keydown", esc);
+    };
+  }, [onExit]);
+  const flip = () => {
+    toggle(!reverse);
+    showMap(reverse);
+  };
   return createPortal(
-    <main className="fixed inset-0 z-[200] flex overflow-y-auto bg-[#091418] p-4 text-white">
-      <div className="m-auto w-full max-w-md space-y-4 py-4">
-        <header className="flex items-center gap-3">
-          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-emerald-300 text-emerald-950">
-            {reverse ? <Car /> : <Footprints />}
-          </span>
-          <div className="flex-1">
-            <p className="text-xs font-bold uppercase tracking-widest text-emerald-300">
-              {simulated ? "Simulated · " : ""}Parked in {label}
-            </p>
-            <h1 className="mt-1 text-xl font-bold">
-              {reverse ? "Find my car" : plan ? "Walk to " + plan.name : "Parking location"}
-            </h1>
+    <main
+      className="sf sf-shell"
+      inert={lens ? "" : undefined}
+      aria-label={reverse ? "Find my car" : "Walking guide"}
+    >
+      <div className="sf-stage">
+        {!lens && has3d ? (
+          <VirtualLot car={parked} overview={map} reverse={reverse} unavailable={fallback} />
+        ) : !lens && plan ? (
+          <div className="sf-legacy">
+            <WalkMap plan={plan} reverse={reverse} />
           </div>
-          <button aria-label="Close walk" onClick={onExit} className="rounded-full bg-white/10 p-3">
-            <X size={19} />
+        ) : null}
+        {!has3d && !plan && (
+          <div className="sf-legacy">
+            <CarFront size={60} />
+            <p>3D layout unavailable for this space</p>
+          </div>
+        )}
+        <header className="sf-head">
+          <div>
+            <span className="sf-kicker">
+              {simulated ? "Simulated trip" : saved ? "Saved on this phone" : "This trip only"}
+            </span>
+            <h1>{reverse ? "Find my car" : "Walk to building"}</h1>
+          </div>
+          <button className="sf-round" onClick={onExit} aria-label="Close walk">
+            <X size={22} />
           </button>
         </header>
-        {plan ? (
-          <section className="rounded-3xl border border-white/10 bg-[#102127] p-3">
-            <div className="flex items-center gap-2 px-1 pt-1">
-              <strong className="text-xl">{Math.ceil(plan.meters / 78)} min</strong>
-              <span className="text-slate-300">· {plan.meters} m walk</span>
-              <span className="ml-auto text-xs text-emerald-200">Estimate</span>
-            </div>
-            <WalkMap plan={plan} reverse={reverse} />
-            <p className="mb-2 px-1 text-[10px] text-slate-400">
-              © OpenStreetMap contributors · OpenFreeMap · OpenMapTiles
-            </p>
-            <p className="px-1 pb-1 text-xs leading-5 text-slate-300">
-              {plan.edge
-                ? "Route estimated to the building edge. Entrance unverified. "
-                : "Estimated walking route. "}
-              Use marked crossings and follow posted signs.
-            </p>
-          </section>
-        ) : (
-          <p>Walking route unavailable for this layout.</p>
-        )}
-        <p className="text-sm text-slate-300">
-          {simulated
-            ? "Practice trip · Nothing saved"
-            : saved
-              ? "Car location saved on this device."
-              : "Unable to save a car location for this space."}
-        </p>
-        {plan && (
-          <button
-            className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-300 font-semibold text-emerald-950"
-            onClick={() => toggle(!reverse)}
-          >
-            <ArrowLeftRight size={18} />
-            {reverse ? "Walk to building" : "Find my car"}
-          </button>
-        )}
-        <button onClick={onExit} className="min-h-11 w-full text-sm">
-          Back to map
-        </button>
+        <div className="sf-credit">© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles</div>
       </div>
+      <section className="sf-dock">
+        <div className="sf-wrap">
+          <div className="sf-row">
+            <span className="sf-token">{reverse ? <CarFront size={24} /> : <Footprints size={25} />}</span>
+            <div className="sf-grow">
+              <strong>{reverse ? "Space " + label : plan?.name}</strong>
+              <small>{reverse ? parked.lotName || "Parked car" : "From space " + label}</small>
+            </div>
+            {plan && (
+              <div className="sf-eta">
+                <b>{plan.meters < 78 ? "< 1" : Math.ceil(plan.meters / 78)} min</b>
+                <small>~{plan.meters} m</small>
+              </div>
+            )}
+          </div>
+          {plan && (
+            <p className="sf-info">
+              {reverse
+                ? "Estimated walk from " + (plan.edge ? "the building edge" : "the entrance")
+                : plan.edge
+                  ? "Estimated route to the building edge · Entrance unverified"
+                  : "Estimated walk to the entrance"}
+              . Use marked crossings.
+            </p>
+          )}
+          {!plan && <p className="sf-info">Saved location only. Walking route unavailable.</p>}
+          {reverse ? (
+            <div className="sf-tabs">
+              {has3d && (
+                <button aria-pressed={!map} onClick={() => showMap(false)}>
+                  <Box size={18} />
+                  3D lot
+                </button>
+              )}
+              {(has3d || plan) && (
+                <button aria-pressed={map || !has3d} onClick={() => showMap(true)}>
+                  <Map size={18} />
+                  Map
+                </button>
+              )}
+              {camera && (
+                <button className="sf-camtab" onClick={() => openLens(true)}>
+                  <Camera size={18} />
+                  Camera
+                </button>
+              )}
+            </div>
+          ) : (
+            <button className="sf-primary" onClick={flip}>
+              <CarFront size={20} />
+              Find my car
+              <ArrowRight size={19} />
+            </button>
+          )}
+          <div className="sf-footer">
+            <button onClick={onExit}>Back to map</button>
+            {reverse && plan ? (
+              <button onClick={flip}>
+                <ArrowLeftRight size={15} />
+                Walk to building
+              </button>
+            ) : (
+              <small>{simulated ? "Nothing saved" : saved ? "Location saved" : "Location unavailable"}</small>
+            )}
+          </div>
+        </div>
+      </section>
+      {lens && (
+        <CarLens
+          car={parked}
+          close={close}
+          toMap={() => {
+            close();
+            showMap(true);
+          }}
+        />
+      )}
     </main>,
     document.body,
   );

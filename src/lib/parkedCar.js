@@ -22,7 +22,13 @@ export function parkHere(spot, storage = globalThis.localStorage, now = Date.now
   if (!spot || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lon)) return null;
   const entry = { lat: spot.lat, lon: spot.lon, place: spot.place || "", placeKey: spot.placeKey || "", lotId: spot.lotId || "", lotName: spot.lotName || "", feedId: spot.feedId || "", spaceId: spot.spaceId || "", spaceLabel: spot.spaceLabel || "", note: spot.note || "", photo: spot.photo || "", at: spot.at || now, placeObj: spot.placeObj || null };
   if (spot.walkPlan && JSON.stringify(spot.walkPlan).length < 120000) entry.walkPlan = spot.walkPlan;
-  if (!write(KEY, entry, storage)) {
+  if (spot.layout && JSON.stringify(spot.layout).length < 400000) entry.layout=spot.layout;
+  let stored=write(KEY,entry,storage);
+  if(!stored && entry.layout) {
+    delete entry.layout;
+    stored=write(KEY,entry,storage);
+  }
+  if (!stored) {
     delete entry.walkPlan;
     if (!write(KEY, entry, storage)) {
       entry.photo = "";

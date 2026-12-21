@@ -1,0 +1,407 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Camera, CarFront, ChevronLeft, Compass, ScanLine, Map, MoveHorizontal, X } from "lucide-react";
+import { aim, angle, cameraFix, cameraPose, geoPoint, lens } from "@/lib/finder";
+import { createPortal } from "react-dom";
+import "./finder.css";
+
+// All measurements and the video element stay inside this mounted view.
+export default function CarLens({ car, close, toMap }) {
+  const video = useRef(),
+    canvas = useRef(),
+    stage = useRef(),
+    cleanup = useRef(null);
+  const [mode, setMode] = useState("intro"),
+    [issue, setIssue] = useState(""),
+    [status, setStatus] = useState({});
+  const { label, point, layout, simulated } = car;
+  const exit = () => {
+    cleanup.current?.();
+    close();
+  };
+  useEffect(() => {
+    const key = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cleanup.current?.();
+        close();
+      }
+    };
+    const hide = (e) => {
+      if (document.hidden || e.type === "pagehide") {
+        cleanup.current?.();
+        setMode("intro");
+      }
+    };
+    document.addEventListener("keydown", key);
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", hide);
+    const old = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      cleanup.current?.();
+      document.body.style.overflow = old;
+      window.removeEventListener("pagehide", hide);
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [close]);
+  function start(virtual = false) {
+    cleanup.current?.();
+    setIssue("");
+    setStatus({});
+    setMode("starting");
+    const orientation = window.DeviceOrientationEvent;
+    const el = video.current,
+      box = stage.current,
+      layer = canvas.current,
+      ctx = layer.getContext("2d");
+    let absolute = false,
+      stopped = false,
+      stream,
+      geo,
+      raf,
+      timer,
+      fix,
+      pose,
+      seen = 0,
+      heading = 0,
+      offset = 0,
+      baseHeading = null,
+      last = 0,
+      old = "",
+      drag = null;
+    const since = performance.now();
+    const practice = simulated || virtual;
+    const demo = { x: 0, y: 18, accuracy: 0 };
+    const orient = (e) => {
+      if (stopped) return;
+      if (e.type === "deviceorientation" && absolute) return;
+      const reading = cameraPose(e, practice, screen.orientation?.angle ?? window.orientation ?? 0);
+      if (!reading) {
+        if (e.absolute || e.webkitCompassAccuracy != null) pose = null;
+        return;
+      }
+      if (e.type === "deviceorientationabsolute" && !absolute) {
+        absolute = true;
+        baseHeading = null;
+      }
+      if (baseHeading === null) baseHeading = reading.heading;
+      pose = reading;
+      seen = performance.now();
+    };
+    const down = (e) => {
+      drag = [e.clientX, offset];
+      box.setPointerCapture?.(e.pointerId);
+    };
+    const move = (e) => {
+      if (drag) offset = drag[1] + (drag[0] - e.clientX) * 0.28;
+    };
+    const up = () => {
+      drag = null;
+    };
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      stream?.getTracks().forEach((t) => t.stop());
+      el.srcObject = null;
+      if (geo != null) navigator.geolocation.clearWatch(geo);
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);
+      window.removeEventListener("deviceorientationabsolute", orient);
+      window.removeEventListener("deviceorientation", orient);
+      box.removeEventListener("pointerdown", down);
+      box.removeEventListener("pointermove", move);
+      box.removeEventListener("pointerup", up);
+      box.removeEventListener("pointercancel", up);
+      ctx?.clearRect(0, 0, layer.width, layer.height);
+    };
+    cleanup.current = stop;
+    const fail = (msg) => {
+      if (!stopped) {
+        stop();
+        setIssue(msg);
+        setMode("intro");
+      }
+    };
+    if (!ctx) return fail("This phone cannot display the overlay. Use the lot map instead.");
+    if (!practice && (!geoPoint(point) || !navigator.geolocation || !orientation))
+      return fail("Camera guidance needs a saved position, GPS and a compass. Use the lot map instead.");
+    if (!virtual && (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia))
+      return fail("Camera unavailable. Open SmartPark in Safari or Chrome over HTTPS.");
+    const orientRequest = () => {
+      try {
+        return typeof orientation?.requestPermission === "function"
+          ? orientation.requestPermission()
+          : Promise.resolve("granted");
+      } catch {
+        return Promise.resolve("denied");
+      }
+    };
+    // Ask for iOS sensor access directly in the button gesture, before awaiting video.
+    orientRequest()
+      .then((r) => {
+        if (r !== "granted" && !practice)
+          fail("Allow motion and orientation in your browser to turn toward your car.");
+      })
+      .catch(() => {
+        if (!practice) fail("Compass access was denied. Enable motion access or use the map.");
+      });
+    window.addEventListener("deviceorientationabsolute", orient);
+    window.addEventListener("deviceorientation", orient);
+    if (practice) {
+      box.addEventListener("pointerdown", down);
+      box.addEventListener("pointermove", move);
+      box.addEventListener("pointerup", up);
+      box.addEventListener("pointercancel", up);
+    } else {
+      try {
+        geo = navigator.geolocation.watchPosition(
+          (f) => {
+            fix = f;
+          },
+          (err) => {
+            fix = null;
+            if (err.code === 1) fail("Location permission was denied. Enable precise location or use the map.");
+          },
+          { enableHighAccuracy: true, maximumAge: 2000, timeout: 12000 },
+        );
+      } catch {
+        return fail("This browser blocked location access. Use the map instead.");
+      }
+    }
+    const motion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const update = (state) => {
+      const key = JSON.stringify(state);
+      if (key !== old) {
+        old = key;
+        setStatus(state);
+      }
+    };
+    const frame = (t) => {
+      if (stopped) return;
+      raf = requestAnimationFrame(frame);
+      if (t - last < 32) return;
+      last = t;
+      const w = box.clientWidth,
+        h = box.clientHeight,
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (layer.width !== Math.round(w * dpr) || layer.height !== Math.round(h * dpr)) {
+        layer.width = Math.round(w * dpr);
+        layer.height = Math.round(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      ctx.clearRect(0, 0, w, h);
+      const pos = practice ? demo : cameraFix(point, fix, Date.now());
+      if (!pos)
+        return update({
+          msg: fix ? "GPS is too uncertain" : "Locating you…",
+          hint: "Move outside with a clear view of the sky.",
+        });
+      if (!practice && (!pose || t - seen > 4500))
+        return update({ msg: "Waiting for compass", hint: "Hold your phone upright, then turn slowly." });
+      const target = practice ? (pose ? angle(pose.heading - baseHeading) : 0) + offset : pose.heading;
+      heading = angle(heading + angle(target - heading) * (!old || !motion ? 1 : 0.35));
+      const view = {
+        heading,
+        pitch: practice ? -8 : pose.pitch,
+        roll: practice ? 0 : pose.roll,
+        accuracy: practice ? 0 : pose.accuracy,
+      };
+      const radar = aim(pos, view);
+      const distance = Math.round(radar.distance);
+      const gps = practice ? "Practice view" : "GPS ±" + Math.ceil(pos.accuracy) + " m";
+      const hint = practice
+        ? "Turn your phone or drag to look around."
+        : "Approximate direction · Check your surroundings.";
+      if (radar.near)
+        return update({
+          msg: "Within GPS range",
+          gps,
+          hint: "Look for space " + label + ". Use the map for the last few metres.",
+        });
+      const projection = lens(w, h, pos, view, el.videoWidth / el.videoHeight || w / h);
+      const aimHere = projection.point([0, 0], 1.4);
+      const ground = projection.point([0, 0]);
+      const facing = aimHere && aimHere[0] > 48 && aimHere[0] < w - 48;
+      const tilt = facing && (aimHere[1] < 135 || aimHere[1] > h - 175);
+      const msg = !facing
+        ? Math.abs(radar.delta) > 150
+          ? "Turn around"
+          : radar.delta < 0
+            ? "Turn left"
+            : "Turn right"
+        : tilt
+          ? aimHere[1] < 135
+            ? "Tilt up"
+            : "Tilt down"
+          : radar.coarse
+            ? "Approximate direction"
+            : "Car ahead";
+      const instruction = { msg, gps, hint, distance, turn: !facing ? Math.round(radar.delta / 5) * 5 : 0 };
+      if (radar.showRows && (practice || layout?.geographic)) {
+        const draw = (row, main) => {
+          const path = projection.polygon(row);
+          if (path.length < 3) return;
+          if (path.every(([x]) => x < 0) || path.every(([x]) => x > w)) return;
+          ctx.beginPath();
+          path.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.closePath();
+          ctx.lineWidth = main ? 3 : 1.15;
+          ctx.strokeStyle = main ? "#71ffcb" : "rgba(172,249,245,.64)";
+          ctx.fillStyle = main ? "rgba(63,255,187,.42)" : "rgba(67,202,215,.09)";
+          ctx.fill();
+          ctx.stroke();
+        };
+        ctx.globalAlpha = motion ? Math.min(1, (t - since) / 900) : 1;
+        layout?.rows?.forEach((r, i) => {
+          if (i !== layout.target) draw(r, false);
+        });
+        if (layout?.rows?.[layout.target]) draw(layout.rows[layout.target], true);
+        ctx.globalAlpha = 1;
+      }
+      if (facing && !tilt) {
+        const x = Math.max(72, Math.min(w - 72, aimHere[0])),
+          y = Math.max(128, Math.min(h - 210, aimHere[1] - 74));
+        if (!radar.coarse && ground) {
+          ctx.beginPath();
+          ctx.moveTo(x, y + 15);
+          ctx.lineTo(...ground);
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = "#65fcca";
+          ctx.stroke();
+          ctx.fillStyle = "#5bffbd";
+          ctx.beginPath();
+          ctx.arc(...ground, 6, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.ellipse(...ground, 20 + (motion ? 5 * Math.sin(t / 295) : 0), 8, 0, 0, 2 * Math.PI);
+          ctx.stroke();
+        }
+        Object.assign(instruction, { x: Math.round(x), y: Math.round(y), coarse: radar.coarse });
+      }
+      update(instruction);
+    };
+    const go = () => {
+      if (!stopped) {
+        clearTimeout(timer);
+        setMode(virtual ? "virtual" : "active");
+        raf = requestAnimationFrame(frame);
+      }
+    };
+    if (virtual) {
+      go();
+      return;
+    }
+    timer = setTimeout(() => fail("Camera did not start. Check camera permissions and try again."), 25000);
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false })
+      .then(async (s) => {
+        if (stopped) {
+          s.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stream = s;
+        if (s.getVideoTracks()[0]?.getSettings?.().facingMode === "user")
+          return fail("A rear camera is required. Use the lot map on this device.");
+        s.getVideoTracks()[0]?.addEventListener("ended", () => fail("The camera stopped. Tap to reopen."), {
+          once: true,
+        });
+        el.srcObject = s;
+        await el.play();
+        go();
+      })
+      .catch(() => fail("Camera unavailable. Allow camera access in your browser or use the map."));
+  }
+  const active = mode === "active" || mode === "virtual";
+  return createPortal(
+    <div className="sf-lens sf" role="dialog" aria-modal="true" aria-label="Car camera">
+      <div className={"sf-view " + (mode === "virtual" ? "virtual" : "")} ref={stage}>
+        <video ref={video} aria-hidden="true" muted playsInline autoPlay />
+        <canvas ref={canvas} aria-hidden="true" />
+        {active && status.x != null && (
+          <div className="sf-beacon" style={{ left: status.x, top: status.y }}>
+            <CarFront size={19} />
+            {status.coarse ? "Near " : ""}
+            {label}
+          </div>
+        )}
+      </div>
+      <header className="sf-head">
+        <button className="sf-round" onClick={exit} aria-label="Close camera">
+          <ChevronLeft />
+        </button>
+        <span className="sf-badge">{simulated ? "Simulation" : "Camera guide"}</span>
+        {toMap ? (
+          <button
+            className="sf-round"
+            onClick={() => {
+              cleanup.current?.();
+              toMap();
+            }}
+            aria-label="Lot map"
+          >
+            <Map size={19} />
+          </button>
+        ) : (
+          <span style={{ width: 44 }} />
+        )}
+      </header>
+      {active ? (
+        <>
+          <div className="sf-aim">
+            <Compass size={18} />
+            {status.msg || "Starting…"}
+            {status.turn ? " · " + Math.abs(status.turn) + "°" : ""}
+          </div>
+          <div className="sf-livecard">
+            <div className="sf-row">
+              <span className="sf-token">
+                <CarFront size={25} />
+              </span>
+              <div className="sf-grow">
+                <strong>{label}</strong>
+                <small>{status.gps || "Waiting for sensors"}</small>
+              </div>
+              {status.distance != null && <b>~{status.distance} m</b>}
+            </div>
+            <p>{status.hint}</p>
+            {layout?.rows?.length > 0 && (
+              <div className="sf-credit">© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles</div>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="sf-intro">
+          <ScanLine size={48} color="#61ecc4" strokeWidth={1.5} />
+          <h2>{mode === "starting" ? "Opening camera…" : "Look for " + label}</h2>
+          <p>
+            {simulated
+              ? "Practice with a simulated lot and car. The marker is placed relative to your first view."
+              : "Point your rear camera toward the lot. GPS and your compass estimate where to look."}
+          </p>
+          <p>Video stays on this device. Stop walking while using the camera.</p>
+          {issue && <p role="alert">{issue}</p>}
+          {mode === "intro" && (
+            <>
+              <button type="button" className="sf-primary" onClick={() => start(false)}>
+                <Camera size={20} />
+                {simulated ? "Try with camera" : "Enable camera guide"}
+              </button>
+              {simulated && (
+                <button type="button" className="sf-quiet" onClick={() => start(true)}>
+                  <MoveHorizontal size={18} />
+                  Explore without camera
+                </button>
+              )}
+            </>
+          )}
+          <button className="sf-quiet" onClick={exit}>
+            <X size={16} />
+            Back to finder
+          </button>
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
+}

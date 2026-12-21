@@ -10,6 +10,8 @@ import AerialDrop from "@/components/SmartPark/AerialDrop";
 import StaffOverview from "@/components/SmartPark/StaffOverview";
 import { autoPlaceHand, autoToPlacement, buildingsAround, fitInsidePlacement, fromCampus, handMetresPerUnit, placementFor, placementFromCorners, placementToAuto, pointToPolygon, toCampus } from "@/lib/feedPlacement";
 import { planToMetres, shapePlanToMetres } from "@/lib/vision/lotBuilder";
+import { Link } from "react-router-dom";
+import { lotMemory } from "@/lib/finder";
 import { deriveLot, normalizeCalibration } from "@/lib/vision/lot";
 import { ATTRIBUTION, buildingCounts, destinations, fetchArea, fetchOutline, fetchRaw, mainOutlineBounds, mergeOsm, LOT_FILTERS, matchesFilters, nearbyPlaces, regionAt, tilesToLoad, toLatLon, toLocalBox, limitBounds, nearestParking, parkingSummary, parseOsm, searchDestinations, searchPlaces } from "@/lib/osm";
 import { CampusScene } from "@/lib/three/campusScene";
@@ -1227,7 +1229,11 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
     if (!c || !osm) return;
     const cen = polyCentre(c.space.poly), ll = toLatLon(osm.bounds, cen.x, cen.y);
     const lotObj = osm.parking.find((p) => p.id === c.lot.lotId);
-    setParked(parkHere({ lat: ll.lat, lon: ll.lon, place: osm.name || "", placeKey: key, lotId: c.lot.lotId, lotName: lotObj?.name || c.lot.feed?.lotName || lotTitle(lotObj), feedId: c.lot.feedId, spaceId: c.space.id, spaceLabel: c.space.label, placeObj: placeObjNow() }));
+    const layout=lotMemory({stalls:c.lot.spaces}, {...c.space,centroid:cen}, p=>{
+      const geo=toLatLon(osm.bounds,p.x,p.y);
+      return [geo.lon,geo.lat];
+    });
+    setParked(parkHere({ layout, lat: ll.lat, lon: ll.lon, place: osm.name || "", placeKey: key, lotId: c.lot.lotId, lotName: lotObj?.name || c.lot.feed?.lotName || lotTitle(lotObj), feedId: c.lot.feedId, spaceId: c.space.id, spaceLabel: c.space.label, placeObj: placeObjNow() }));
     setConfirmPark(null);
     // Shared: every driver's map shows this space taken (when the server is there).
     checkIn(c.lot.feedId, c.space.id).then((r) => { if (r?.ok) refreshCheckins(); else if (r?.error) setError(`Saved on this phone only: ${r.error}`); });
@@ -2230,6 +2236,7 @@ export default function CampusView({ mode = "user", feeds = [], activeFeedId = n
                 {parked.note && <p className="mt-0.5 text-xs text-neutral-200">“{parked.note}”</p>}
               </div>
             </div>
+            {parked.layout && parked.spaceLabel && <Link to="/find" className="mt-3 flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald-300 text-sm font-semibold text-slate-900"><Camera size={17} /> 3D lot and camera</Link>}
             <div className="mt-2.5 flex gap-1.5">
               <a {...dirLink(parked, "walking")}
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-brand-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-400"><Navigation className="h-3.5 w-3.5" /> Walk back to my car</a>

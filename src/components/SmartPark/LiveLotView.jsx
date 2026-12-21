@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import useReadingClock from "@/hooks/useReadingClock";
 import { availability, availabilityText } from "@/lib/availability";
 import { ArrowLeft } from "lucide-react";
+import { lotMemory } from "@/lib/finder";
 import { walkPlan } from "@/lib/walkPlan";
 import { parkHere } from "@/lib/parkedCar";
 import WalkGuide from "./WalkGuide";
@@ -134,13 +135,16 @@ export default function LiveLotView({ feed, lotName, surroundings = null, onBack
     const walkLot=!sceneLot.landmarkId && destination?.shape
       ? withGuideLandmarks(lot,feed,destination,landmarks,220) : sceneLot;
     const plan=walkPlan(walkLot,stall,goal,features);
-    const point=projector(feed)?.(stall.centroid);
+    const project=projector(feed);
+    const point=project?.(stall.centroid);
+    const layout=lotMemory(walkLot,stall,project);
+    if (simulated && layout) layout.parked=walkLot.stalls.flatMap((s,i)=>statuses.get(s.id)?.status==="occupied"?[i]:[]);
     let saved=false;
     if(!simulated&&point) {
       try { saved=!!parkHere({lon:point[0],lat:point[1],lotName:lotName||feed.lotName,
-        feedId:feed.id,spaceId:stall.id,spaceLabel:stall.label,walkPlan:plan}); } catch { /* private storage */ }
+        feedId:feed.id,spaceId:stall.id,spaceLabel:stall.label,walkPlan:plan,layout}); } catch { /* private storage */ }
     }
-    setParked({plan,label:stall.label,simulated,saved});
+    setParked({plan,label:stall.label,simulated,saved,layout,point,lotName:lotName||feed.lotName});
   };
   if (parked) return <WalkGuide parked={parked} onExit={onBack}/>;
   if (camera && info.stale) return (
