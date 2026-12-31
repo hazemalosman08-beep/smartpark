@@ -14,7 +14,13 @@ const SECTIONS = [
     "To find places near you, a rounded point (about 1–10 m) is sent to Photon (photon.komoot.io), a map search run on OpenStreetMap data. Map data for the area on screen comes from OpenStreetMap (api.openstreetmap.org and Overpass servers).",
     "You can say no to location: search for a place by name instead.",
   ]],
-  ["Where you parked", [
+  ["Mosque parking pilot", [
+    "Viewing reports and saving a pin require no sign-in. Pins, notes and GPS readings stay on this device until you remove or replace them. Optional auto-save watches for driving, stopping and walking only while the page is open, for up to 20 minutes.",
+    "Only if you choose to share, SmartPark receives the section, time and a random visit code. Anyone viewing the pilot can see counts and recent departures. With few participants these could reveal that someone attended. No coordinates or names are included in reports.",
+    "Use My car to retract a check-in or report leaving. Forgetting the private pin alone does not end a check-in. Active check-ins expire after 3 hours and departure signals after 5 minutes. Expired records are cleaned up on later reads. The server uses hashes of visit codes and network addresses for updates and abuse limits. The network limit resets every 10 minutes and old counters are cleaned up on later reads.",
+    "Staff reports expire after 15 minutes. The last 29 days of staff reports may inform typical conditions for the same day and time. They do not identify individual drivers.",
+  ]],
+  ["Where you parked on the campus map", [
     "Saved on this device. When you confirm a space, the lot, the space and the time are shared so other drivers see it taken (a \"check-in\").",
     "A check-in carries no name, account or location. Your phone makes a random code; the server keeps only a short scrambled form of it, so one phone holds one space at a time.",
     "A check-in ends when you tap \"I've left\", or by itself after 12 hours.",

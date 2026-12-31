@@ -1,0 +1,361 @@
+.mp {
+  --mint: #62efc3;
+  --ink: #0a1519;
+  --line: #2e4248;
+  min-height: 100dvh;
+  background: var(--ink);
+  color: #f6faf9;
+  font:
+    500 15px/1.45 system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+.mp-body {
+  margin: auto;
+  max-width: 520px;
+  padding: max(16px, env(safe-area-inset-top)) 18px max(14px, env(safe-area-inset-bottom));
+}
+.mp .mp-between,
+.mp .mp-inline,
+.mp header,
+.mp-logo,
+.mp footer,
+.mp nav,
+.mp button,
+.mp .mp-primary,
+.mp-eyebrow,
+.mp-signal span,
+.mp h2,
+.mp .mp-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mp .mp-between,
+.mp header {
+  justify-content: space-between;
+}
+.mp button,
+.mp .mp-primary,
+.mp .mp-text {
+  justify-content: center;
+  min-height: 44px;
+  cursor: pointer;
+  text-align: center;
+  border-radius: 13px;
+  font-weight: 650;
+}
+.mp button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.mp button:focus-visible,
+.mp a:focus-visible,
+.mp summary:focus-visible {
+  outline: 3px solid #76bcff;
+  outline-offset: 2px;
+}
+.mp header > span {
+  font-size: 12px;
+  color: #abc1c5;
+}
+.mp-logo {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.045em;
+}
+.mp-logo b {
+  display: grid;
+  place-items: center;
+  background: var(--mint);
+  color: #0b332c;
+  font-size: 20px;
+  line-height: 1;
+  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  font-weight: 900;
+}
+.mp h1,
+.mp h2 {
+  font-weight: 730;
+  line-height: 1.17;
+  letter-spacing: -0.037em;
+}
+.mp h1 {
+  font-size: clamp(20px, 6.25vw, 29px);
+  margin: 18px 0 14px;
+}
+.mp h2 {
+  font-size: 19px;
+}
+.mp p {
+  font-size: 13px;
+  color: #b7cace;
+  line-height: 1.5;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.mp nav {
+  padding: 4px;
+  background: #17262b;
+  border: 1px solid #263a40;
+  border-radius: 16px;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.mp nav button {
+  flex: 1;
+  font-size: 14px;
+  color: #aebfc2;
+}
+.mp nav button[aria-pressed="true"] {
+  color: #fff;
+  background: #304249;
+  box-shadow: 0 2px 4px #0003;
+}
+.mp nav button[aria-pressed="true"] svg {
+  color: var(--mint);
+}
+.mp-figure {
+  margin: 0;
+  position: relative;
+}
+.mp-figure svg {
+  border-radius: 18px;
+  width: 100%;
+  display: block;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mp-figure figcaption {
+  font-size: 10px;
+  line-height: 1.4;
+  color: #9eb3ba;
+  margin: 6px 1px 0;
+}
+.mp-figure a,
+.mp-share a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mp-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 13px;
+}
+.mp-choices button,
+.mp-panel {
+  padding: 14px;
+  background: #14252a;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+}
+.mp .mp-choices button {
+  position: relative;
+  text-align: left;
+  justify-content: start;
+  padding: 12px 13px;
+  align-items: stretch;
+}
+.mp .mp-choices button[aria-pressed="true"] {
+  background: #10352f;
+  border-color: #56dfb4;
+  box-shadow: inset 0 0 0 0.5px #56dfb4;
+}
+.mp .mp-choices button:disabled {
+  opacity: 1;
+}
+.mp-check {
+  position: absolute;
+  right: 11px;
+  top: 14px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--mint);
+  color: #093f35;
+}
+.mp-label {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 6px;
+}
+.mp-label strong {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.mp-label small {
+  font-weight: 450;
+  line-height: 1.3;
+  font-size: 12px;
+  color: #b6c9cd;
+}
+.mp-badge {
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 680;
+  color: #d4e2e9;
+  background: #c6deeb16;
+}
+.mp .available:is(span, [aria-pressed="true"]) {
+  color: #79facc;
+  background: #145544;
+}
+.mp .filling:is(span, [aria-pressed="true"]) {
+  color: #ffda91;
+  background: #513d20;
+}
+.mp .full:is(span, [aria-pressed="true"]) {
+  color: #ffb9ba;
+  background: #592c32;
+}
+.mp-guidance {
+  margin: 18px 0 14px;
+}
+.mp .mp-primary,
+.mp .mp-secondary {
+  width: 100%;
+  min-height: 52px;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  border-radius: 15px;
+}
+.mp .mp-primary {
+  color: #072d26;
+  background: var(--mint);
+}
+.mp .mp-secondary {
+  margin: 9px 0 0;
+  background: #1c2d33;
+  color: #e3f1ef;
+}
+.mp .mp-text {
+  font-size: 13px;
+  color: var(--mint);
+}
+.mp-inline {
+  margin: 12px 0;
+}
+.mp-inline button {
+  flex: 1;
+  font-size: 13px;
+  padding: 5px;
+  background: #25373e;
+  color: #e6f0f3;
+}
+.mp-inline button[aria-pressed="true"] {
+  background: #145544;
+  color: #89f1ce;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.mp .mp-panel {
+  margin: 14px 0;
+  padding: 17px;
+}
+.mp-panel .mp-primary,
+.mp-panel .mp-figure {
+  margin-top: 14px;
+}
+.mp-panel input {
+  width: 100%;
+  padding: 12px;
+  background: #0d1b1e;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 16px;
+}
+.mp-panel details {
+  margin-top: 10px;
+}
+.mp-panel summary {
+  font-size: 14px;
+  color: #d5e4e5;
+  cursor: pointer;
+  padding: 12px 0;
+}
+.mp .mp-signal,
+.mp .mp-eyebrow {
+  color: var(--mint);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.mp-signal span {
+  margin-top: 4px;
+}
+.mp .mp-offline,
+.mp [role="alert"] {
+  font-size: 13px;
+  color: #ffda91;
+  margin: 0 0 8px;
+}
+.mp-share svg,
+.mp-share a,
+.mp-share button {
+  margin: 12px auto;
+  text-align: center;
+  display: block;
+  overflow-wrap: anywhere;
+}
+.mp-share h2 svg {
+  margin: 0;
+}
+.mp footer {
+  justify-content: center;
+  gap: 24px;
+  color: #aac0c7;
+  font-size: 12px;
+  margin-top: 12px;
+}
+.mp footer a {
+  padding: 14px 0;
+}
+@media (min-width: 760px) {
+  .mp-body {
+    padding-top: 32px;
+  }
+}
+@media (max-height: 740px) {
+  .mp h1 {
+    margin: 11px 0;
+  }
+  .mp nav {
+    margin-bottom: 10px;
+  }
+  .mp-guidance {
+    margin: 12px 0;
+  }
+  .mp:not(:has(.mp-edit)) .mp-figure {
+    max-width: 310px;
+    margin: auto;
+  }
+}
+@media print {
+  .mp .mp-body > :not(h1, .mp-share),
+  .mp-share button,
+  .mp-share h2 {
+    display: none;
+  }
+  .mp,
+  .mp .mp-panel,
+  .mp .mp-panel p {
+    background: white;
+    color: black;
+    border: none;
+    text-align: center;
+  }
+  .mp-share svg {
+    width: 75mm;
+    height: 75mm;
+  }
+  .mp-share:before {
+    content: "SmartPark · Parking guide";
+    font-size: 22pt;
+    font-weight: 700;
+  }
+}

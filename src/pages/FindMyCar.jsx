@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CarFront, Loader2, Search, Box, Camera } from "lucide-react";
 import { db } from "@/lib/localStore";
 import { loadLotLayout } from "@/lib/lotLayout";
@@ -94,6 +94,7 @@ function SavedCarFinder() {
     }
   };
 
+  if (usePin && parked.mosqueArea) return <Navigate to="/mosque?view=car" replace />;
   const tone = session ? LOCATION_STATUS[session.location_status] || LOCATION_STATUS.unknown : null;
   const onSite = session?.status === "active";
 

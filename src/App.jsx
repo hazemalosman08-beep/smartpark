@@ -1,25 +1,31 @@
+import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/toaster"
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClientInstance } from '@/lib/query-client'
 import { BrowserRouter as Router, Navigate, Route, Routes } from 'react-router-dom';
 import ScrollToTop from './components/ScrollToTop';
-import Home from './pages/Home';
-import FindMyCar from './pages/FindMyCar';
-import PhoneCamera from './pages/PhoneCamera';
-import Account from './pages/Account';
-import Privacy from './pages/Privacy';
-import HybridSim from './pages/HybridSim';
-import EntranceSign from './pages/EntranceSign';
-import DriveCompare from './pages/DriveCompare';
-import StaffAccounts from './pages/StaffAccounts';
+const Home = lazy(() => import('./pages/Home'));
+const FindMyCar = lazy(() => import('./pages/FindMyCar'));
+const PhoneCamera = lazy(() => import('./pages/PhoneCamera'));
+const Account = lazy(() => import('./pages/Account'));
+const Privacy = lazy(() => import('./pages/Privacy'));
+const HybridSim = lazy(() => import('./pages/HybridSim'));
+const EntranceSign = lazy(() => import('./pages/EntranceSign'));
+const DriveCompare = lazy(() => import('./pages/DriveCompare'));
+const StaffAccounts = lazy(() => import('./pages/StaffAccounts'));
 import StaffOnly from './components/SmartPark/StaffOnly';
+
+const MosquePilot = lazy(() => import('./pages/MosquePilot'));
 
 function App() {
   return (
     <QueryClientProvider client={queryClientInstance}>
       <Router>
         <ScrollToTop />
+        <Suspense fallback={<div role="status" className="min-h-screen bg-[#0a1519] p-6 text-emerald-200">Opening SmartPark…</div>}>
         <Routes>
+          <Route path="/mosque" element={<MosquePilot />} />
+          <Route path="/mosque/staff" element={<StaffOnly><MosquePilot staff /></StaffOnly>} />
           <Route path="/" element={<Home />} />
           <Route path="/explore" element={<Home initialTab="explore" />} />
           <Route path="/find" element={<FindMyCar />} />
@@ -32,6 +38,7 @@ function App() {
           <Route path="/staff-account" element={<StaffAccounts />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </Router>
       <Toaster />
     </QueryClientProvider>

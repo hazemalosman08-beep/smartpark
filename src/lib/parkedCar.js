@@ -21,6 +21,12 @@ export function getParked(storage = globalThis.localStorage) {
 export function parkHere(spot, storage = globalThis.localStorage, now = Date.now()) {
   if (!spot || !Number.isFinite(spot.lat) || !Number.isFinite(spot.lon)) return null;
   const entry = { lat: spot.lat, lon: spot.lon, place: spot.place || "", placeKey: spot.placeKey || "", lotId: spot.lotId || "", lotName: spot.lotName || "", feedId: spot.feedId || "", spaceId: spot.spaceId || "", spaceLabel: spot.spaceLabel || "", note: spot.note || "", photo: spot.photo || "", at: spot.at || now, placeObj: spot.placeObj || null };
+  // Pilot pins are approximate locations, never confirmed space IDs.
+  if (["front","east"].includes(spot.mosqueArea)) {
+    entry.mosqueArea = spot.mosqueArea;
+    entry.pinSource = spot.pinSource;
+    entry.accuracy = spot.accuracy;
+  }
   if (spot.walkPlan && JSON.stringify(spot.walkPlan).length < 120000) entry.walkPlan = spot.walkPlan;
   if (spot.layout && JSON.stringify(spot.layout).length < 400000) entry.layout=spot.layout;
   let stored=write(KEY,entry,storage);
@@ -54,7 +60,7 @@ export function updateParked(patch, storage = globalThis.localStorage) {
   return next;
 }
 
-export function clearParked(storage = globalThis.localStorage) { write(KEY, null, storage); }
+export function clearParked(storage = globalThis.localStorage) { return write(KEY, null, storage); }
 
 /** The lot the driver last parked in at this place: { lotId, lotName, at } or null. */
 export function usualLot(placeKey, storage = globalThis.localStorage) {
