@@ -224,6 +224,7 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
     if (staff) items.splice(1,0,["dashboard","Staff dashboard"]);
     if (!staff) items.splice(1, 0, ["preferences", "Favorites & preferences"]);
     if (DRIVER_TEST && !staff) items.splice(1, 0, ["directions-demo", "Test directions"]);
+    items.splice(1,0,staff ? ["go:/mosque/staff", "Mosque lot updates"] : ["go:/mosque", "Mosque parking"]);
     for (const [v, label] of items) { const o = doc.createElement("option"); o.value = v; o.textContent = label; o.style.color = "#111"; sel.append(o); }
     sel.onchange = () => {
       const v = sel.value; sel.value = "";
@@ -1122,6 +1123,10 @@ export default function WorldExplore({ feeds = [], staff = true, tabs = [], onRo
         )}
         {near && (
           <div ref={nearCard} className={`absolute z-10 max-h-[55dvh] overflow-auto rounded-3xl bg-[#101c22] px-4 pt-3 pb-1 text-sm text-neutral-200 shadow-2xl ring-1 ring-white/10 max-sm:inset-x-2 max-sm:max-h-[50dvh] sm:right-3 sm:w-[360px] ${armed || arrived || checking ? "bottom-[calc(var(--sp-banner,80px)+48px)]" : "bottom-[38px]"}`} role="dialog" aria-label="Closest parking">
+            {near.demoFeedId === mosque.demoFeedId && (
+              <button className="mb-2 min-h-11 w-full rounded-xl bg-emerald-300 font-semibold text-emerald-950"
+                onClick={()=>navigate(staff?"/mosque/staff":"/mosque")}>{staff?"Update mosque lots":"Check mosque lots & entrances"}</button>
+            )}
             <ParkingChoice key={near.name} dest={near} nearby={nearby} liveMap={liveMap} choices={choices} change={rememberChoices}
               settings={()=>setPrefs(true)} now={now}
               close={()=>{setNear(null);selectedBuilding.current=null}}

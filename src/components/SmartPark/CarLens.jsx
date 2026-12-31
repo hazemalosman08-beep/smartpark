@@ -383,7 +383,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
           ...registration,
           msg: "Within GPS range",
           gps,
-          hint: "Look for space " + label + ". Use the map for the last few metres.",
+          hint: car.approximate ? "Near your pin. Check the map and look around." : "Look for space " + label + ". Use the map for the last few metres.",
         });
       const projection = lens(w, h, pos, view, el.videoWidth / el.videoHeight || w / h);
       const aimHere = projection.point([0, 0], 1.4);
@@ -403,7 +403,7 @@ export default function CarLens({ car, close, toMap, alignment }) {
           : radar.coarse
             ? "Approximate direction"
             : !practice && distance > 35
-              ? "Toward your space"
+              ? car.approximate ? "Toward your pin" : "Toward your space"
               : "Car ahead";
       const instruction = {
         ...registration,
